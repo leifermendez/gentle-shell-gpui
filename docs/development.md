@@ -339,7 +339,7 @@ Workflow steps:
 1. `version`: reads `[workspace.package] version` from `Cargo.toml`. On a tag, it fails if `GITHUB_REF_NAME != v<version>`; on `workflow_dispatch`, the optional `version` input must match.
 2. `build`: restores the `dist-<target>` cache (`save-if: false`), installs libraries on Linux and packages: `packaging/macos/bundle.sh <target> <v>` (with `MACOSX_DEPLOYMENT_TARGET=11.0`, ad hoc signing `codesign --sign -`, zip with `ditto` without `._*`, DMG with a shortcut to `/Applications`) and `packaging/server/package.sh <target> <v>` (the server, ad hoc signed, with its README), `packaging/linux/package.sh <target> <v>` (binary, `.desktop`, `icon-512.png`), and on Windows `cargo build --profile dist`, `Compress-Archive`, `ISCC` on `packaging/windows/installer.iss` (installs Inno Setup with `choco` if missing) and `packaging/server/package.ps1` (the server, static CRT, checked like the app).
 3. `server-linux`: on a native runner per architecture, installs `musl-tools` (ring's C code) and runs `packaging/server/package.sh` for the `*-unknown-linux-musl` target; fails unless `file` says the binary is statically linked (or static-pie linked), and runs it once.
-4. `release`: copies the two install scripts, checks that all fourteen files are present, writes `SHA256SUMS` and, only on `push`, publishes with `gh release create --verify-tag --generate-notes`, title `Gentle Shell <v>`. A version with `-` (`0.2.0-rc.1`) is published as `--prerelease`. On `workflow_dispatch` it uploads everything as a `release-dry-run-<v>` artifact without publishing.
+4. `release`: copies the two install scripts, checks that all fourteen files are present, writes `SHA256SUMS` and, only on `push`, publishes with `gh release create --verify-tag --generate-notes`, title `BBC Shell <v>`. A version with `-` (`0.2.0-rc.1`) is published as `--prerelease`. On `workflow_dispatch` it uploads everything as a `release-dry-run-<v>` artifact without publishing.
 
 ### Cutting a release
 
@@ -380,7 +380,7 @@ Therefore: renaming an asset, changing the `SHA256SUMS` format or the binary nam
 - `main.rs`: `#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]`. A release build has no console (no visible `stderr`); a debug build does.
 - Every child process goes through `pi_rpc::command` (`CREATE_NO_WINDOW`) so it does not open console windows.
 - `crates/app/build.rs` embeds `packaging/icons/icon.ico` (resource 1, the one GPUI uses for the window) and the package version with `embed-resource`.
-- `installer.iss`: per user (`PrivilegesRequired=lowest`), in `{localappdata}\Programs\Gentle Shell`, `CloseApplications=yes`, `RestartApplications=yes`. Do not change `AppId`: Windows identifies updates and the uninstaller by it.
+- `installer.iss`: per user (`PrivilegesRequired=lowest`), in `{localappdata}\Programs\BBC Shell`, `CloseApplications=yes`, `RestartApplications=yes`. Do not change `AppId`: Windows identifies updates and the uninstaller by it.
 
 ### Linux
 

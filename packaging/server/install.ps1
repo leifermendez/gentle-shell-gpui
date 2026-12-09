@@ -1,8 +1,8 @@
-# Installs gentle-shell-server, the headless Gentle Shell server, on Windows
+# Installs gentle-shell-server, the headless BBC Shell server, on Windows
 # 10 or 11 from the project's GitHub releases, checking its SHA-256 against
 # the release's SHA256SUMS. No administrator needed.
 #
-#   irm https://raw.githubusercontent.com/Gentleman-Programming/gentle-shell-gpui/main/packaging/server/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/leifermendez/gentle-shell-gpui/main/packaging/server/install.ps1 | iex
 #
 # With options, run it as a script block:
 #
@@ -92,11 +92,11 @@ try {
     }
 
     if (-not (Get-Command gentle-shell -ErrorAction SilentlyContinue)) {
-        Write-Output "note: Gentle Shell itself (gentle-shell) was not found here; the server starts it for each session."
+        Write-Output "note: the agent engine (gentle-shell) was not found here; the server starts it for each session."
         Write-Output "      Install it and sign in to a provider on this machine first."
     }
     if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
-        Write-Output "note: OpenSSH Server is not installed; Gentle Shell Desktop reaches this machine over SSH or Tailscale."
+        Write-Output "note: OpenSSH Server is not installed; BBC Shell reaches this machine over SSH or Tailscale."
         Write-Output "      As administrator: Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Start-Service sshd"
     }
 
@@ -109,7 +109,7 @@ try {
         }
     } elseif (-not $DryRun) {
         Write-Output "Next: 'gentle-shell-server install' starts it now and when you sign in; or connect from"
-        Write-Output "Gentle Shell Desktop with ssh://$env:USERNAME@$env:COMPUTERNAME, which starts it on demand."
+        Write-Output "BBC Shell with ssh://$env:USERNAME@$env:COMPUTERNAME, which starts it on demand."
     }
 } finally {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp
