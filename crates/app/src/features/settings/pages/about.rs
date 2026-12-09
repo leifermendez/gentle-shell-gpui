@@ -40,7 +40,18 @@ fn link(id: &'static str, label: String, url: &'static str) -> ActionButton {
 }
 
 pub(super) fn about_section(cx: &App) -> Div {
-    section(IconName::Info, "Gentle Shell")
+    section(IconName::Info, "BBC Shell")
+        .child(
+            div()
+                .pb_2()
+                .text_sm()
+                .text_color(ui::muted())
+                .child(language::text_or(
+                    cx,
+                    "settings.about.based_on",
+                    "Based on gentle-shell (MIT)",
+                )),
+        )
         .child(row(
             language::text(cx, "settings.about.version"),
             app::version(cx),

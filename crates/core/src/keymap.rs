@@ -458,7 +458,7 @@ pub fn app_actions(actions: &[String]) -> Vec<String> {
 pub fn template(leader: Option<&str>, actions: &[String], defaults: &[DefaultKey]) -> String {
     let shown = leader.unwrap_or(LEADER_WORD);
     let mut text = format!(
-        "// Gentle Shell GPUI keymap. Comments and trailing commas are allowed.\n\
+        "// BBC Shell keymap. Comments and trailing commas are allowed.\n\
          // After editing, run \"Reload keymap\" (palette or Configuration > Keyboard).\n\
          //\n\
          // \"leader\": the prefix of the leader keys (default \"{DEFAULT_LEADER}\"), one key with a\n\

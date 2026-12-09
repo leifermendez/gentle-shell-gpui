@@ -39,7 +39,7 @@ export default function gentleBrowser(pi: ExtensionAPI) {
 		name: "browser",
 		label: "Browser",
 		description:
-			"Drive a web page in the Gentle Shell app's browser, where the user watches it. " +
+			"Drive a web page in the BBC Shell app's browser, where the user watches it. " +
 			"open {url, name?, profile?, hidden?} opens a page (named so later calls find it; profile agent by default, shared for the user's sign-ins). " +
 			"tabs lists every page. snapshot {tab, textOnly?, root?, nodes?} is an outline with refs (e12) to act on (textOnly: just the page's text). " +
 			"click / hover / focus / check / uncheck {tab, target}; fill {tab, target, text}; type {tab, target?, text}; select {tab, target, text: option}; " +

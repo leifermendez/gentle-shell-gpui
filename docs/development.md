@@ -1,6 +1,6 @@
 # Development
 
-How to build, run, test and release Gentle Shell GPUI, and how to work on the project day to day without touching the developer's real app or data. Boundaries and code rules live in [`architecture.md`](architecture.md) and in the [ADRs](adr/); this page only links to them.
+How to build, run, test and release BBC Shell, and how to work on the project day to day without touching the developer's real app or data. Boundaries and code rules live in [`architecture.md`](architecture.md) and in the [ADRs](adr/); this page only links to them.
 
 ## Requirements
 
@@ -8,8 +8,8 @@ How to build, run, test and release Gentle Shell GPUI, and how to work on the pr
 | --- | --- |
 | Rust | Stable, 1.88 or newer ([install](install.md#requirements)). The workspace uses `edition = "2024"` and the code uses `if let … && …` (let chains). There is no `rust-toolchain` or `rust-version`: CI installs `dtolnay/rust-toolchain@stable`. |
 | Components | `clippy` (CI installs it explicitly) and `rustfmt`. |
-| Gentle Shell | Needed for agent tabs: `npm install -g gentle-pi --allow-scripts=gentle-pi` and `gentle-shell setup`, or the standalone install in `~/.gentle-shell/bin/gentle-shell`. Without it the app still opens and shows the setup screen. |
-| Node.js | On the PATH (or the one the app installs in `<data dir>/gentle-shell-gpui/toolchain`). |
+| Agent engine | Needed for agent tabs: `npm install -g gentle-pi --allow-scripts=gentle-pi` and `gentle-shell setup`, or the standalone install in `~/.gentle-shell/bin/gentle-shell`. Without it the app still opens and shows the setup screen. |
+| Node.js | On the PATH (or the one the app installs in `<data dir>/bbc-shell/toolchain`). |
 | Linux | GPUI, WebKitGTK and GStreamer libraries, the same ones CI installs (`.github/workflows/ci.yml`). |
 | macOS (packaging) | `codesign`, `ditto`, `hdiutil`, `plutil` (ship with the system/Xcode CLT). Regenerating icons: `python3`, `swift`, `iconutil`. |
 | Windows (installer) | Inno Setup 6 (`ISCC.exe`). |
@@ -69,7 +69,7 @@ cargo build --profile dist -p gentle-shell-gpui   # as in a release
 
 ### Single instance
 
-`crates/app/src/platform/instance.rs`: one app per user, whatever the build. The primary instance listens on a loopback TCP port and registers it with a random token in `<data dir>/gentle-shell-gpui/instance.json` (mode 0600 on Unix). A second launch sends its `OpenRequest { folder, prompt }` to the primary and exits (`Role::Forwarded`); if there is no live listener, it becomes the primary. The commands agents run (`gentle-browser`, `gentle-device`, `gentle-open`, `workspace`) look for the app in `GENTLE_SHELL_GPUI_INSTANCE`, the record of the app that started the agent, before their own data folder, since an agent home may move it (Windows' `%APPDATA%`); `GENTLE_SHELL_GPUI_DATA_DIR`, when set, still wins.
+`crates/app/src/platform/instance.rs`: one app per user, whatever the build. The primary instance listens on a loopback TCP port and registers it with a random token in `<data dir>/bbc-shell/instance.json` (mode 0600 on Unix). A second launch sends its `OpenRequest { folder, prompt }` to the primary and exits (`Role::Forwarded`); if there is no live listener, it becomes the primary. The commands agents run (`gentle-browser`, `gentle-device`, `gentle-open`, `workspace`) look for the app in `GENTLE_SHELL_GPUI_INSTANCE`, the record of the app that started the agent, before their own data folder, since an agent home may move it (Windows' `%APPDATA%`); `GENTLE_SHELL_GPUI_DATA_DIR`, when set, still wins.
 
 Practical consequence: with your installed app open, `cargo run` **does not open a new window**; it sends the folder and prompt to the app that is already running. To run a development build at the same time, change the data dir (see [Isolated testing](#isolated-testing)).
 
@@ -100,15 +100,15 @@ Everything the app stores lives under `dirs::data_dir()/gentle-shell-gpui/`, or 
 | `GENTLE_SHELL_ARGS` | `launch.rs` (`extra_args`, `split_args`), `home.rs` | Options before `--mode rpc`, separated by spaces; `"…"` or `'…'` keep a path with spaces in one argument, and backslashes stay literal: `--link`, `--isolated`, `--home "<dir>"`. They also decide which home the app uses for `auth.json` and config. |
 | `GENTLE_SHELL_HOME` | `home.rs` | Isolated home (default `~/.gentle-shell/agent`). |
 | `GENTLE_SHELL_USER_PI_HOME`, `PI_CODING_AGENT_DIR` | `home.rs` | Pi home for `--link` (default `~/.pi/agent`). |
-| `GENTLE_PI_CONFIG_HOME` | `home.rs` (`config_home`) | Wins over any other Gentle Shell config folder. |
+| `GENTLE_PI_CONFIG_HOME` | `home.rs` (`config_home`) | Wins over any other agent engine config folder. |
 | `GENTLE_SHELL_CONFIG` | `pi-rpc/src/home.rs` (`launcher_config_path`), used by `resolve_homes`, `features/updates/` and `features/setup/gentle.rs` | Path to the launcher's `config.json` when set and non-empty, like the launcher's `resolveConfigPath` (default `~/.gentle-shell/config.json`). gentle-ai's managed install replaces it with its `config\gentle-shell.json`. |
 | `GENTLE_PI_BACKGROUND_SUBAGENTS` | `features/settings/snapshot.rs` | Source of the background subagents policy shown in Settings. |
-| `GENTLE_SHELL_GENTLE_AI_PIN` | `features/setup/gentle.rs` | Gentle AI pin used by the setup check. |
+| `GENTLE_SHELL_GENTLE_AI_PIN` | `features/setup/gentle.rs` | gentle-ai pin used by the setup check. |
 | `ENGRAM_URL`, `ENGRAM_PORT`, `ENGRAM_HTTP_TOKEN` | `features/memory/client.rs` | Engram server (default port `7437`). |
 | `ENGRAM_BIN` | `features/setup/extras.rs` | Engram binary for the check, ahead of the PATH. Resolved the way it is run (a bare name on the PATH counts); when nothing it names can be run the check fails with that path and Install and Update stop, since a download can't fix it. Only for Engram on this computer: in a backend, Setup looks for Engram there. |
 | `SHELL` | `launch.rs` (`login_source`, `login_shell_path`), `features/terminal/mod.rs` | Login shell whose PATH is combined (Unix), and the shell for terminal panels. A login PATH saved by another shell is not used. |
 | `GOBIN`, `GOPATH` | `launch.rs` (`go_bin_dir`) | Where `go install` puts programs (default `~/go/bin`), added at the end of the combined PATH when it exists. |
-| `GENTLE_SHELL_GPUI_DATA_DIR` | `shared/data_dir.rs` | Replaces the app's data folder (`<data dir>/gentle-shell-gpui`). Gentle Shell's homes still come from `HOME`. |
+| `GENTLE_SHELL_GPUI_DATA_DIR` | `shared/data_dir.rs` | Replaces the app's data folder (`<data dir>/bbc-shell`). The agent engine's homes still come from `HOME`. |
 | `GENTLE_SHELL_GPUI_INSTANCE` | `platform/instance.rs` (`AGENT_ENV`) | Set by the app for every agent on this computer (`features/backend/mod.rs`, `launch_spec`): its `instance.json`. `gentle-browser`, `gentle-device`, `gentle-open` and `workspace` reach that app with it, not the one their own data folder implies; an explicit `GENTLE_SHELL_GPUI_DATA_DIR` wins. Not passed to WSL or command backends, which can't reach the app's loopback port. |
 | `GENTLE_SHELL_GPUI_DIAGNOSTICS` | `shared/diagnostics.rs` | Any value but empty or `0` records resource diagnostics from launch (see [Diagnostics](#diagnostics)). |
 | `GENTLE_SHELL_GPUI_WAYLAND` | `platform/display.rs` (`gentle_core::display_server`) | Linux: any value but empty or `0` keeps the window on Wayland under a Wayland session instead of XWayland; the in-app browser then can't embed (see [Linux](#linux)). Under WSLg (`WSL_DISTRO_NAME` set) Wayland is the default, because WSLg frames every XWayland window with a title bar the app can't remove; `0` goes back to XWayland. |
@@ -121,7 +121,7 @@ The app always passes `GENTLE_SHELL_INTERACTIVE_HOST=1` and the combined `PATH` 
 An app launched from Finder or a `.desktop` file inherits a minimal PATH, without nvm/fnm/mise; on Windows it inherits the PATH of whatever launched it, which misses what an installer added since. That is why `pi-rpc` (`launch.rs`, `search_path`) builds its own PATH:
 
 1. Extra directories registered by the app (`pi_rpc::set_extra_path`, called by `setup::apply_toolchain_path` at startup and before each check).
-2. The login PATH (`login_path`): on Unix, an interactive login shell's, `$SHELL -l -i -c "printf '__GENTLE_PATH_START__%s__GENTLE_PATH_END__' \"$PATH\""`, with a 5 s timeout; on Windows, the machine's and the user's `Path` saved in the registry (`reg query`, `%VARIABLES%` expanded). The last one read is saved in `<data dir>/gentle-shell-gpui/login-path.json`: a launch that finds one for the same shell starts with it, without waiting for the shell, and reads the login PATH again in the background; children started once that read lands get the new value. The first launch, one with another `$SHELL`, and the first use after `forget_cached()` read it before answering. A read that fails or times out never replaces a saved value.
+2. The login PATH (`login_path`): on Unix, an interactive login shell's, `$SHELL -l -i -c "printf '__GENTLE_PATH_START__%s__GENTLE_PATH_END__' \"$PATH\""`, with a 5 s timeout; on Windows, the machine's and the user's `Path` saved in the registry (`reg query`, `%VARIABLES%` expanded). The last one read is saved in `<data dir>/bbc-shell/login-path.json`: a launch that finds one for the same shell starts with it, without waiting for the shell, and reads the login PATH again in the background; children started once that read lands get the new value. The first launch, one with another `$SHELL`, and the first use after `forget_cached()` read it before answering. A read that fails or times out never replaces a saved value.
 3. The inherited PATH.
 4. The `go install` folder (`GOBIN`, `GOPATH\bin` or `~/go/bin`) when it exists, without duplicates.
 
@@ -135,7 +135,7 @@ Rule: **never** test against the real app or data. Do not send keystrokes or cli
 
 ### Your real setup, a separate app (trying a pull request)
 
-To try a branch with your Gentle Shell, providers and sign-ins as they are, change only the app's data folder. The build gets its own window next to your installed app, with its own workspaces and settings:
+To try a branch with your agent engine, providers and sign-ins as they are, change only the app's data folder. The build gets its own window next to your installed app, with its own workspaces and settings:
 
 ```bash
 git fetch origin pull/<N>/head:pr-<N> && git switch pr-<N>
@@ -149,7 +149,7 @@ The branch must contain `shared/data_dir.rs`: an older one ignores the variable 
 
 On Linux the settings are in `~/.local/share/gentle-shell-gpui/`; on Windows (PowerShell) `$env:APPDATA\gentle-shell-gpui\`, with `$env:GENTLE_SHELL_GPUI_DATA_DIR = "<folder>"` before running the exe. Unlike a temporary `HOME`, this also isolates the app on Windows.
 
-What stays shared: agent tabs run your real Gentle Shell, so sessions, memories and sign-ins are the real ones, and an agent edits the folder you open (hence the empty `mktemp -d` folder above). The toolchain the app installs (Maestro, Java, music, the diagram renderer) isn't in the new folder; link it if a test needs it: `ln -s "$HOME/Library/Application Support/gentle-shell-gpui/toolchain" "$sandbox/toolchain"`.
+What stays shared: agent tabs run your real agent engine, so sessions, memories and sign-ins are the real ones, and an agent edits the folder you open (hence the empty `mktemp -d` folder above). The toolchain the app installs (Maestro, Java, music, the diagram renderer) isn't in the new folder; link it if a test needs it: `ln -s "$HOME/Library/Application Support/gentle-shell-gpui/toolchain" "$sandbox/toolchain"`.
 
 Local agent tabs run in this machine's `gentle-shell-server`, the one beside the app's program (`target/<profile>/gentle-shell-server`: build it too, `cargo build -p gentle-shell-gpui -p gentle-shell-server`), else one on the PATH; with neither, the tab says so and how to build it (an installed app on Windows or Linux first downloads the server from its own release, see [How the updater consumes them](#how-the-updater-consumes-them)), and its Try again asks the server again (agents never run inside the app). An isolated app gets a server of its own, with its state in `<data dir>/server`, so it never meets your installed app's server or its agents. That server outlives the app: stop it with `GENTLE_SHELL_SERVER_DIR="$sandbox/server" ./target/release/gentle-shell-server stop` before deleting the folder.
 
@@ -182,13 +182,13 @@ With an empty `HOME` the data dir is different, so:
 
 - `instance.json` is different: the build becomes the primary even if your app is open.
 - There is no `settings.json`: the welcome screen opens (`features/welcome/`), and without `onboarding.done` it opens again on every launch with that same `HOME`.
-- There is no `~/.gentle-shell` or `auth.json`: Gentle Shell shows up unconfigured and signed out.
+- There is no `~/.gentle-shell` or `auth.json`: the agent engine shows up unconfigured and signed out.
 
 On Linux, if `XDG_DATA_HOME` is set, point it at the temporary directory too. On Windows `HOME` does not change `%APPDATA%`; this method is for macOS and Linux.
 
 ### Clean machine (minimal PATH)
 
-A temporary `HOME` is not enough to simulate a machine without Node or Gentle Shell: `pi-rpc` combines the login shell's PATH, which brings nvm, Homebrew, etc. back. To remove it, use a fake `SHELL` that prints a minimal PATH with the markers `login_shell_path` expects:
+A temporary `HOME` is not enough to simulate a machine without Node or the agent engine: `pi-rpc` combines the login shell's PATH, which brings nvm, Homebrew, etc. back. To remove it, use a fake `SHELL` that prints a minimal PATH with the markers `login_shell_path` expects:
 
 ```bash
 sandbox="$(mktemp -d)"
@@ -267,7 +267,7 @@ To measure, run the release build in an isolated `HOME` and sample it: `ps -o %c
 
 ### Diagnostics
 
-For a report from someone else's machine ("it eats CPU with many agents", "this theme is heavy"), the app records itself. In **Configuration › General › Diagnostics** the person presses *Start recording*, reproduces the problem, and presses *Stop and show file*, which reveals the file in Finder or Explorer to drag into the issue (`features/settings/diagnostics.rs`). To record from launch instead, quit the app and start it with `GENTLE_SHELL_GPUI_DIAGNOSTICS=1` or `--diagnostics` (a launch while it runs is forwarded and records nothing). Every second `features/diagnostics/` appends one JSON line to `<data dir>/gentle-shell-gpui/diagnostics/diagnostics-<UTC>.jsonl`:
+For a report from someone else's machine ("it eats CPU with many agents", "this theme is heavy"), the app records itself. In **Configuration › General › Diagnostics** the person presses *Start recording*, reproduces the problem, and presses *Stop and show file*, which reveals the file in Finder or Explorer to drag into the issue (`features/settings/diagnostics.rs`). To record from launch instead, quit the app and start it with `GENTLE_SHELL_GPUI_DIAGNOSTICS=1` or `--diagnostics` (a launch while it runs is forwarded and records nothing). Every second `features/diagnostics/` appends one JSON line to `<data dir>/bbc-shell/diagnostics/diagnostics-<UTC>.jsonl`:
 
 - **The app process:** CPU, memory, windows, the active theme and its scene motion.
 - **Frames requested by source line:** `ui::request_animation_frame` (call it instead of `window.request_animation_frame`), `ui::request_frame_in`, `ui::request_slow_frame` and the live indicators (`ui::pulse`, `ui::spinner`, `ui::shimmer`, `ui::orbit`), counted with `#[track_caller]` (an indicator on an agent's live layer counts under the line that builds it); renders of `Workspace`, `SessionView`, `LiveLayer` and `TerminalView`; wakeups of the poll loops that call `shared::diagnostics::tick()`. A repeating `with_animation` isn't counted by line; it shows in the renders.
@@ -280,7 +280,7 @@ A line holds numbers, source locations and executable names only: no prompts, pa
 
 #### Crash log
 
-A panic is written to `<data dir>/gentle-shell-gpui/crash.log` before Rust's own hook prints it to stderr (`features/diagnostics/crash.rs`, installed first thing in `main`, so the agents' commands that run the same binary write there too). A release build on Windows has no console, and a panic where Rust can't unwind (a window procedure or another callback from the system) aborts the process (`0xc0000409`, fast-fail 7) with nothing else to read, so this file is where such a crash is explained. Each entry (`gentle_core::diagnostics::crash_entry`) starts with `===`, the time in UTC, the version and the system, then the thread, the source location, the message (cut at 4 KB) and the backtrace with every frame's address; on Windows also the `image base`, so a frame's address minus it can be compared with the *Fault offset* of the event log. When it exists, **Configuration › General › Diagnostics** shows a *Show crash log* button. Unlike a recording, a panic message may quote text from the app (a file name, part of a prompt): read the entry before attaching it to an issue. A crash that is not a panic (an allocation failure, a stack overflow, a fault in native code) does not reach the hook and leaves no entry.
+A panic is written to `<data dir>/bbc-shell/crash.log` before Rust's own hook prints it to stderr (`features/diagnostics/crash.rs`, installed first thing in `main`, so the agents' commands that run the same binary write there too). A release build on Windows has no console, and a panic where Rust can't unwind (a window procedure or another callback from the system) aborts the process (`0xc0000409`, fast-fail 7) with nothing else to read, so this file is where such a crash is explained. Each entry (`gentle_core::diagnostics::crash_entry`) starts with `===`, the time in UTC, the version and the system, then the thread, the source location, the message (cut at 4 KB) and the backtrace with every frame's address; on Windows also the `image base`, so a frame's address minus it can be compared with the *Fault offset* of the event log. When it exists, **Configuration › General › Diagnostics** shows a *Show crash log* button. Unlike a recording, a panic message may quote text from the app (a file name, part of a prompt): read the entry before attaching it to an issue. A crash that is not a panic (an allocation failure, a stack overflow, a fault in native code) does not reach the hook and leaves no entry.
 
 ## Commits and pull requests
 
@@ -357,7 +357,7 @@ Workflow steps:
 
 | Module | Role |
 | --- | --- |
-| `network.rs` | `GET https://api.github.com/repos/Gentleman-Programming/gentle-shell-gpui/releases/latest` (or `releases/tags/v<version>` for the repair), download with SHA-256 and progress. |
+| `network.rs` | `GET https://api.github.com/repos/leifermendez/gentle-shell-gpui/releases/latest` (or `releases/tags/v<version>` for the repair), download with SHA-256 and progress. |
 | `release.rs` | Only counts published releases, not `draft`, not `prerelease`, with a stable `vX.Y.Z`. `asset_name(version, os, arch)` picks `macos-<arch>.zip`, `windows-x86_64.zip` or `linux-x86_64.tar.gz` (there is no asset for Linux/Windows aarch64). `expected_digest` reads `SHA256SUMS`. `is_dev`: `0.0.0` or a non-stable version does not check at startup. |
 | `cache.rs` | `app-update.json`: 6 h cache (`TTL_MS`) and skipped version. |
 | `archive.rs` | Safe zip and tar.gz extraction. |
@@ -371,7 +371,7 @@ Therefore: renaming an asset, changing the `SHA256SUMS` format or the binary nam
 
 ### macOS
 
-- `packaging/macos/Info.plist` (identifier `io.github.ismaelosuna7824.gentle-shell-gpui`, `@VERSION@` and `@MIN_MACOS@` replaced by `bundle.sh`; the identifier predates the move to Gentleman-Programming and stays, since changing it makes macOS treat the app as a different one: its permissions and saved state). `GENTLE_BIN=<path>` packages an already built binary.
+- `packaging/macos/Info.plist` (identifier `cloud.builderbot.bbc-shell`, `@VERSION@` and `@MIN_MACOS@` replaced by `bundle.sh`; keep the identifier stable, since changing it makes macOS treat the app as a different one: its permissions and saved state). `GENTLE_BIN=<path>` packages an already built binary.
 - Outside a `.app` (`cargo run`), `platform/icons.rs` (`set_dock_icon`) sets the Dock icon at runtime from `icon-512.png`; inside the bundle it uses `AppIcon.icns`.
 - Ad hoc signing, not notarized: Gatekeeper blocks the first launch ([install](install.md#easiest-download-a-release)). `bundle.sh` clears xattrs before signing because they would break the seal.
 
@@ -385,7 +385,7 @@ Therefore: renaming an asset, changing the `SHA256SUMS` format or the binary nam
 ### Linux
 
 - GPUI only applies the window icon on X11: `platform/icons.rs` (`window_icon`) scales it down to 128 px because of `_NET_WM_ICON` limits. `app_id` is `dev.gentle-shell.gpui`, the same as `StartupWMClass` in `packaging/linux/gentle-shell-gpui.desktop`.
-- The built-in browser uses WebKitGTK as a child of the X11 window (`wry` with `x11`, `gtk`); Wayland has no child windows. So under a Wayland session with XWayland (`WAYLAND_DISPLAY` and `DISPLAY` both set) `app::run` starts GPUI on X11 with `Application::with_windowing`, given the session's environment without `WAYLAND_DISPLAY` (`platform/display.rs`, decided by `gentle_core::display_server::linux_window`), and `browser/linux.rs` limits GTK to its X11 backend (`gdk::set_allowed_backends`). The process environment is left alone, so terminals and agents still see `WAYLAND_DISPLAY`; programs GPUI launches (`open_url`, `xdg-open`) get the X11 environment. `GENTLE_SHELL_GPUI_WAYLAND=1` keeps the window on Wayland, and agent tabs then let Gentle Shell open the design canvas in the browser (`design_launch_env`). Costs of XWayland: fractional scaling can look soft where the compositor scales X11 apps itself, IME goes through XIM, no compositor blur behind the window (GPUI's X11 backend never asks for it).
+- The built-in browser uses WebKitGTK as a child of the X11 window (`wry` with `x11`, `gtk`); Wayland has no child windows. So under a Wayland session with XWayland (`WAYLAND_DISPLAY` and `DISPLAY` both set) `app::run` starts GPUI on X11 with `Application::with_windowing`, given the session's environment without `WAYLAND_DISPLAY` (`platform/display.rs`, decided by `gentle_core::display_server::linux_window`), and `browser/linux.rs` limits GTK to its X11 backend (`gdk::set_allowed_backends`). The process environment is left alone, so terminals and agents still see `WAYLAND_DISPLAY`; programs GPUI launches (`open_url`, `xdg-open`) get the X11 environment. `GENTLE_SHELL_GPUI_WAYLAND=1` keeps the window on Wayland, and agent tabs then let the agent engine open the design canvas in the browser (`design_launch_env`). Costs of XWayland: fractional scaling can look soft where the compositor scales X11 apps itself, IME goes through XIM, no compositor blur behind the window (GPUI's X11 backend never asks for it).
 - At runtime `libwebkit2gtk-4.1-0` is required. It already pulls in GStreamer (`libgstreamer1.0-0`, `libgstreamer-plugins-base1.0-0`), which the app also links for video theme backgrounds (`platform/video/linux.rs`: `filesrc ! decodebin ! videoscale ! videoconvert ! appsink`). Playing a video also needs GStreamer's plugins: `gstreamer1.0-plugins-base` (decodebin, videoconvert, videoscale, appsink), `gstreamer1.0-plugins-good` (MP4/MOV and WebM demuxers, VP8/VP9) and, for H.264/HEVC, `gstreamer1.0-libav`. A missing decoder is reported as a codec error naming it; the picture of the theme stays.
 
 ### Icons
@@ -405,9 +405,9 @@ It runs `generate.py` (SVG), `render.swift` (PNG in several sizes), `iconutil` (
 | `cargo run` opens no window and exits | Another instance (your installed app) received the request. Use a temporary `HOME`. |
 | `gentle-shell was not found on your PATH` | `resolve_backend` found no launcher. Install `gentle-pi`, or set `GENTLE_SHELL_BIN`. |
 | Node is not found when launched from Finder/`.desktop` | The app inherits a minimal PATH. Check that your login shell (`$SHELL -l -i`) exports the nvm/fnm/mise PATH and responds in under 5 s; extra output does not matter (it is trimmed between markers). After installing something, `pi_rpc::forget_cached()` recomputes the PATH. A launch starts with the login PATH saved by the last one (`login-path.json`): a change to your rc files reaches the agents started after its background read lands. |
-| Profiles, model routes or permissions stopped applying after updating Gentle Shell to 4.7 | The standalone install reads its config from `<prefix>/config/gentle-ai`, not from `~/.gentle-shell/gentle-ai`. `main.rs` calls `pi_rpc::adopt_standalone_config()` at startup: it copies what is missing once (does not overwrite; leaves the `.adopted-standalone-config` marker) and reports on `stderr`. |
+| Profiles, model routes or permissions stopped applying after updating the agent engine to 4.7 | The standalone install reads its config from `<prefix>/config/gentle-ai`, not from `~/.gentle-shell/gentle-ai`. `main.rs` calls `pi_rpc::adopt_standalone_config()` at startup: it copies what is missing once (does not overwrite; leaves the `.adopted-standalone-config` marker) and reports on `stderr`. |
 | A global `gentle-pi` on the PATH is not used | The standalone install, or on Windows gentle-ai's managed install (`bundled_launcher`), wins unless you set `GENTLE_SHELL_BIN`. |
-| Windows: Setup offers "Open terminal" with `gentle-ai` for Gentle Shell | The app runs gentle-ai's managed install (`%LOCALAPPDATA%\gentle-shell\install`), which gentle-ai updates and repairs: run `gentle-ai` and use its Gentle Shell screens. |
+| Windows: Setup offers "Open terminal" with `gentle-ai` for the agent engine | The app runs gentle-ai's managed install (`%LOCALAPPDATA%\gentle-shell\install`), which gentle-ai updates and repairs: run `gentle-ai` and use its gentle-shell screens. |
 | The welcome screen appears on every launch | `onboarding.done` is missing from `settings.json` in the data dir (normal with a temporary `HOME`). |
 | The app does not offer or does not install an update | Not offered: development version (`is_dev`), 6 h cache in `app-update.json`, skipped version, or the latest release is a prerelease. Not installed: binary outside a `.app` (macOS) or under `target/` (`install_target`). |
 | Signing in to or out of a provider restarts the tabs | The backend only reads credentials at startup; this is intentional (README, Providers). |

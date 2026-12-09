@@ -48,7 +48,7 @@ use std::process::ExitCode;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USAGE: &str = "\
-gentle-shell-server: Gentle Shell's agent sessions on a machine without a desktop
+gentle-shell-server: BBC Shell's agent sessions on a machine without a desktop
 
 Usage: gentle-shell-server <command> [options]
 
@@ -61,7 +61,7 @@ Commands:
              your tailnet (with its secret path), and the address to open
              on your phone; or why the phone can't reach this machine
   stdio      Bridge stdin and stdout to the server, starting it if needed;
-             Gentle Shell Desktop runs this over SSH
+             BBC Shell runs this over SSH
   list       List this machine's sessions: id, state, title, folder
              (--json: a JSON array)
   rpc <id>   Speak Pi's RPC protocol (JSONL) on stdin and stdout for the
@@ -87,14 +87,14 @@ Options (run, start, install):
   --web-local                 Also serve requests that don't come through
                               tailscale serve (testing on this machine)
 
-Without --tailnet, the server listens on the tailnet when Gentle Shell Desktop
-on this machine switched it on (Configuration > Remote access > Reachable from
+Without --tailnet, the server listens on the tailnet when BBC Shell on
+this machine switched it on (Configuration > Remote access > Reachable from
 the tailnet); it keeps that choice across restarts. Phone access is kept the
 same way (Configuration > Remote access > Phone access).
 
 The server listens on its own machine only (a socket in its state folder, or
-on Windows a loopback port with a private token). Connect from Gentle Shell
-Desktop under Configuration > Remote access > Machines with ssh://user@host,
+on Windows a loopback port with a private token). Connect from BBC Shell
+under Configuration > Remote access > Machines with ssh://user@host,
 or tailscale://host with --tailnet.
 ";
 

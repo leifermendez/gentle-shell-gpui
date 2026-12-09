@@ -1078,7 +1078,7 @@ impl Render for ExplorerView {
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.open_agent(cx)),
                                         )],
-                                    "Gentle Shell",
+                                    "agent",
                                 ),
                                 ui::hint(
                                     [ui::key_button("explorer-terminal", format!("{alt} ↵"))

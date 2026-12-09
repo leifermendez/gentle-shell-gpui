@@ -199,8 +199,8 @@ pub fn phone_url(paths: &Paths) -> Result<()> {
     let web = web_status(&connection)?;
     if !web.on {
         bail!(
-            "phone access is off; start the server with --web, or switch it on in Gentle Shell \
-             Desktop under Configuration > Remote access > Tailnet > Phone access"
+            "phone access is off; start the server with --web, or switch it on in BBC Shell \
+             under Configuration > Remote access > Tailnet > Phone access"
         );
     }
     if let Some(error) = web.error {
@@ -448,7 +448,7 @@ fn unit_text(exe: &Path, args: &[String], log: &Path) -> String {
     let log = log.display();
     format!(
         "[Unit]\n\
-         Description=Gentle Shell server (agent sessions for Gentle Shell Desktop)\n\
+         Description=BBC Shell server (agent sessions for BBC Shell)\n\
          \n\
          [Service]\n\
          ExecStart={command}\n\

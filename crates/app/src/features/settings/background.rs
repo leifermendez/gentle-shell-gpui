@@ -477,7 +477,7 @@ impl SettingsView {
     /// Gentle Shell's agent behavior: permissions, persona and background
     /// subagents (with their existing shell-command switch).
     pub(super) fn gentle_ai_section(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
-        section(IconName::ShieldCheck, "Gentle AI")
+        section(IconName::ShieldCheck, "Agent behavior")
             .child(setting(
                 language::text(cx, "settings.agents.gentle_ai.persona"),
                 None,

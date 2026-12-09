@@ -121,7 +121,7 @@ fn screencapture(args: &[&str]) -> Result<Vec<u8>, String> {
     let _ = std::fs::remove_file(&path);
     match png {
         Some(png) if status.success() => Ok(png),
-        _ => Err("macOS gave no picture: allow Gentle Shell in System Settings › Privacy & Security › Screen & System Audio Recording".into()),
+        _ => Err("macOS gave no picture: allow BBC Shell in System Settings › Privacy & Security › Screen & System Audio Recording".into()),
     }
 }
 
@@ -151,7 +151,7 @@ pub fn input_ready() -> Result<(), String> {
     if unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) } {
         Ok(())
     } else {
-        Err("allow Gentle Shell in System Settings › Privacy & Security › Accessibility, then try again".into())
+        Err("allow BBC Shell in System Settings › Privacy & Security › Accessibility, then try again".into())
     }
 }
 

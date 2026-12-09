@@ -1245,7 +1245,7 @@ pub(super) mod tests {
         };
         // It opens on General, unfolded: its first page under a breadcrumb.
         assert!(drawn(cx, "settings-nav-general-shell"));
-        assert!(drawn(cx, "settings-breadcrumb"), "General / Gentle Shell");
+        assert!(drawn(cx, "settings-breadcrumb"), "General / Agent engine");
         assert!(
             !drawn(cx, "settings-nav-appearance-themes"),
             "Appearance folded"

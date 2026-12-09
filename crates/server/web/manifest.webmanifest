@@ -1,7 +1,7 @@
 {
-  "name": "Gentle Shell",
-  "short_name": "Gentle Shell",
-  "description": "Your Gentle Shell sessions on every machine.",
+  "name": "BBC Shell",
+  "short_name": "BBC Shell",
+  "description": "Your BBC Shell sessions on every machine.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

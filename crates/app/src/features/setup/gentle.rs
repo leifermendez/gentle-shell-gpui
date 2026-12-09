@@ -408,7 +408,7 @@ pub fn check_setup(launcher: &Result<Launcher, String>, words: &Words) -> (Statu
     ) {
         Marker::Match { at } => (
             Status::Ok(format!(
-                "Gentle AI {} {} {}",
+                "gentle-ai {} {} {}",
                 pin.as_deref().unwrap_or(&words.setup_companion),
                 words.setup_set_up_at,
                 at.get(..10).unwrap_or(&at)
@@ -673,7 +673,7 @@ mod tests {
             status("gentle-shell 4.7.0-main.ce3ae68fd64e\npi 1.5.2\n"),
             (
                 Status::Outdated(
-                    "gentle-shell 4.7.0-main.ce3ae68fd64e — needs 4.8.0 or newer for Gentle Desktop"
+                    "gentle-shell 4.7.0-main.ce3ae68fd64e — needs 4.8.0 or newer for BBC Shell"
                         .into()
                 ),
                 Fix::Auto

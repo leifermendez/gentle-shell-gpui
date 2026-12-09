@@ -284,50 +284,50 @@ impl ConfigFailure {
     pub(crate) fn message(&self) -> String {
         match self {
             Self::Unsupported | Self::UnsupportedMethod => {
-                "This Gentle Shell does not serve its configuration to Desktop.".to_string()
+                "This agent engine does not serve its configuration to the desktop channel.".to_string()
             }
             Self::NotReady => {
-                "Gentle Shell is still starting in this tab; try again in a moment.".to_string()
+                "The agent engine is still starting in this tab; try again in a moment.".to_string()
             }
             Self::Timeout => {
-                "Gentle Shell did not answer in time; nothing is confirmed.".to_string()
+                "The agent engine did not answer in time; nothing is confirmed.".to_string()
             }
             Self::Dropped => {
-                "Gentle Shell restarted before it answered; nothing is confirmed.".to_string()
+                "The agent engine restarted before it answered; nothing is confirmed.".to_string()
             }
             Self::Rejected { code, message } => match code {
                 ConfigErrorCode::RevisionConflict => {
-                    "The configuration changed in Gentle Shell since it was read.".to_string()
+                    "The configuration changed in the agent engine since it was read.".to_string()
                 }
                 ConfigErrorCode::InvalidData => {
-                    format!("Gentle Shell refused the data ({message}).")
+                    format!("The agent engine refused the data ({message}).")
                 }
                 ConfigErrorCode::WriteFailed => {
-                    format!("Gentle Shell could not write it ({message}).")
+                    format!("The agent engine could not write it ({message}).")
                 }
                 ConfigErrorCode::ConfigUnavailable => {
-                    format!("Gentle Shell's configuration is unavailable ({message}).")
+                    format!("The agent engine's configuration is unavailable ({message}).")
                 }
                 ConfigErrorCode::ProfileApplyBusy => {
-                    "Gentle Shell is applying a profile right now, so nothing was written."
+                    "The agent engine is applying a profile right now, so nothing was written."
                         .to_string()
                 }
                 ConfigErrorCode::UnknownStore | ConfigErrorCode::ReadOnly => {
-                    format!("Gentle Shell refused the request ({code}: {message}).")
+                    format!("The agent engine refused the request ({code}: {message}).")
                 }
             },
             Self::Failure(reason) => format!("The configuration request failed ({reason})."),
             Self::Held => "Make default is still writing the files; wait for Make default to finish, then save again.".to_string(),
-            Self::Applying => "Gentle Shell is still applying a profile; wait for it to finish, then try again.".to_string(),
+            Self::Applying => "The agent engine is still applying a profile; wait for it to finish, then try again.".to_string(),
             Self::ApplyRefused { code, message } => match code {
                 ProfileApplyErrorCode::UnknownProfile => {
-                    format!("Gentle Shell has no saved profile by that name ({message}).")
+                    format!("The agent engine has no saved profile by that name ({message}).")
                 }
                 ProfileApplyErrorCode::ProfileApplyBusy => {
-                    "Gentle Shell is already applying a profile; nothing was written. Try again once it finishes.".to_string()
+                    "The agent engine is already applying a profile; nothing was written. Try again once it finishes.".to_string()
                 }
                 ProfileApplyErrorCode::ProfilesUnavailable => {
-                    format!("Gentle Shell's profiles are unavailable in this tab ({message}).")
+                    format!("The agent engine's profiles are unavailable in this tab ({message}).")
                 }
             },
         }
@@ -731,7 +731,7 @@ impl<K> Remote<K> {
                 };
             }
             ConfigOutcome::Read(state) => ConfigFailure::Failure(format!(
-                "asked for {store}, Gentle Shell answered {}",
+                "asked for {store}, the agent engine answered {}",
                 state.store
             )),
             ConfigOutcome::Written(_) => {

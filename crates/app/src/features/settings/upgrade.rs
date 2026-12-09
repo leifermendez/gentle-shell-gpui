@@ -459,7 +459,7 @@ impl SettingsView {
         let running = busy.is_some();
         let title = format!(
             "{tool} {version} {available}",
-            tool = "Gentle Shell",
+            tool = "Agent engine",
             version = offer.latest,
             available = language::text(cx, "settings.updates.card.available")
         );
@@ -810,7 +810,7 @@ pub(super) fn upgrade_result(result: &UpgradeResult, cx: &App) -> Div {
             ui::success(),
             format!(
                 "{tool} {version} {installed}",
-                tool = "Gentle Shell",
+                tool = "Agent engine",
                 installed = language::text(cx, "settings.updates.result.installed")
             ),
             language::text(cx, "settings.updates.result.installed_note"),
@@ -820,7 +820,7 @@ pub(super) fn upgrade_result(result: &UpgradeResult, cx: &App) -> Div {
             ui::warning(),
             format!(
                 "{tool} {target} {installed}, {still_runs} {running}",
-                tool = "Gentle Shell",
+                tool = "Agent engine",
                 target = result.target,
                 installed = language::text(cx, "settings.updates.result.installed_word"),
                 still_runs = language::text(cx, "settings.updates.result.still_runs")
@@ -836,7 +836,7 @@ pub(super) fn upgrade_result(result: &UpgradeResult, cx: &App) -> Div {
             ui::warning(),
             format!(
                 "{tool} {version} {installed}, {not_finished}",
-                tool = "Gentle Shell",
+                tool = "Agent engine",
                 installed = language::text(cx, "settings.updates.result.installed"),
                 not_finished = language::text(cx, "settings.updates.result.not_finished")
             ),

@@ -559,7 +559,7 @@ pub fn host_context(
         "deviceCapabilities": { "touch": false, "hover": true },
         "toolInfo": { "tool": {
             "name": super::TOOL,
-            "description": "Agent-written HTML shown in the Gentle Shell app",
+            "description": "Agent-written HTML shown in the BBC Shell app",
             "inputSchema": { "type": "object" },
         }},
     });

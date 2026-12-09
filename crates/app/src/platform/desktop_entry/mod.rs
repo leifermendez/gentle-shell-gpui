@@ -245,7 +245,7 @@ pub fn run(install: bool) -> Result<String, String> {
     let exe = std::env::current_exe().ok();
     if install {
         if !exe.as_deref().is_some_and(is_executable) {
-            return Err("The running executable is no longer available or executable. Restart Gentle Shell from its current installation and try again.".into());
+            return Err("The running executable is no longer available or executable. Restart BBC Shell from its current installation and try again.".into());
         }
         fs::create_dir_all(&data).map_err(|e| e.to_string())?;
     }

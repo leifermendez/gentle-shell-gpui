@@ -1,6 +1,6 @@
 # Documentation
 
-Gentle Shell GPUI is a desktop app in Rust ([GPUI](https://www.gpui.rs) + gpui-kit) that gives [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell)'s agents a native interface: each agent tab launches `gentle-shell --mode rpc` and talks to it over JSONL. This folder explains how it is built, how it integrates and how to work on it.
+BBC Shell is a desktop app in Rust ([GPUI](https://www.gpui.rs) + gpui-kit) that gives the agents of its engine ([gentle-shell](https://github.com/Gentleman-Programming/gentle-shell), installed from npm as `gentle-pi`) a native interface: each agent tab launches `gentle-shell --mode rpc` and talks to it over JSONL. This folder explains how it is built, how it integrates and how to work on it.
 
 ## What to read for what you're doing
 
@@ -9,7 +9,7 @@ Gentle Shell GPUI is a desktop app in Rust ([GPUI](https://www.gpui.rs) + gpui-k
 | Understand how the code is organized and where something new goes | [`architecture.md`](architecture.md) |
 | Build or change a screen, a component or an animation | [`design-system.md`](design-system.md) |
 | Change a pane, toolbar, sidebar, tabs, breakpoints or responsive layout | [`design-system.md#responsive-layout`](design-system.md#responsive-layout) |
-| Talk to Gentle Shell, read or write its configuration, or add an outside service | [`integrations.md`](integrations.md) |
+| Talk to the agent engine, read or write its configuration, or add an outside service | [`integrations.md`](integrations.md) |
 | Run agents on another machine (a headless `gentle-shell-server`, Tailscale, a pairing link), or pair devices with this machine's server | [`remote.md`](remote.md) |
 | Build, test without touching your real app, open a PR or publish a release | [`development.md`](development.md) |
 | Review a pull request, add a dependency, or change CI | [`security.md`](security.md) |
@@ -28,7 +28,7 @@ crates/
 │       ├── platform/               # single instance, per-OS icons
 │       └── shared/                 # ui.rs (design system), themes, banner, assets, …
 ├── core/      # gentle-core: pure logic, no GPUI or IO; rule and parser tests live here
-├── pi-rpc/    # Gentle Shell launcher, homes, JSONL client, provider sign-in, remote relay and connections
+├── pi-rpc/    # agent engine launcher, homes, JSONL client, provider sign-in, remote relay and connections
 └── server/    # gentle-shell-server: headless agent sessions reached over SSH, Tailscale or paired devices (docs: remote.md)
 ```
 

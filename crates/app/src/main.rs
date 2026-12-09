@@ -141,13 +141,13 @@ fn main() {
     match pi_rpc::adopt_standalone_config() {
         Ok(copied) if !copied.is_empty() => {
             eprintln!(
-                "Copied {} Gentle Shell settings to its new config folder",
+                "Copied {} agent engine settings to its new config folder",
                 copied.len()
             )
         }
         Ok(_) => {}
         Err(error) => {
-            eprintln!("Could not copy Gentle Shell's settings to its new folder: {error}")
+            eprintln!("Could not copy the agent engine's settings to its new folder: {error}")
         }
     }
     app::run(folder, prompt, url, requests);

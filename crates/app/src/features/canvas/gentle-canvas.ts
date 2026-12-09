@@ -44,7 +44,7 @@ const ROLE = `You were opened from a canvas (a whiteboard) in the Gentle Shell a
 
 // Next to each prompt, unseen by the user: where the answer goes.
 const NUDGE =
-	"[From the Gentle Shell app, not the user] The user wrote this from the canvas you float over. " +
+	"[From the BBC Shell app, not the user] The user wrote this from the canvas you float over. " +
 	"If it asks you to make, draw, diagram, plan, explain or solve anything, the result goes on the canvas with canvas_edit (read it first with canvas_read), not in a file or only in chat, unless they explicitly ask for a file.";
 
 export default function gentleCanvas(pi: ExtensionAPI) {
@@ -83,7 +83,7 @@ export default function gentleCanvas(pi: ExtensionAPI) {
 			}
 		}
 		await fs.rm(req, { force: true });
-		throw new Error("The canvas didn't answer: its tab must be open in the Gentle Shell app (a closed tab can be reopened with ⌥⌘T).");
+		throw new Error("The canvas didn't answer: its tab must be open in the BBC Shell app (a closed tab can be reopened with ⌥⌘T).");
 	}
 
 	const answer = (json: Json) => {
