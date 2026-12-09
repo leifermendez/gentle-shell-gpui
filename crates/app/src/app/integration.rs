@@ -11,6 +11,7 @@ use gpui_kit::*;
 use crate::features::canvas::CanvasView;
 use crate::features::files::FileView;
 use crate::features::history::HistoryView;
+use crate::features::issues::IssuesView;
 use crate::features::terminal::TerminalView;
 use crate::features::tower::TowerView;
 use crate::shared::pane::{OpenCommitDiff, PaneFactories, PaneItem, PaneKind};
@@ -131,6 +132,19 @@ pub fn register(cx: &mut App) {
                 unsaved: None,
             }
         });
+    let issues: crate::shared::pane::PaneFactory =
+        Rc::new(|cwd: PathBuf, window: &mut Window, cx: &mut App| {
+            let view = cx.new(|cx| IssuesView::new(cwd, window, cx));
+            let focus = view.focus_handle(cx);
+            let title_view = view.clone();
+            PaneItem {
+                kind: PaneKind::Issues,
+                view: view.into(),
+                focus,
+                title: Rc::new(move |cx: &App| title_view.read(cx).title()),
+                unsaved: None,
+            }
+        });
     cx.set_global(PaneFactories {
         terminal: Some(terminal),
         file: Some(file),
@@ -139,6 +153,7 @@ pub fn register(cx: &mut App) {
         history: Some(history),
         canvas: Some(canvas),
         tower: Some(tower),
+        issues: Some(issues),
     });
 }
 

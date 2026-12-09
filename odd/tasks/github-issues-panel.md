@@ -30,10 +30,10 @@ User request, verbatim:
 
 - [ ] T1 — map Git pane, pane registration, palette/sidebar entry, explain-commit agent-tab flow, gh usage, locales — delegated explorer (Mapping trigger)
 - [x] T2 — S1, S2, S4 core: `gentle_core::git::issues` (gh args, `hasIssuesEnabled`, issue JSON parser, gh error classes, branch-name issue numbers, progress signals, agent prompt); repo detection reuses `git::avatar::github_repo` — inline — RED 8 failed / GREEN 8 passed, clippy clean
-- [ ] T3 — S3 Issues pane UI, entry points, locales (en/es), docs — route decided after T1
-- [ ] T4 — S4 in-progress detection and highlight — route decided after T1
+- [x] T3 — S3 Issues pane UI, entry points, locales (en/es), docs — delegated writer — clippy clean, 1315/1316 app tests (the 1 failure is pre-existing on `main`, fixed by PR #3)
+- [x] T4 — S4 in-progress detection and highlight — same writer as T3 — issues tests pass
 - [x] T6 — S5 core: `gentle_core::git::pull_request` (gh pr view args, missing-PR detection, PR/review/check parser for CheckRun and StatusContext, check counts, card stages, tab issue) — inline — RED 8 failed / GREEN 79 git tests passed, clippy clean
-- [ ] T7 — S5 floating issue/PR cards, collapsed chips, tab header chips, refresh policy — route decided after T1
+- [ ] T7 — S5 floating issue/PR cards, collapsed chips, tab header chips, refresh policy — partial: tab header chips (`Issue #n`, `PR #n`) done with T3; cards, collapsed chips and refresh policy open
 - [ ] T5 — full tests, rebuild and reinstall BBC Shell — inline
 
 ## Log
@@ -43,3 +43,4 @@ User request, verbatim:
 - L2 Implementation waits for `odd/tasks/bbc-brand-cleanup.md` T2–T6, whose writers own `crates/app/src/**` and the locale files. T1 runs read-only now.
 
 - L4 (2026-12-09) Rebased onto `main` (the identity commit belongs to PR #1) and opened PR #2 (base `main`). No CI checks run on this fork. The Issues pane UI (T3) and the cards (T7) are still open.
+- L5 (2026-12-09) User: "neceisto que haga issue y pr". The fork had issues disabled; enabled them to open the tracking issue. T3/T4 committed onto PR #2; the floating cards (rest of T7) stay tracked by the issue.

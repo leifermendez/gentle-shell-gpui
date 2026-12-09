@@ -15,6 +15,7 @@ pub mod genui;
 pub mod git;
 pub mod history;
 pub mod hydration;
+pub mod issues;
 pub mod memory;
 pub mod music;
 pub mod notices;

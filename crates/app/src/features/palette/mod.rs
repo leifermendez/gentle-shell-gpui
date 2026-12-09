@@ -94,6 +94,7 @@ pub enum PaletteAction {
     BrowseTabs,
     OpenFiles,
     OpenGit,
+    OpenIssues,
     SetLayoutPreset(LayoutPreset),
     /// Focus the active pane's composer (⌘L / Ctrl+Shift+L).
     FocusComposer,

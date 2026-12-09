@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 mod changes;
+pub mod gh;
 mod log;
 pub mod ops;
 mod refs;

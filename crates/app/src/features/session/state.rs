@@ -510,6 +510,13 @@ pub(super) struct GitStatus {
     pub(super) seq: u64,
     /// A deferred refresh is waiting.
     pub(super) scheduled: bool,
+    /// The GitHub issue an agent prompt opened this tab from: the tab header
+    /// shows it beside the issue its branch names.
+    pub(super) opened_from_issue: Option<u64>,
+    /// The pull request `gh` found for this tab's branch, once read.
+    pub(super) pull_request: Option<u64>,
+    /// The branch `pull_request` was read for: another branch reads again.
+    pub(super) pull_request_branch: Option<String>,
 }
 
 /// Gentle Desktop's RPC channel (`gentle-shell.desktop-rpc/v1`) in one tab.

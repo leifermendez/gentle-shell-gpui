@@ -1,0 +1,107 @@
+//! The GitHub CLI for the Issues pane: `gh` run in the folder, its answer or
+//! why it failed. Call everything here off the UI thread. Credentials are
+//! never prompted for (there is no terminal to answer), so a repository that
+//! needs a sign-in fails with `gh`'s own message instead.
+
+use std::path::Path;
+use std::process::Stdio;
+
+use gentle_core::git::issues::{GhError, classify_error};
+
+/// `gh` with `args` in `cwd`, its standard output when it succeeds.
+pub fn run(cwd: &Path, args: &[&str]) -> Result<String, GhError> {
+    let argv: Vec<&str> = std::iter::once("gh").chain(args.iter().copied()).collect();
+    let mut command = match crate::features::backend::in_folder(cwd, &argv) {
+        Some(command) => command,
+        None => {
+            let mut command = pi_rpc::command("gh");
+            command.args(args).current_dir(cwd);
+            command
+        }
+    };
+    let out = command
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| GhError::Other(format!("gh: {e}")))?;
+    answer(
+        out.status.success(),
+        &String::from_utf8_lossy(&out.stdout),
+        &String::from_utf8_lossy(&out.stderr),
+    )
+}
+
+/// `args` as the borrowed slice [`run`] takes.
+pub fn args(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+/// The pull request whose head is `branch` in `cwd`, when `gh` knows one:
+/// a branch with none, or a `gh` that can't answer, has none to show.
+pub fn pull_request_number(cwd: &Path, branch: &str) -> Option<u64> {
+    let args = gentle_core::git::pull_request::view_args(branch);
+    let answer = run(cwd, &self::args(&args)).ok()?;
+    gentle_core::git::pull_request::parse(&answer)
+        .ok()
+        .map(|pull_request| pull_request.number)
+}
+
+/// What a finished `gh` means: its output, or why it failed, in its own
+/// words (its standard error, else its standard output).
+fn answer(success: bool, stdout: &str, stderr: &str) -> Result<String, GhError> {
+    if success {
+        return Ok(stdout.to_string());
+    }
+    let message = if stderr.trim().is_empty() {
+        stdout
+    } else {
+        stderr
+    };
+    Err(classify_error(message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_successful_run_answers_its_output() {
+        assert_eq!(answer(true, "[]\n", "").unwrap(), "[]\n".to_string());
+    }
+
+    #[test]
+    fn a_signed_out_gh_asks_for_a_login() {
+        assert_eq!(
+            answer(
+                false,
+                "",
+                "To get started with GitHub CLI, please run:  gh auth login\n"
+            ),
+            Err(GhError::NotLoggedIn)
+        );
+        assert_eq!(
+            answer(
+                false,
+                "",
+                "You are not logged into any GitHub hosts. To log in, run: gh auth login"
+            ),
+            Err(GhError::NotLoggedIn)
+        );
+    }
+
+    #[test]
+    fn another_failure_keeps_ghs_message() {
+        assert_eq!(
+            answer(false, "", "  GraphQL: Could not resolve to a Repository\n"),
+            Err(GhError::Other(
+                "GraphQL: Could not resolve to a Repository".into()
+            ))
+        );
+        // No standard error: the answer itself says why.
+        assert_eq!(
+            answer(false, "no issues\n", " \n"),
+            Err(GhError::Other("no issues".into()))
+        );
+    }
+}

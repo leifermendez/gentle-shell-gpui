@@ -22,6 +22,7 @@ use super::{CONTEXT, SessionView};
 use crate::shared::language;
 use crate::shared::overlay::LiveSlots;
 use crate::shared::ui;
+use gentle_core::git::pull_request;
 use gentle_core::input_style::InputStyle;
 use gentle_core::todo_view::TodoStyle;
 use gentle_core::tools;
@@ -999,6 +1000,78 @@ impl SessionView {
     /// a click flips whichever it was (the key inverts the default).
     fn step_collapsed(&self, ix: usize, item: &Item) -> bool {
         gentle_core::transcript::step_folded(item, self.expanded.contains(&fold_key(ix, 0, STEP)))
+    }
+
+    // ── GitHub issue and pull request chips ────────────────────────────────
+
+    /// The tab was opened by an agent prompt about a GitHub issue (the
+    /// Issues pane's): its header names that issue.
+    pub(crate) fn set_opened_from_issue(&mut self, issue: Option<u64>) {
+        self.git.opened_from_issue = issue;
+    }
+
+    /// Read the pull request of the tab's branch once `gh` can name one: the
+    /// header shows `PR #n`. Reading costs a `gh` call, so it happens once
+    /// per branch, off the UI thread, and only when the branch names an
+    /// issue the tab follows.
+    fn ensure_pull_request(&mut self, cx: &mut Context<Self>) {
+        if self.is_remote() || self.tab_issue().is_none() {
+            return;
+        }
+        let Some(branch) = self.git.snapshot.as_ref().and_then(|s| s.branch.clone()) else {
+            return;
+        };
+        if self.git.pull_request_branch.as_deref() == Some(branch.as_str()) {
+            return;
+        }
+        // Another branch: its own pull request is unknown until read.
+        self.git.pull_request = None;
+        self.git.pull_request_branch = Some(branch.clone());
+        let cwd = self.cwd.clone();
+        cx.spawn(async move |this, cx| {
+            let number = cx
+                .background_executor()
+                .spawn(async move { crate::features::git::gh::pull_request_number(&cwd, &branch) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.git.pull_request = number;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The issue this tab follows: the one it was opened from, else the first
+    /// its branch names.
+    fn tab_issue(&self) -> Option<u64> {
+        let branch = self.git.snapshot.as_ref().and_then(|s| s.branch.as_deref());
+        pull_request::tab_issue(self.git.opened_from_issue, branch)
+    }
+
+    /// A compact `Issue #n` and `PR #n` above the conversation, when the
+    /// tab's branch or the issue it was opened from names them.
+    fn render_tab_chips(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.ensure_pull_request(cx);
+        let (issue, pull_request) = (self.tab_issue(), self.git.pull_request);
+        if issue.is_none() && pull_request.is_none() {
+            return None;
+        }
+        let chip = |key: &'static str, number: u64| {
+            ui::chip(format!("{}{number}", language::text(cx, key)), ui::muted()).flex_shrink_0()
+        };
+        Some(
+            h_flex()
+                .flex_none()
+                .w_full()
+                .px_3()
+                .pt_2()
+                .gap_1p5()
+                .when_some(issue, |d, number| d.child(chip("issues.tab.issue", number)))
+                .when_some(pull_request, |d, number| {
+                    d.child(chip("issues.tab.pull_request", number))
+                })
+                .into_any_element(),
+        )
     }
 
     // ── Empty and error states ─────────────────────────────────────────────
@@ -2621,6 +2694,7 @@ impl Render for SessionView {
                 .absolute()
                 .size_full(),
             )
+            .children(self.render_tab_chips(cx))
             // The progress line sits over the conversation, in its flow, so
             // it never covers a message.
             .when_some(

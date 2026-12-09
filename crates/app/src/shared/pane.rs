@@ -67,6 +67,8 @@ pub enum PaneKind {
     Canvas,
     /// Gentle Tower ([`crate::features::tower::TowerView`]).
     Tower,
+    /// A repository's GitHub issues ([`crate::features::issues::IssuesView`]).
+    Issues,
     /// A live browser stage; never part of a saved workspace.
     #[serde(skip)]
     Browser,
@@ -81,6 +83,7 @@ impl PaneKind {
             PaneKind::History => IconName::GitGraph,
             PaneKind::Canvas => IconName::PenTool,
             PaneKind::Tower => IconName::Building2,
+            PaneKind::Issues => IconName::CircleDot,
             PaneKind::Browser => IconName::Globe,
         }
     }
@@ -123,6 +126,8 @@ pub struct PaneFactories {
     pub canvas: Option<PaneFactory>,
     /// Gentle Tower for a folder.
     pub tower: Option<PaneFactory>,
+    /// The GitHub issues of the repository a folder is in.
+    pub issues: Option<PaneFactory>,
 }
 
 impl Global for PaneFactories {}

@@ -392,6 +392,12 @@ pub(super) fn screen_rows(tab_layout: TabLayout, cx: &App) -> Vec<Row> {
             PaletteAction::OpenGit,
         ),
         row(
+            IconName::CircleDot,
+            t("palette.commands.issues"),
+            t("palette.commands.issues_why"),
+            PaletteAction::OpenIssues,
+        ),
+        row(
             IconName::PanelRight,
             t("palette.commands.toggle_sidebar"),
             keyed(

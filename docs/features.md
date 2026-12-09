@@ -175,6 +175,14 @@ Click a commit for its details under the list: the whole message and the files i
 
 ---
 
+### Issues — A repository's GitHub issues, and the ones in progress
+
+A pane beside your work (⌘K → Issues) for a workspace whose repository is on GitHub. It reads the main remote (`origin`, else the first) to find `owner/repo`, then asks the GitHub CLI (`gh`) whether the repository has issues and lists them in the workspace folder, so private repositories work with your `gh` login. The header names the repository, carries the filter (Open, Closed, Assigned to me), a search over the loaded issues' numbers, titles and labels, and a refresh button.
+
+Each row shows the state, `#number`, the title, its labels in their GitHub colors, the assignee's initials (their login in the tooltip) and how long ago it last changed. A click opens an agent tab that works on the issue (its number, title and URL in the prompt, and a first step of reading it with `gh issue view --comments`); the arrow opens the issue on GitHub. An issue already being worked on is marked with an accent bar and a note saying why: the local branches whose name names it (`feat/172-…`), the pull requests that close it, or an agent tab opened from it.
+
+---
+
 ### Command palette (⌘K) — Every command, one keystroke away
 
 Categories: All, Commands, Workspaces, Tabs (every tab of every workspace, by title or workspace), Files, Branches. Includes every agent engine slash command and skill. ↑↓ move, ↵ runs, Tab or ←→ (while the search is empty) switch category, Esc closes. The agent engine commands whose screen only exists in the terminal open the app's own: `/gentle:usage` and `/gentle:stats` open Usage (Subscription / Local stats), `/gentle:agents` the Agents window and `/gentle:jobs` its Jobs tab, `/gentle:profiles` (no arguments) Profiles, `/gentle:commands` ⌘K, `/gentle:changes` Review. Shortcuts and the leader key are yours to change: **Open keymap file** edits `keymap.json` and **Reload keymap** applies it without restarting (see [Keymap file](integrations.md#keymap-file-sharedkeymaprs-gentle_corekeymap)); both also appear in **Configuration → Keyboard**, which shows the file's path and lists every action with its keys: search it, **Change** an action's keys by pressing the new ones (it tells you what those keys run now before saving), **Reset** it to its defaults or **Unbind** it; each change is written to `keymap.json` and applies at once. Below that list, a searchable reference shows the default shortcuts grouped by area, as the app binds them before `keymap.json` changes them. Opened with the keyboard on a browser card (the card or its page), it lists that card's **Maximize**, **Restore**, **Hide** and **Close browser card** first, whichever apply.
