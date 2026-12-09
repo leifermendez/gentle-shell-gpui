@@ -21,7 +21,7 @@ User request, verbatim:
 ## Tasks
 
 - [ ] T1 — map Git pane, pane registration, palette/sidebar entry, explain-commit agent-tab flow, gh usage, locales — delegated explorer (Mapping trigger)
-- [ ] T2 — S1, S2 core: GitHub repo detection and `gh` issue reading/parsing in `gentle_core`, with tests — route decided after T1
+- [x] T2 — S1, S2, S4 core: `gentle_core::git::issues` (gh args, `hasIssuesEnabled`, issue JSON parser, gh error classes, branch-name issue numbers, progress signals, agent prompt); repo detection reuses `git::avatar::github_repo` — inline — RED 8 failed / GREEN 8 passed, clippy clean
 - [ ] T3 — S3 Issues pane UI, entry points, locales (en/es), docs — route decided after T1
 - [ ] T4 — S4 in-progress detection and highlight — route decided after T1
 - [ ] T5 — full tests, rebuild and reinstall BBC Shell — inline
@@ -29,4 +29,5 @@ User request, verbatim:
 ## Log
 
 - L1 (2026-12-09) User asked whether a workspace's GitHub repo issues could be listed; then: the verbatim request quoted above.
+- L3 (2026-12-09) User: "arranca". Work moved to an isolated worktree `../gentle-shell-gpui-issues` on `feat/github-issues` from `61feac5`, so it does not wait for the brand cleanup; merge after both land. `gh issue list --json` fields verified on `builberbot/builderbot-manager`; `comments` excluded (full bodies).
 - L2 Implementation waits for `odd/tasks/bbc-brand-cleanup.md` T2–T6, whose writers own `crates/app/src/**` and the locale files. T1 runs read-only now.

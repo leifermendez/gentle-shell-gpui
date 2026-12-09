@@ -5,11 +5,12 @@
 //! stashes, worktrees and submodules, `log` commits and their graph's lanes,
 //! `ops` the Git pane's operations and a commit's changed files, `commit`
 //! the Changes tab's commit button, `avatar` where an author's picture comes
-//! from.
+//! from, `issues` the Issues pane's GitHub issues.
 
 pub mod activity;
 pub mod avatar;
 pub mod commit;
+pub mod issues;
 pub mod log;
 pub mod ops;
 pub mod refs;
