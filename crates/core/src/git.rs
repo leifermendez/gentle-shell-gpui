@@ -13,6 +13,7 @@ pub mod commit;
 pub mod issues;
 pub mod log;
 pub mod ops;
+pub mod pull_request;
 pub mod refs;
 pub mod repo;
 pub mod status;

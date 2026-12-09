@@ -18,12 +18,22 @@ User request, verbatim:
 - **S3** "si tiene issue listarla con buen ui ux": list the issues in a pane that follows the app's existing pane, design-system, and Git-pane patterns. Issues are read through the GitHub CLI (`gh issue list --json ...`) in the workspace folder, so private repositories work with the user's `gh` login. Assumptions: open issues by default with filters (open / closed / assigned to me) and text search; each row shows number, title, labels, assignee avatar or initials, and age; loading and error states (for example `gh` missing or not logged in) say what to do; clicking an issue opens an agent tab with the issue as context, reusing the existing "open an agent tab that explains it" commit flow.
 - **S4** "si ya se esta trabajnad en un issue que salga resalta": highlight issues already being worked on. Assumption, pending user confirmation: an issue counts as in progress when any of these holds: a local branch name contains its number (for example `feat/123-...`, `issue-123`); an open pull request references it (`closedByPullRequestsReferences`); or an agent tab in this workspace was opened from it. The highlight says which signal applies.
 
+- **S5** User, verbatim: "quiero este diseño analizar viabilidad" with the mockups `~/Downloads/Tarjeta flotante · solo issue (sin PR)-html.zip`, `~/Downloads/Tarjetas flotantes · contraídas-html.zip`, `~/Downloads/Tarjeta flotante · PR + issue-html.zip`; then chose "A" (add the cards to this plan, phase 1 together with the panel). Phase 1 scope: floating cards over the conversation, beside the existing todo island, following the mockups' layout:
+  - Issue-only card: stages Issue → Branch → Fix → PR → Merge, the issue title, the notice "no PR yet; once it is opened with `Closes #N` this card follows the PR", buttons "Create PR now" (asks the agent) and "View issue".
+  - PR card: stages Issue → Commits → CI → Review → Merge, the issue link, the branch chip, the CI checks list (name, state, duration), buttons "Open PR", "View CI", "Issue".
+  - Collapsed variant: one chip row per card (PR number, CI summary; issue number and state).
+  - Tab header chips with the tab's issue and PR numbers.
+  - Data: `gh pr view <branch> --json ...` for the tab's branch, refreshed when a turn ends and periodically only while checks are pending.
+  - Out of phase 1 (not viable from GitHub data): review-loop rounds/findings and per-criterion "running" state; sidebar counts and issue-body criteria are phase 2.
+
 ## Tasks
 
 - [ ] T1 — map Git pane, pane registration, palette/sidebar entry, explain-commit agent-tab flow, gh usage, locales — delegated explorer (Mapping trigger)
 - [x] T2 — S1, S2, S4 core: `gentle_core::git::issues` (gh args, `hasIssuesEnabled`, issue JSON parser, gh error classes, branch-name issue numbers, progress signals, agent prompt); repo detection reuses `git::avatar::github_repo` — inline — RED 8 failed / GREEN 8 passed, clippy clean
 - [ ] T3 — S3 Issues pane UI, entry points, locales (en/es), docs — route decided after T1
 - [ ] T4 — S4 in-progress detection and highlight — route decided after T1
+- [x] T6 — S5 core: `gentle_core::git::pull_request` (gh pr view args, missing-PR detection, PR/review/check parser for CheckRun and StatusContext, check counts, card stages, tab issue) — inline — RED 8 failed / GREEN 79 git tests passed, clippy clean
+- [ ] T7 — S5 floating issue/PR cards, collapsed chips, tab header chips, refresh policy — route decided after T1
 - [ ] T5 — full tests, rebuild and reinstall BBC Shell — inline
 
 ## Log
