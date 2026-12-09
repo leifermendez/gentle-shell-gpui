@@ -181,10 +181,10 @@ A pane beside your work (⌘K → Issues) for a workspace whose repository is on
 
 Each row shows the state, `#number`, the title, its labels in their GitHub colors, the assignee's initials (their login in the tooltip) and how long ago it last changed. A click opens an agent tab that works on the issue (its number, title and URL in the prompt, and a first step of reading it with `gh issue view --comments`); the arrow opens the issue on GitHub. An issue already being worked on is marked with an accent bar and a note saying why: the local branches whose name names it (`feat/172-…`), the pull requests that close it, or an agent tab opened from it.
 
-An agent tab that follows an issue (opened from the pane, or on a branch whose name names one) shows chips above the conversation: the issue's `#number`, its pull request's `PR #number` and a `CI passed/total` summary. A click unfolds the floating card below them:
+An agent tab that follows an issue shows a floating card docked below the Todos island (top-right in a wide pane, centered in a narrow one). A tab follows the issue it was opened from in the pane, else the one its branch names (`fix/208-…`), else the first one a message names (`issue #208`, `issue 208`, `#208` or an `/issues/208` link; not `PR #202`). The header reads `Issue #208 · title · No PR` or `PR #202 · title · Open`; a click folds the card to that row, and another unfolds it.
 
-- **No pull request yet**: the stages Issue → Branch → Fix → PR → Merge, a note that the card follows the pull request once one is opened with `Closes #N`, **Create PR now** (asks the agent to commit, push and open it) and **View issue**.
-- **With a pull request**: the stages Issue → Commits → CI → Review → Merge, `Closes #N` when it does, the branch and its base, the checks (failed and running first, with how long each ran), **Open PR**, **View CI** (the first failed check, else the checks) and **Issue**.
+- **No pull request yet**: the stages Issue → Branch → Fix → PR → Merge as bars, each with a detail (`#208`, the branch, `3 commits`), a note that the card follows the pull request once one is opened with `Closes #N`, **Create PR now** (asks the agent to commit, push and open it) and **View issue**.
+- **With a pull request**: the issue and the branch, the stages Issue → Commits → CI → Review → Merge (`6 · e68bc78`, `1 of 2`, the review's state), the checks in a framed list (failed and running first, with how long each ran), **Open PR**, **View CI** (the first failed check, else the checks) and **Issue**.
 
 The card reads again when a turn ends, and every 30 seconds while a check is still pending.
 

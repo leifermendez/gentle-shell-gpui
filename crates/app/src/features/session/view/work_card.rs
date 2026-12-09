@@ -1,19 +1,21 @@
-//! The floating issue and pull request card: a chip row at the top of the
-//! conversation (the card folded) that unfolds into the card, which follows
-//! the tab's issue from its branch to the merge of its pull request.
+//! The floating issue and pull request card: it docks below the todo island
+//! and follows the tab's issue from its branch to the merge of its pull
+//! request. Folded, it is its header row alone.
 
 use std::time::Duration;
 
 use gentle_core::git::issues::{self, Issue};
 use gentle_core::git::pull_request::{
-    self, Check, CheckState, Checks, PullRequest, Stage, Status, Track,
+    self, Check, CheckState, Checks, PullRequest, Review, Stage, Status, Track,
 };
+use gentle_core::transcript::Item;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::todo_island::{TODO_TOP, todo_left};
 use crate::features::git;
 use crate::features::session::SessionView;
 use crate::shared::button::ActionButton;
@@ -23,9 +25,9 @@ use crate::shared::ui;
 /// How often an open pull request with pending checks is read again.
 const POLL: Duration = Duration::from_secs(30);
 /// The card's width at 100 %; a narrower pane narrows it.
-const CARD_W: f32 = 360.;
-/// The card's top: just below its chip row.
-const CARD_TOP: f32 = 38.;
+const CARD_W: f32 = 400.;
+/// Air between the todo island and the card.
+const CARD_GAP: f32 = 8.;
 /// Checks listed before the rest fold into "+N more".
 const CARD_CHECKS: usize = 5;
 
@@ -37,13 +39,35 @@ impl SessionView {
     }
 
     /// The issue this tab follows: the one it was opened from, else the first
-    /// its branch names.
+    /// its branch names, else the first a message of the conversation names.
     fn tab_issue(&self) -> Option<u64> {
-        pull_request::tab_issue(self.git.work.opened_from_issue, self.tab_branch())
+        pull_request::tab_issue(self.git.work.opened_from_issue, self.tab_branch()).or(self
+            .git
+            .work
+            .mention
+            .1)
     }
 
     fn tab_branch(&self) -> Option<&str> {
         self.git.snapshot.as_ref().and_then(|s| s.branch.as_deref())
+    }
+
+    /// Search the messages added since the last search for an issue the user
+    /// names (`issue #208`); the first one found stays.
+    fn scan_mentions(&mut self) {
+        let items = &self.transcript.items;
+        let (mut scanned, mut found) = self.git.work.mention;
+        // A new conversation starts over.
+        if items.len() < scanned {
+            (scanned, found) = (0, None);
+        }
+        let found = found.or_else(|| {
+            items[scanned..].iter().find_map(|item| match item {
+                Item::User { text, .. } => issues::mentioned_issue(text),
+                _ => None,
+            })
+        });
+        self.git.work.mention = (items.len(), found);
     }
 
     /// Read the card's issue, pull request and commits once per branch and
@@ -52,6 +76,7 @@ impl SessionView {
         if self.is_remote() {
             return;
         }
+        self.scan_mentions();
         let (Some(issue), Some(branch)) = (self.tab_issue(), self.tab_branch()) else {
             return;
         };
@@ -114,13 +139,7 @@ impl SessionView {
     /// While the pull request's checks are pending, read it again every
     /// [`POLL`]; one timer at a time, none once the checks settle.
     fn poll_work(&mut self, cx: &mut Context<Self>) {
-        let polls = self
-            .git
-            .work
-            .pull_request
-            .as_ref()
-            .is_some_and(pull_request::polls);
-        if !polls || self.git.work.polling {
+        if !self.work_polls() || self.git.work.polling {
             return;
         }
         self.git.work.polling = true;
@@ -128,13 +147,7 @@ impl SessionView {
             cx.background_executor().timer(POLL).await;
             let _ = this.update(cx, |this, cx| {
                 this.git.work.polling = false;
-                if this
-                    .git
-                    .work
-                    .pull_request
-                    .as_ref()
-                    .is_some_and(pull_request::polls)
-                {
+                if this.work_polls() {
                     this.read_work(cx);
                 }
             });
@@ -142,96 +155,196 @@ impl SessionView {
         .detach();
     }
 
+    fn work_polls(&self) -> bool {
+        self.git
+            .work
+            .pull_request
+            .as_ref()
+            .is_some_and(pull_request::polls)
+    }
+
     fn toggle_work_card(&mut self, cx: &mut Context<Self>) {
-        self.git.work.open = !self.git.work.open;
+        self.git.work.folded = !self.git.work.folded;
         cx.notify();
     }
 
-    /// The card folded: the issue, its pull request and the CI summary as
-    /// chips above the conversation. A click unfolds the card.
-    pub(super) fn render_tab_chips(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The card, docked below the todo island (`below_island`: the island is
+    /// drawn), at the island's edge: top-right in a wide pane, centered in a
+    /// narrow one.
+    pub(super) fn render_work_card(
+        &mut self,
+        rem_size: Pixels,
+        below_island: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.ensure_work(cx);
-        let issue = self.tab_issue();
-        let work = &self.git.work;
-        let pr = work.pull_request.as_ref();
-        if issue.is_none() && pr.is_none() {
-            return None;
-        }
-        let open = work.open;
-        let issue_tone = issue_tone(work.issue.as_ref());
-        let ci = pr
-            .map(|pr| Checks::of(&pr.checks))
-            .filter(|c| c.total() > 0);
-        let key = if open {
-            "issues.card.hide"
-        } else {
-            "issues.card.show"
-        };
-        let toggle = h_flex()
-            .id("work-card-toggle")
-            .debug_selector(|| "work-card-toggle".into())
-            .gap_1p5()
-            .p_0p5()
-            .rounded_md()
-            .cursor_pointer()
-            .hover(|d| d.bg(ui::surface_hover()))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_work_card(cx)))
-            .tooltip(move |window, cx| Tooltip::new(language::text(cx, key)).build(window, cx))
-            .when_some(issue, |d, number| {
-                d.child(chip(IconName::CircleDot, format!("#{number}"), issue_tone))
-            })
-            .when_some(pr, |d, pr| {
-                let text = format!(
-                    "{}{}",
-                    language::text(cx, "issues.tab.pull_request"),
-                    pr.number
-                );
-                d.child(chip(IconName::GitCompare, text, pr_tone(pr)))
-            })
-            .when_some(ci, |d, ci| {
-                let (icon, tone) = ci_look(&ci);
-                let text = format!(
-                    "{} {}/{}",
-                    language::text(cx, "issues.card.ci"),
-                    ci.passed,
-                    ci.total()
-                );
-                d.child(chip(icon, text, tone))
-            })
-            .child(
-                Icon::new(if open {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                })
-                .xsmall()
-                .text_color(ui::faint()),
-            );
+        let number = self.tab_issue()?;
+        // A folder outside git, or not yet read, has no branch to follow.
+        self.tab_branch()?;
+        let pane = self.pane_width.get() / f32::from(rems(1. / 16.).to_pixels(rem_size));
+        let w = (pane - 32.).clamp(240., CARD_W);
+        let top = below_island
+            .then(|| self.todo_island_bottom())
+            .flatten()
+            .map_or(TODO_TOP, |bottom| bottom + CARD_GAP);
+        let folded = self.git.work.folded;
         Some(
-            h_flex()
-                .flex_none()
-                .w_full()
-                .px_3()
-                .pt_2()
-                .child(toggle)
+            v_flex()
+                .id("work-card")
+                .debug_selector(|| "work-card".into())
+                .absolute()
+                .top(rems(top / 16.))
+                .left(rems(todo_left(pane, w) / 16.))
+                .w(rems(w / 16.))
+                .overflow_hidden()
+                .rounded(rems(14. / 16.))
+                .bg(ui::popover_bg())
+                .border_1()
+                .border_color(ui::border())
+                .occlude()
+                .shadow(vec![BoxShadow {
+                    color: ui::backdrop().opacity(0.28),
+                    offset: point(px(0.), px(10.)),
+                    blur_radius: px(30.),
+                    spread_radius: px(1.),
+                    inset: false,
+                }])
+                .child(self.render_work_header(number, cx))
+                .when(!folded, |d| d.child(self.render_work_body(number, cx)))
                 .into_any_element(),
         )
     }
 
-    /// The card unfolded: where the issue's work stands, stage by stage, with
-    /// the pull request's checks once there is one.
-    pub(super) fn render_work_card(
-        &self,
-        rem_size: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    /// "Issue #208 · title · Sin PR" or "PR #202 · title · Abierto": a click
+    /// folds or unfolds the card.
+    fn render_work_header(&self, number: u64, cx: &mut Context<Self>) -> impl IntoElement {
         let work = &self.git.work;
-        if !work.open {
-            return None;
-        }
-        let number = self.tab_issue()?;
-        let branch = self.tab_branch().map(str::to_string);
         let pr = work.pull_request.as_ref();
+        let (label, shown, title, tone) = match pr {
+            Some(pr) => ("issues.card.pr", pr.number, pr.title.clone(), pr_tone(pr)),
+            None => (
+                "issues.card.issue",
+                number,
+                work.issue
+                    .as_ref()
+                    .map(|i| i.title.clone())
+                    .unwrap_or_default(),
+                issue_tone(work.issue.as_ref()),
+            ),
+        };
+        let (badge_key, badge_tone) = match pr {
+            None => ("issues.card.badge.no_pr", ui::warning()),
+            Some(pr) => match (pr.state, pr.draft) {
+                (pull_request::State::Merged, _) => ("issues.card.badge.merged", ui::purple()),
+                (pull_request::State::Closed, _) => ("issues.card.badge.closed", ui::danger()),
+                (_, true) => ("issues.card.badge.draft", ui::muted()),
+                _ => ("issues.card.badge.open", ui::success()),
+            },
+        };
+        let folded = work.folded;
+        let tip = if folded {
+            "issues.card.show"
+        } else {
+            "issues.card.hide"
+        };
+        let pr_url = pr.map(|pr| pr.url.clone());
+        h_flex()
+            .id("work-card-header")
+            .debug_selector(|| "work-card-header".into())
+            .gap(rems(10. / 16.))
+            .pl(rems(14. / 16.))
+            .pr(rems(12. / 16.))
+            .py(rems(11. / 16.))
+            .cursor_pointer()
+            .hover(|d| d.bg(ui::surface_hover().opacity(0.45)))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_work_card(cx)))
+            .tooltip(move |window, cx| Tooltip::new(language::text(cx, tip)).build(window, cx))
+            .child(
+                div()
+                    .size(rems(28. / 16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(rems(8. / 16.))
+                    .bg(tone.opacity(0.14))
+                    .child(
+                        Icon::new(if pr.is_some() {
+                            IconName::GitCompare
+                        } else {
+                            IconName::CircleDot
+                        })
+                        .small()
+                        .text_color(tone),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(rems(14. / 16.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(ui::fg())
+                    .child(language::text(cx, label)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .font_family(ui::mono())
+                    .text_size(ui::code_rems(12.))
+                    .text_color(ui::muted())
+                    .child(format!("#{shown}")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(rems(13. / 16.))
+                    .text_color(ui::muted())
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .h(rems(20. / 16.))
+                    .px(rems(8. / 16.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .text_size(rems(11. / 16.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(badge_tone)
+                    .bg(badge_tone.opacity(0.14))
+                    .child(language::text(cx, badge_key)),
+            )
+            .when_some(pr_url, |d, url| {
+                d.child(
+                    ActionButton::new("work-card-github")
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(IconName::ExternalLink))
+                        .tooltip(language::text(cx, "issues.card.open_github"))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            cx.open_url(&url);
+                        }),
+                )
+            })
+            .child(
+                Icon::new(if folded {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronUp
+                })
+                .small()
+                .text_color(ui::muted()),
+            )
+    }
+
+    fn render_work_body(&self, number: u64, cx: &mut Context<Self>) -> impl IntoElement {
+        let work = &self.git.work;
+        let pr = work.pull_request.as_ref();
+        let branch = self.tab_branch().map(str::to_string);
         let track = Track {
             issue: Some(number),
             branch: branch.as_deref(),
@@ -239,92 +352,58 @@ impl SessionView {
             pull_request: pr,
         };
         let stages = pull_request::stages(&track);
-        let pane = self.pane_width.get() / f32::from(rems(1. / 16.).to_pixels(rem_size));
-        let w = (pane - 24.).clamp(220., CARD_W);
         let issue_url = work.issue.as_ref().map(|issue| issue.url.clone());
-        let title = pr
-            .map(|pr| pr.title.clone())
-            .or_else(|| work.issue.as_ref().map(|issue| issue.title.clone()))
-            .unwrap_or_default();
 
-        let header = h_flex()
-            .gap_2()
-            .items_start()
-            .child(badge(pr, work.issue.as_ref()))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
+        let mut body = v_flex()
+            .border_t_1()
+            .border_color(ui::border())
+            .px(rems(14. / 16.))
+            .pt(rems(12. / 16.))
+            .pb(rems(14. / 16.))
+            .gap(rems(12. / 16.));
+        if let Some(pr) = pr {
+            body = body.child(self.render_work_links(number, pr));
+        }
+        body = body.child(render_stages(&stages, &self.stage_details(number, cx), cx));
+        body = match pr {
+            Some(pr) => body.child(render_checks(pr, cx)),
+            None => body.child(
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .p(rems(10. / 16.))
+                    .rounded(rems(10. / 16.))
+                    .bg(ui::warning().opacity(0.12))
                     .child(
-                        div()
-                            .text_size(rems(10.5 / 16.))
-                            .text_color(ui::muted())
-                            .child(headline(number, pr, cx)),
+                        Icon::new(IconName::GitCompare)
+                            .xsmall()
+                            .text_color(ui::warning())
+                            .mt(px(2.)),
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_size(rems(12.5 / 16.))
-                            .font_weight(FontWeight::MEDIUM)
                             .text_color(ui::fg())
-                            .line_clamp(2)
-                            .child(title),
-                    ),
-            )
-            .child(
-                ActionButton::new("work-card-close")
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::new(IconName::X))
-                    .tooltip(language::text(cx, "issues.card.hide"))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_work_card(cx))),
-            );
-
-        let body = match pr {
-            None => v_flex().gap_2().child(
-                div()
-                    .text_size(rems(11. / 16.))
-                    .text_color(ui::muted())
-                    .child(
-                        language::text(cx, "issues.card.no_pr").replace("{n}", &number.to_string()),
+                            .child(
+                                language::text(cx, "issues.card.no_pr")
+                                    .replace("{n}", &number.to_string()),
+                            ),
                     ),
             ),
-            Some(pr) => v_flex()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .flex_wrap()
-                        .when(pr.closing_issues.contains(&number), |d| {
-                            let text = language::text(cx, "issues.card.closes")
-                                .replace("{n}", &number.to_string());
-                            d.child(chip(
-                                IconName::CircleDot,
-                                text,
-                                issue_tone(work.issue.as_ref()),
-                            ))
-                        })
-                        .child(
-                            chip(
-                                IconName::GitBranch,
-                                format!("{} → {}", pr.head, pr.base),
-                                ui::muted(),
-                            )
-                            .min_w_0(),
-                        ),
-                )
-                .child(self.render_checks(pr, cx)),
         };
 
-        let mut actions = h_flex().gap_1p5().flex_wrap();
+        let mut actions = h_flex().gap_2();
         match pr {
             None => {
-                let prompt_branch = branch.clone().unwrap_or_default();
+                let prompt_branch = branch.unwrap_or_default();
                 actions = actions.child(
                     ActionButton::new("work-card-create-pr")
                         .debug_selector(|| "work-card-create-pr".into())
                         .primary()
-                        .xsmall()
+                        .small()
+                        .flex_1()
                         .icon(Icon::new(IconName::GitCompare))
                         .label(language::text(cx, "issues.card.create_pr"))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -335,7 +414,7 @@ impl SessionView {
                 if let Some(url) = issue_url {
                     actions = actions.child(link_button(
                         "work-card-view-issue",
-                        IconName::ExternalLink,
+                        IconName::CircleDot,
                         language::text(cx, "issues.card.view_issue"),
                         url,
                     ));
@@ -345,7 +424,7 @@ impl SessionView {
                 actions = actions
                     .child(link_button(
                         "work-card-open-pr",
-                        IconName::ExternalLink,
+                        IconName::GitCompare,
                         language::text(cx, "issues.card.open_pr"),
                         pr.url.clone(),
                     ))
@@ -367,210 +446,315 @@ impl SessionView {
                     });
             }
         }
-
-        Some(
-            v_flex()
-                .id("work-card")
-                .debug_selector(|| "work-card".into())
-                .absolute()
-                .top(rems(CARD_TOP / 16.))
-                .left(rems(12. / 16.))
-                .w(rems(w / 16.))
-                .p_3()
-                .gap_3()
-                .rounded(rems(14. / 16.))
-                .bg(ui::popover_bg())
-                .border_1()
-                .border_color(ui::border_strong().opacity(0.8))
-                .occlude()
-                .shadow(vec![BoxShadow {
-                    color: ui::backdrop().opacity(0.34),
-                    offset: point(px(0.), px(10.)),
-                    blur_radius: px(30.),
-                    spread_radius: px(2.),
-                    inset: false,
-                }])
-                .child(header)
-                .child(render_stages(&stages, cx))
-                .child(body)
-                .child(actions)
-                .into_any_element(),
-        )
+        body.child(actions)
     }
 
-    fn render_checks(&self, pr: &PullRequest, cx: &App) -> AnyElement {
-        if pr.checks.is_empty() {
-            return div()
-                .text_size(rems(11. / 16.))
-                .text_color(ui::faint())
-                .child(language::text(cx, "issues.card.no_checks"))
-                .into_any_element();
-        }
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as i64);
-        // Failed and running checks first: they are what needs a look.
-        let mut checks: Vec<&Check> = pr.checks.iter().collect();
-        checks.sort_by_key(|check| check_rank(check.state));
-        let hidden = checks.len().saturating_sub(CARD_CHECKS);
-        v_flex()
-            .gap_1()
-            .children(checks.into_iter().take(CARD_CHECKS).map(|check| {
-                let (icon, tone) = check_look(check.state);
-                h_flex()
-                    .gap_2()
-                    .child(Icon::new(icon).xsmall().text_color(tone))
+    /// The issue the pull request works on (a click opens it) and its branch.
+    fn render_work_links(&self, number: u64, pr: &PullRequest) -> impl IntoElement {
+        let issue = self.git.work.issue.as_ref();
+        let title = issue.map(|i| i.title.clone()).unwrap_or_default();
+        let url = issue.map(|i| i.url.clone());
+        h_flex()
+            .gap_1p5()
+            .min_w_0()
+            .child(
+                link_chip()
+                    .id("work-card-issue-link")
+                    .flex_shrink(1.)
+                    .when_some(url, |d, url| {
+                        d.cursor_pointer()
+                            .hover(|d| d.bg(ui::surface_hover()))
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                    })
+                    .child(
+                        Icon::new(IconName::CircleDot)
+                            .xsmall()
+                            .text_color(issue_tone(issue)),
+                    )
                     .child(
                         div()
-                            .flex_1()
+                            .flex_none()
+                            .font_family(ui::mono())
+                            .text_size(ui::code_rems(12.))
+                            .text_color(ui::muted())
+                            .child(format!("#{number}")),
+                    )
+                    .child(div().min_w_0().truncate().child(title)),
+            )
+            .child(
+                Icon::new(IconName::ChevronRight)
+                    .xsmall()
+                    .text_color(ui::faint()),
+            )
+            .child(
+                link_chip()
+                    .flex_shrink(1.)
+                    .child(
+                        Icon::new(IconName::GitBranch)
+                            .xsmall()
+                            .text_color(ui::muted()),
+                    )
+                    .child(
+                        div()
                             .min_w_0()
                             .truncate()
-                            .text_size(rems(11. / 16.))
-                            .text_color(ui::fg())
-                            .child(check.name.clone()),
-                    )
-                    .when_some(pull_request::check_duration_ms(check, now_ms), |d, ms| {
-                        d.child(
+                            .font_family(ui::mono())
+                            .text_size(ui::code_rems(12.))
+                            .child(pr.head.clone()),
+                    ),
+            )
+    }
+
+    /// The line under each stage's name: `#208`, the branch, `3 commits`,
+    /// `6 · e68bc78`, `1 of 2`, the review's state, or a dash.
+    fn stage_details(&self, number: u64, cx: &App) -> Vec<String> {
+        let work = &self.git.work;
+        let pr = work.pull_request.as_ref();
+        let dash = || "—".to_string();
+        let stages = pull_request::stages(&Track {
+            issue: Some(number),
+            branch: self.tab_branch(),
+            commits_ahead: work.commits_ahead,
+            pull_request: pr,
+        });
+        stages
+            .iter()
+            .map(|&(stage, _)| match stage {
+                Stage::Issue => format!("#{number}"),
+                Stage::Branch => self.tab_branch().map_or_else(dash, str::to_string),
+                Stage::Fix if work.commits_ahead > 0 => {
+                    language::text(cx, "issues.card.detail.commits")
+                        .replace("{n}", &work.commits_ahead.to_string())
+                }
+                Stage::Commits => match pr {
+                    Some(pr) => match pr.head_oid.as_deref() {
+                        Some(oid) => format!("{} · {}", pr.commits, &oid[..oid.len().min(7)]),
+                        None => pr.commits.to_string(),
+                    },
+                    None => dash(),
+                },
+                Stage::Ci => match pr.map(|pr| Checks::of(&pr.checks)) {
+                    Some(checks) if checks.total() > 0 => {
+                        language::text(cx, "issues.card.detail.of")
+                            .replace("{a}", &checks.passed.to_string())
+                            .replace("{b}", &checks.total().to_string())
+                    }
+                    _ => dash(),
+                },
+                Stage::Review => match pr.map(|pr| pr.review) {
+                    Some(Review::Approved) => language::text(cx, "issues.card.review.approved"),
+                    Some(Review::ChangesRequested) => {
+                        language::text(cx, "issues.card.review.changes")
+                    }
+                    Some(Review::Required) => language::text(cx, "issues.card.review.required"),
+                    _ => dash(),
+                },
+                Stage::Merge if pr.is_some_and(|pr| pr.state == pull_request::State::Merged) => {
+                    language::text(cx, "issues.card.badge.merged")
+                }
+                _ => dash(),
+            })
+            .collect()
+    }
+}
+
+/// The stages side by side, each a bar over its name and a detail line: a
+/// full bar done, half while it runs, red when it failed, gray ahead.
+fn render_stages(stages: &[(Stage, Status)], details: &[String], cx: &App) -> AnyElement {
+    h_flex()
+        .w_full()
+        .gap(rems(6. / 16.))
+        .items_start()
+        .children(
+            stages
+                .iter()
+                .zip(details)
+                .map(|(&(stage, status), detail)| {
+                    let bar = h_flex()
+                        .w_full()
+                        .h(rems(4. / 16.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .map(|d| match status {
+                            Status::Done => d.bg(ui::success()),
+                            Status::Failed => d.bg(ui::danger()),
+                            Status::Waiting => d.bg(ui::border()),
+                            Status::Active => d
+                                .bg(ui::accent().opacity(0.2))
+                                .child(div().w(relative(0.5)).h_full().bg(ui::accent())),
+                        });
+                    let detail_tone = match status {
+                        Status::Active => ui::accent(),
+                        Status::Failed => ui::danger(),
+                        _ => ui::muted(),
+                    };
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(rems(6. / 16.))
+                        .child(bar)
+                        .child(
+                            div()
+                                .text_size(rems(12. / 16.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(ui::fg())
+                                .truncate()
+                                .child(language::text(cx, stage_key(stage))),
+                        )
+                        .child(
+                            div()
+                                .font_family(ui::mono())
+                                .text_size(ui::code_rems(11.))
+                                .text_color(detail_tone)
+                                .truncate()
+                                .child(detail.clone()),
+                        )
+                }),
+        )
+        .into_any_element()
+}
+
+/// The pull request's checks in a framed list: failed and running first,
+/// each with how long it ran or what it waits for.
+fn render_checks(pr: &PullRequest, cx: &App) -> AnyElement {
+    let frame = v_flex()
+        .rounded(rems(10. / 16.))
+        .border_1()
+        .border_color(ui::border());
+    if pr.checks.is_empty() {
+        return frame
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(rems(12.5 / 16.))
+                    .text_color(ui::muted())
+                    .child(language::text(cx, "issues.card.no_checks")),
+            )
+            .into_any_element();
+    }
+    let counts = Checks::of(&pr.checks);
+    let workflow = pr.checks[0].workflow.clone().filter(|first| {
+        pr.checks
+            .iter()
+            .all(|check| check.workflow.as_ref() == Some(first))
+    });
+    let heading = match workflow {
+        Some(workflow) => format!("CI · {workflow}"),
+        None => "CI".to_string(),
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let mut checks: Vec<&Check> = pr.checks.iter().collect();
+    checks.sort_by_key(|check| check_rank(check.state));
+    let hidden = checks.len().saturating_sub(CARD_CHECKS);
+    frame
+        .child(
+            h_flex()
+                .justify_between()
+                .px_3()
+                .pt_2()
+                .pb_1()
+                .font_family(ui::mono())
+                .text_size(ui::code_rems(10.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ui::muted())
+                .child(heading.to_uppercase())
+                .child(
+                    language::text(cx, "issues.card.detail.of")
+                        .replace("{a}", &counts.passed.to_string())
+                        .replace("{b}", &counts.total().to_string())
+                        .to_uppercase(),
+                ),
+        )
+        .children(
+            checks
+                .into_iter()
+                .take(CARD_CHECKS)
+                .enumerate()
+                .map(|(index, check)| {
+                    let (icon, tone) = check_look(check.state);
+                    let right = match check.state {
+                        CheckState::Running => language::text(cx, "issues.card.check.running"),
+                        CheckState::Pending => language::text(cx, "issues.card.check.pending"),
+                        CheckState::Skipped => language::text(cx, "issues.card.check.skipped"),
+                        _ => pull_request::check_duration_ms(check, now_ms)
+                            .map(ui::format_duration)
+                            .unwrap_or_default(),
+                    };
+                    h_flex()
+                        .gap(rems(10. / 16.))
+                        .px_3()
+                        .py_2()
+                        .when(index > 0, |d| d.border_t_1().border_color(ui::border()))
+                        .child(Icon::new(icon).small().text_color(tone))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(ui::mono())
+                                .text_size(ui::code_rems(12.))
+                                .text_color(ui::fg())
+                                .child(check.name.clone()),
+                        )
+                        .child(
                             div()
                                 .flex_none()
                                 .font_family(ui::mono())
-                                .text_size(ui::code_rems(10.))
-                                .text_color(ui::faint())
-                                .child(ui::format_duration(ms)),
+                                .text_size(ui::code_rems(12.))
+                                .text_color(ui::muted())
+                                .child(right),
                         )
-                    })
-            }))
-            .when(hidden > 0, |d| {
-                d.child(
-                    div()
-                        .text_size(rems(10.5 / 16.))
-                        .text_color(ui::faint())
-                        .child(
-                            language::text(cx, "issues.card.more")
-                                .replace("{n}", &hidden.to_string()),
-                        ),
-                )
-            })
-            .into_any_element()
-    }
+                }),
+        )
+        .when(hidden > 0, |d| {
+            d.child(
+                div()
+                    .px_3()
+                    .py_1p5()
+                    .border_t_1()
+                    .border_color(ui::border())
+                    .text_size(rems(11.5 / 16.))
+                    .text_color(ui::muted())
+                    .child(
+                        language::text(cx, "issues.card.more").replace("{n}", &hidden.to_string()),
+                    ),
+            )
+        })
+        .into_any_element()
 }
 
-/// The stages in a row, each a dot over its name, joined by lines that fill
-/// in as the work moves along.
-fn render_stages(stages: &[(Stage, Status)], cx: &App) -> AnyElement {
-    let mut row = h_flex().w_full().items_start();
-    for (index, &(stage, status)) in stages.iter().enumerate() {
-        if index > 0 {
-            let done = status != Status::Waiting;
-            row = row.child(div().flex_1().h(px(1.5)).mt(rems(4. / 16.)).bg(if done {
-                ui::success()
-            } else {
-                ui::border()
-            }));
-        }
-        let tone = status_tone(status);
-        row = row.child(
-            v_flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .size(rems(9. / 16.))
-                        .rounded_full()
-                        .when(status == Status::Waiting, |d| {
-                            d.border_1().border_color(ui::border_strong())
-                        })
-                        .when(status != Status::Waiting, |d| d.bg(tone))
-                        .when(status == Status::Active, |d| {
-                            d.border_2().border_color(tone.opacity(0.35))
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(rems(9.5 / 16.))
-                        .text_color(if status == Status::Waiting {
-                            ui::faint()
-                        } else {
-                            ui::muted()
-                        })
-                        .child(language::text(cx, stage_key(stage))),
-                ),
-        );
-    }
-    row.into_any_element()
-}
-
-/// A pill with an icon: the card's chips.
-fn chip(icon: IconName, text: impl Into<SharedString>, tone: Hsla) -> Div {
+/// A framed reference: the issue and the branch above the stages.
+fn link_chip() -> Div {
     h_flex()
-        .flex_shrink_0()
-        .gap_1()
-        .px_1p5()
-        .py(px(1.))
-        .rounded_md()
-        .text_size(rems(10.5 / 16.))
-        .text_color(tone)
-        .bg(tone.opacity(0.12))
+        .min_w_0()
+        .h(rems(24. / 16.))
+        .px_2()
+        .gap_1p5()
+        .rounded(rems(7. / 16.))
         .border_1()
-        .border_color(tone.opacity(0.22))
-        .child(Icon::new(icon).xsmall())
-        .child(div().truncate().child(text.into()))
+        .border_color(ui::border())
+        .text_size(rems(13. / 16.))
+        .text_color(ui::fg())
 }
 
 fn link_button(id: &'static str, icon: IconName, label: String, url: String) -> ActionButton {
     ActionButton::new(id)
         .debug_selector(move || id.to_string())
         .outline()
-        .xsmall()
+        .small()
+        .flex_1()
         .icon(Icon::new(icon))
         .label(label)
         .on_click(move |_, _, cx| cx.open_url(&url))
 }
 
-/// The card's leading icon: the pull request's when there is one.
-fn badge(pr: Option<&PullRequest>, issue: Option<&Issue>) -> Div {
-    let (icon, tone) = match pr {
-        Some(pr) => (IconName::GitCompare, pr_tone(pr)),
-        None => (IconName::CircleDot, issue_tone(issue)),
-    };
-    div()
-        .size(rems(24. / 16.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(rems(7. / 16.))
-        .bg(tone.opacity(0.14))
-        .child(Icon::new(icon).xsmall().text_color(tone))
-}
-
-/// "Issue #199 · open" or "PR #202 · draft", above the title.
-fn headline(number: u64, pr: Option<&PullRequest>, cx: &App) -> String {
-    match pr {
-        None => format!("{} #{number}", language::text(cx, "issues.card.issue")),
-        Some(pr) => {
-            let state = match (pr.state, pr.draft) {
-                (pull_request::State::Merged, _) => "issues.card.state.merged",
-                (pull_request::State::Closed, _) => "issues.card.state.closed",
-                (_, true) => "issues.card.state.draft",
-                _ => "issues.card.state.open",
-            };
-            format!(
-                "{}{} · {}",
-                language::text(cx, "issues.tab.pull_request"),
-                pr.number,
-                language::text(cx, state)
-            )
-        }
-    }
-}
-
 fn issue_tone(issue: Option<&Issue>) -> Hsla {
     match issue.map(|issue| issue.state) {
-        Some(issues::State::Open) => ui::success(),
         Some(issues::State::Closed) => ui::purple(),
-        None => ui::muted(),
+        _ => ui::success(),
     }
 }
 
@@ -579,27 +763,17 @@ fn pr_tone(pr: &PullRequest) -> Hsla {
         (pull_request::State::Merged, _) => ui::purple(),
         (pull_request::State::Closed, _) => ui::danger(),
         (_, true) => ui::muted(),
-        _ => ui::accent(),
-    }
-}
-
-fn ci_look(ci: &Checks) -> (IconName, Hsla) {
-    if ci.failed > 0 {
-        (IconName::CircleX, ui::danger())
-    } else if ci.waiting > 0 {
-        (IconName::LoaderCircle, ui::warning())
-    } else {
-        (IconName::CircleCheck, ui::success())
+        _ => ui::success(),
     }
 }
 
 fn check_look(state: CheckState) -> (IconName, Hsla) {
     match state {
-        CheckState::Passed => (IconName::CircleCheck, ui::success()),
-        CheckState::Failed => (IconName::CircleX, ui::danger()),
-        CheckState::Running => (IconName::LoaderCircle, ui::warning()),
-        CheckState::Pending => (IconName::Circle, ui::faint()),
-        CheckState::Skipped => (IconName::CircleSlash, ui::faint()),
+        CheckState::Passed => (IconName::Check, ui::success()),
+        CheckState::Failed => (IconName::X, ui::danger()),
+        CheckState::Running => (IconName::LoaderCircle, ui::accent()),
+        CheckState::Pending => (IconName::Circle, ui::muted()),
+        CheckState::Skipped => (IconName::CircleSlash, ui::muted()),
     }
 }
 
@@ -610,15 +784,6 @@ fn check_rank(state: CheckState) -> u8 {
         CheckState::Pending => 2,
         CheckState::Passed => 3,
         CheckState::Skipped => 4,
-    }
-}
-
-fn status_tone(status: Status) -> Hsla {
-    match status {
-        Status::Done => ui::success(),
-        Status::Active => ui::accent(),
-        Status::Failed => ui::danger(),
-        Status::Waiting => ui::faint(),
     }
 }
 

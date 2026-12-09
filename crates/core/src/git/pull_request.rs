@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::usage::time::parse_iso_ms;
 
 /// The fields `gh pr view --json` is asked for.
-pub const FIELDS: &str = "number,title,state,isDraft,url,headRefName,baseRefName,reviewDecision,closingIssuesReferences,commits,statusCheckRollup";
+pub const FIELDS: &str = "number,title,state,isDraft,url,headRefName,headRefOid,baseRefName,reviewDecision,closingIssuesReferences,commits,statusCheckRollup";
 
 /// `gh` arguments viewing the pull request of `branch`.
 pub fn view_args(branch: &str) -> Vec<String> {
@@ -67,6 +67,8 @@ pub struct PullRequest {
     pub draft: bool,
     pub url: String,
     pub head: String,
+    /// The head commit, when `gh` gives it.
+    pub head_oid: Option<String>,
     pub base: String,
     pub review: Review,
     /// Issues the pull request closes when merged.
@@ -89,6 +91,7 @@ pub fn parse(json: &str) -> Result<PullRequest, String> {
         draft: raw.is_draft,
         url: raw.url,
         head: raw.head_ref_name,
+        head_oid: present(raw.head_ref_oid),
         base: raw.base_ref_name,
         review: match raw.review_decision.as_deref() {
             Some("APPROVED") => Review::Approved,
@@ -122,6 +125,7 @@ struct RawPullRequest {
     url: String,
     #[serde(default)]
     head_ref_name: String,
+    head_ref_oid: Option<String>,
     #[serde(default)]
     base_ref_name: String,
     review_decision: Option<String>,
@@ -366,7 +370,7 @@ mod tests {
     const SAMPLE: &str = r#"{
       "number": 202, "title": "feat: release automation", "state": "OPEN", "isDraft": false,
       "url": "https://github.com/o/r/pull/202", "headRefName": "feat/199-release-automation",
-      "baseRefName": "main", "reviewDecision": "REVIEW_REQUIRED",
+      "baseRefName": "main", "reviewDecision": "REVIEW_REQUIRED", "headRefOid": "e68bc78aa1b2c3d4",
       "closingIssuesReferences": [{"id": "I1", "number": 199, "url": "https://github.com/o/r/issues/199"}],
       "commits": [{"oid": "e68bc78"}, {"oid": "a1"}, {"oid": "a2"}],
       "statusCheckRollup": [
@@ -394,6 +398,7 @@ mod tests {
             draft: false,
             url: String::new(),
             head: "feat/199-x".into(),
+            head_oid: None,
             base: "main".into(),
             review,
             closing_issues: vec![199],
@@ -487,6 +492,7 @@ mod tests {
         assert_eq!(pr.review, Review::Required);
         assert_eq!(pr.closing_issues, vec![199]);
         assert_eq!(pr.commits, 3);
+        assert_eq!(pr.head_oid.as_deref(), Some("e68bc78aa1b2c3d4"));
         let states: Vec<_> = pr
             .checks
             .iter()

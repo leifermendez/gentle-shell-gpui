@@ -2580,6 +2580,11 @@ impl Render for SessionView {
         // Where the task list shows (Configuration › Appearance).
         let todo_look = self.todo_style_now(rem_size, cx);
         let todo_floats = self.todo_panel_floats(rem_size);
+        // The issue card docks below the todo island, and steps aside with it
+        // while a surface is expanded.
+        let work_card = (!surface_open)
+            .then(|| self.render_work_card(rem_size, todo_look == TodoStyle::Island, cx))
+            .flatten();
         let main = v_flex()
             .relative()
             .flex_1()
@@ -2622,7 +2627,6 @@ impl Render for SessionView {
                 .absolute()
                 .size_full(),
             )
-            .children(self.render_tab_chips(cx))
             // The progress line sits over the conversation, in its flow, so
             // it never covers a message.
             .when_some(
@@ -2776,9 +2780,7 @@ impl Render for SessionView {
                     .flatten(),
                 |this, island| this.child(island),
             )
-            .when(!surface_open, |d| {
-                d.children(self.render_work_card(rem_size, cx))
-            })
+            .children(work_card)
             // A wide pane keeps the conversation centered: the task panel
             // floats over its right side.
             .when(todo_floats, |d| {

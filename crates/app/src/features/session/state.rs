@@ -530,8 +530,11 @@ pub(super) struct WorkCard {
     /// Commits the branch holds over the default branch, while it has no
     /// pull request.
     pub(super) commits_ahead: usize,
-    /// The card is unfolded below its chips.
-    pub(super) open: bool,
+    /// The card shows only its header row.
+    pub(super) folded: bool,
+    /// How many transcript items were searched for an issue mention, and
+    /// the first one found: only new items are searched again.
+    pub(super) mention: (usize, Option<u64>),
     /// A timed read is waiting for pending checks.
     pub(super) polling: bool,
 }

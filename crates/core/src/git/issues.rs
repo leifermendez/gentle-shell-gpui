@@ -82,6 +82,64 @@ pub struct Issue {
     pub pull_requests: Vec<u64>,
 }
 
+/// The first GitHub issue `text` points at: `issue 208`, `issue #208`, a
+/// bare `#208` or an `/issues/208` link. A pull request (`PR #202`,
+/// `pull request #202`), a hex color (`#123abc`) or an anchor (`page#42`)
+/// is not one.
+pub fn mentioned_issue(text: &str) -> Option<u64> {
+    let lower = text.to_lowercase();
+    let bytes = lower.as_bytes();
+    let number_at = |from: usize| -> Option<(u64, usize)> {
+        let end = from
+            + bytes[from..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+        let ends_word = bytes.get(end).is_none_or(|b| !b.is_ascii_alphanumeric());
+        (end > from && ends_word)
+            .then(|| lower[from..end].parse().ok().map(|n| (n, end)))
+            .flatten()
+    };
+    let word_before = |at: usize| -> &str {
+        let head = lower[..at].trim_end();
+        let start = head
+            .rfind(|c: char| !c.is_alphanumeric())
+            .map_or(0, |i| i + 1);
+        &head[start..]
+    };
+    for (at, _) in lower.char_indices() {
+        let rest = &lower[at..];
+        if rest.starts_with('#') {
+            let glued = at > 0 && bytes[at - 1].is_ascii_alphanumeric();
+            let before = word_before(at);
+            let pull_request = matches!(before, "pr" | "request" | "pull" | "prs");
+            if !glued
+                && !pull_request
+                && let Some((number, _)) = number_at(at + 1)
+            {
+                return Some(number);
+            }
+        } else if rest.starts_with("issue") || rest.starts_with("/issues/") {
+            let starts_word = at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
+            let skip = if rest.starts_with("/issues/") {
+                "/issues/".len()
+            } else if starts_word {
+                let after = &rest["issue".len()..];
+                let after = after.strip_prefix('s').unwrap_or(after);
+                let spaces = after.len() - after.trim_start().len();
+                let hash = usize::from(after.trim_start().starts_with('#'));
+                (rest.len() - after.len()) + spaces + hash
+            } else {
+                continue;
+            };
+            if let Some((number, _)) = number_at(at + skip) {
+                return Some(number);
+            }
+        }
+    }
+    None
+}
+
 /// `gh` arguments viewing issue `number` of the current folder's repository.
 pub fn view_args(number: u64) -> Vec<String> {
     let number = number.to_string();
@@ -338,6 +396,27 @@ mod tests {
         assert_eq!(second.state, State::Closed);
         assert_eq!(second.author, None);
         assert!(second.pull_requests.is_empty());
+    }
+
+    #[test]
+    fn finds_the_issue_a_message_mentions() {
+        assert_eq!(mentioned_issue("mirá el issue #208"), Some(208));
+        assert_eq!(mentioned_issue("Estado del issue 200"), Some(200));
+        assert_eq!(mentioned_issue("look at #12, then #13"), Some(12));
+        assert_eq!(
+            mentioned_issue("see https://github.com/o/r/issues/199 please"),
+            Some(199)
+        );
+        assert_eq!(mentioned_issue("Work on GitHub issue #4: title"), Some(4));
+        // A pull request, a color, a heading or an anchor is not an issue.
+        assert_eq!(mentioned_issue("review PR #202"), None);
+        assert_eq!(mentioned_issue("the pull request #202 is green"), None);
+        assert_eq!(mentioned_issue("use #123abc for the border"), None);
+        assert_eq!(mentioned_issue("## Plan"), None);
+        assert_eq!(mentioned_issue("page.html#42"), None);
+        assert_eq!(mentioned_issue("no numbers here"), None);
+        // The pull request is skipped, the issue after it is found.
+        assert_eq!(mentioned_issue("PR #202 closes #199"), Some(199));
     }
 
     #[test]

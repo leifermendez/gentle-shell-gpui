@@ -7414,16 +7414,22 @@ fn a_snapshot_of_another_conversation_resets_the_view(cx: &mut TestAppContext) {
     assert!(kept(cx));
 }
 
-/// The tab's issue branch, already read, so no `gh` runs: `pr` is the pull
-/// request `gh` would have found, if any.
-fn on_issue_branch(view: &Entity<SessionView>, cx: &mut VisualTestContext, pr: Option<&str>) {
+/// The tab on `branch`, its card already read for `issue`, so no `gh` runs:
+/// `pr` is the pull request `gh` would have found, if any.
+fn card_on(
+    view: &Entity<SessionView>,
+    cx: &mut VisualTestContext,
+    branch: &str,
+    issue: u64,
+    pr: Option<&str>,
+) {
     cx.run_until_parked();
     view.update(cx, |view, cx| {
         view.git.snapshot = Some(crate::features::git::GitSnapshot {
-            branch: Some("feat/199-release".into()),
+            branch: Some(branch.into()),
             files: Vec::new(),
         });
-        view.git.work.read_for = Some(("feat/199-release".into(), 199));
+        view.git.work.read_for = Some((branch.into(), issue));
         view.git.work.pull_request =
             pr.map(|json| gentle_core::git::pull_request::parse(json).unwrap());
         cx.notify();
@@ -7432,46 +7438,55 @@ fn on_issue_branch(view: &Entity<SessionView>, cx: &mut VisualTestContext, pr: O
 
 const CARD_PR: &str = r#"{"number": 202, "title": "feat: release automation", "state": "OPEN",
     "isDraft": false, "url": "https://github.com/o/r/pull/202", "headRefName": "feat/199-release",
-    "baseRefName": "main", "reviewDecision": "REVIEW_REQUIRED",
+    "headRefOid": "e68bc78aa1", "baseRefName": "main", "reviewDecision": "REVIEW_REQUIRED",
     "closingIssuesReferences": [{"number": 199}], "commits": [{"oid": "a1"}],
     "statusCheckRollup": [{"name": "suites", "status": "COMPLETED", "conclusion": "SUCCESS",
       "detailsUrl": "https://github.com/o/r/actions/runs/1/job/2"}]}"#;
 
 #[gpui::test]
-fn issue_chips_unfold_and_fold_the_floating_card(cx: &mut TestAppContext) {
+fn the_issue_card_unfolds_and_its_header_folds_it(cx: &mut TestAppContext) {
     let (view, cx) = tab(cx);
-    on_issue_branch(&view, cx, None);
-    assert!(drawn(cx, "work-card-toggle"));
-    assert!(!drawn(cx, "work-card"));
-    click(cx, "work-card-toggle");
+    card_on(&view, cx, "feat/199-release", 199, None);
     assert!(drawn(cx, "work-card"));
     // No pull request yet: the card offers to open one.
     assert!(drawn(cx, "work-card-create-pr"));
     assert!(!drawn(cx, "work-card-open-pr"));
-    click(cx, "work-card-toggle");
-    assert!(!drawn(cx, "work-card"));
+    click(cx, "work-card-header");
+    assert!(drawn(cx, "work-card-header"));
+    assert!(!drawn(cx, "work-card-create-pr"));
+    click(cx, "work-card-header");
+    assert!(drawn(cx, "work-card-create-pr"));
 }
 
 #[gpui::test]
-fn the_floating_card_follows_the_pull_request(cx: &mut TestAppContext) {
+fn the_issue_card_follows_the_pull_request(cx: &mut TestAppContext) {
     let (view, cx) = tab(cx);
-    on_issue_branch(&view, cx, Some(CARD_PR));
-    click(cx, "work-card-toggle");
+    card_on(&view, cx, "feat/199-release", 199, Some(CARD_PR));
     assert!(drawn(cx, "work-card-open-pr"));
     assert!(drawn(cx, "work-card-view-ci"));
     assert!(!drawn(cx, "work-card-create-pr"));
 }
 
 #[gpui::test]
-fn a_tab_without_an_issue_has_no_card(cx: &mut TestAppContext) {
+fn an_issue_named_in_the_conversation_gets_a_card(cx: &mut TestAppContext) {
     let (view, cx) = tab(cx);
-    cx.run_until_parked();
+    card_on(&view, cx, "main", 208, None);
+    assert!(!drawn(cx, "work-card"));
     view.update(cx, |view, cx| {
-        view.git.snapshot = Some(crate::features::git::GitSnapshot {
-            branch: Some("main".into()),
-            files: Vec::new(),
-        });
+        view.transcript
+            .items
+            .push(gentle_core::transcript::Item::User {
+                text: "El contexto revienta en sesiones largas, mirá el issue #208.".into(),
+                images: Vec::new(),
+            });
         cx.notify();
     });
-    assert!(!drawn(cx, "work-card-toggle"));
+    assert!(drawn(cx, "work-card"));
+}
+
+#[gpui::test]
+fn a_tab_without_an_issue_has_no_card(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    card_on(&view, cx, "main", 1, None);
+    assert!(!drawn(cx, "work-card"));
 }

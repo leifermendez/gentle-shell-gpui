@@ -228,6 +228,16 @@ impl SessionView {
         )
     }
 
+    /// The island's bottom edge (px at 100 %) while it has tasks: what floats
+    /// below it, the issue card, starts there.
+    pub(super) fn todo_island_bottom(&self) -> Option<f32> {
+        if self.todo.tasks.is_empty() {
+            return None;
+        }
+        let body_h = todo_content_height(&self.todo.tasks).min(TODO_MAX_BODY);
+        Some(TODO_TOP + TODO_FRAME + TODO_PILL + body_h * self.todo_morph())
+    }
+
     /// Where the island's unfold is right now (0 folded, 1 open), eased.
     pub(super) fn todo_morph(&self) -> f32 {
         let seconds = self.todo.motion_at.elapsed().as_secs_f32();
@@ -318,7 +328,7 @@ pub(super) fn ease_out(t: f32) -> f32 {
 
 /// The island's left edge: centered while the conversation is narrow, docked
 /// to the top-right once there is room beside the messages.
-fn todo_left(pane: f32, width: f32) -> f32 {
+pub(super) fn todo_left(pane: f32, width: f32) -> f32 {
     if pane >= TODO_WIDE {
         (pane - width - TODO_EDGE).max(0.)
     } else {
