@@ -509,7 +509,7 @@ mod tests {
         );
         assert_eq!(
             note_of(&update, &text),
-            Some("Gentle Shell needs an update to control this.".to_string())
+            Some("The agent engine needs an update to control this.".to_string())
         );
         assert_eq!(
             note_of(&Shown::Checking, &text),

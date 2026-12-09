@@ -27,7 +27,7 @@ impl Project {
     pub fn name(self) -> &'static str {
         match self {
             Self::Desktop => "Desktop",
-            Self::Shell => "Gentle Shell",
+            Self::Shell => "Agent engine",
             Self::Pi => "Pi",
             Self::Engram => "Engram",
         }

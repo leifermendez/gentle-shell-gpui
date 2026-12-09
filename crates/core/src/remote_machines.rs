@@ -616,8 +616,8 @@ pub fn server_missing(cargo_build: bool) -> String {
         )
     } else {
         format!(
-            "{missing} Install Gentle Shell GPUI again or update it: its installers and the \
-             updater put the server beside the app"
+            "{missing} Install BBC Shell again or update it: its installers and the updater \
+             put the server beside the app"
         )
     }
 }
@@ -1111,8 +1111,8 @@ mod tests {
     fn a_missing_server_says_how_to_get_it() {
         assert_eq!(
             server_missing(false),
-            "gentle-shell-server isn't beside this app nor on the PATH. Install Gentle Shell \
-             GPUI again or update it: its installers and the updater put the server beside the app"
+            "gentle-shell-server isn't beside this app nor on the PATH. Install BBC Shell again \
+             or update it: its installers and the updater put the server beside the app"
         );
         // A development build: the app's own folder is Cargo's.
         assert_eq!(
@@ -1141,8 +1141,8 @@ mod tests {
                 server_not_repaired(why)
             ))),
             "This tab's agent runs in this machine's gentle-shell-server, which couldn't be \
-             reached: gentle-shell-server isn't beside this app nor on the PATH. Install Gentle \
-             Shell GPUI again or update it: its installers and the updater put the server beside \
+             reached: gentle-shell-server isn't beside this app nor on the PATH. Install BBC \
+             Shell again or update it: its installers and the updater put the server beside \
              the app. The app couldn't download it itself: GitHub answered HTTP 404 for https://x."
         );
     }

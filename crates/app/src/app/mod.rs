@@ -216,7 +216,7 @@ pub fn run(
                 })
             })
         })
-        .expect("failed to open the Gentle Shell window");
+        .expect("failed to open the BBC Shell window");
         let workspace = built.expect("open_window ran its build closure");
         // ⌘Q / Ctrl+Q and the menu's Quit ask first too. A key's action
         // arrives while the window is busy dispatching it: ask after.

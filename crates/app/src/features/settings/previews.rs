@@ -417,7 +417,7 @@ mod tests {
                 .filter(|(_, t)| t.source == themes::Source::Gentle)
                 .nth(1)
                 .map(|(i, _)| i)
-                .expect("two Gentle Shell themes")
+                .expect("two BBC Shell themes")
         });
         scroll_to(&settings, "appearance-choice-themes-0-1", &mut cx);
         let tile = cx.debug_bounds("appearance-choice-themes-0-1").unwrap();

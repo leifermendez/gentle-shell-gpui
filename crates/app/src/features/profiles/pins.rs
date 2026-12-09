@@ -149,7 +149,7 @@ pub(super) fn rpc_pin_status(state: &ConfigState) -> (Option<PinStatus>, Option<
     };
     let notice = shadowed.then(|| {
         format!(
-            "This repository also has a committed declaration ({REPO_PIN_LABEL}); the clone pin takes precedence, so Gentle Shell does not report which profile it declares."
+            "This repository also has a committed declaration ({REPO_PIN_LABEL}); the clone pin takes precedence, so the agent engine does not report which profile it declares."
         )
     });
     (Some(status), notice)

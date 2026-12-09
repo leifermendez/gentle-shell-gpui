@@ -1,5 +1,5 @@
-; Windows installer for Gentle Shell (Inno Setup 6). Per-user: no admin rights,
-; installs into %LOCALAPPDATA%\Programs\Gentle Shell, so the in-app updater can
+; Windows installer for BBC Shell (Inno Setup 6). Per-user: no admin rights,
+; installs into %LOCALAPPDATA%\Programs\BBC Shell, so the in-app updater can
 ; replace the exe there. Built by the Release workflow:
 ;   ISCC /DAppVersion=<version> /DSourceExe=<path to gentle-shell-gpui.exe>
 ;        /DServerExe=<path to gentle-shell-server.exe>
@@ -13,28 +13,28 @@
 [Setup]
 ; Never change: Windows matches upgrades and the uninstaller by this id.
 AppId={{EA8317C7-3FC6-4F38-B4D6-C32357A71260}
-AppName=Gentle Shell
+AppName=BBC Shell
 AppVersion={#AppVersion}
-AppVerName=Gentle Shell {#AppVersion}
-AppPublisher=Ismael Osuna
-AppPublisherURL=https://github.com/Gentleman-Programming/gentle-shell-gpui
-AppSupportURL=https://github.com/Gentleman-Programming/gentle-shell-gpui/issues
-AppUpdatesURL=https://github.com/Gentleman-Programming/gentle-shell-gpui/releases
+AppVerName=BBC Shell {#AppVersion}
+AppPublisher=BuilderBot
+AppPublisherURL=https://github.com/leifermendez/gentle-shell-gpui
+AppSupportURL=https://github.com/leifermendez/gentle-shell-gpui/issues
+AppUpdatesURL=https://github.com/leifermendez/gentle-shell-gpui/releases
 PrivilegesRequired=lowest
-DefaultDirName={localappdata}\Programs\Gentle Shell
+DefaultDirName={localappdata}\Programs\BBC Shell
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 OutputDir={#OutputDir}
 OutputBaseFilename=gentle-shell-gpui-{#AppVersion}-windows-x86_64-setup
 SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\gentle-shell-gpui.exe
-UninstallDisplayName=Gentle Shell
+UninstallDisplayName=BBC Shell
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
-; Close a running Gentle Shell before replacing it, and start it again after.
+; Close a running BBC Shell before replacing it, and start it again after.
 CloseApplications=yes
 RestartApplications=yes
 ; `gsd` goes on the user PATH: tell running programs the environment changed.
@@ -49,15 +49,15 @@ Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
 ; still running is stopped first (a running exe can't be overwritten); its
 ; sessions come back when the app starts it again.
 Source: "{#ServerExe}"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopServer
-; `gsd`: open Gentle Shell from any terminal folder (see crates/app/src/platform/gsd.rs).
+; `gsd`: open BBC Shell from any terminal folder (see crates/app/src/platform/gsd.rs).
 Source: "gsd.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Gentle Shell"; Filename: "{app}\gentle-shell-gpui.exe"
-Name: "{autodesktop}\Gentle Shell"; Filename: "{app}\gentle-shell-gpui.exe"; Tasks: desktopicon
+Name: "{autoprograms}\BBC Shell"; Filename: "{app}\gentle-shell-gpui.exe"
+Name: "{autodesktop}\BBC Shell"; Filename: "{app}\gentle-shell-gpui.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\gentle-shell-gpui.exe"; Description: "{cm:LaunchProgram,Gentle Shell}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\gentle-shell-gpui.exe"; Description: "{cm:LaunchProgram,BBC Shell}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; The previous exe an in-app update leaves until the next start.

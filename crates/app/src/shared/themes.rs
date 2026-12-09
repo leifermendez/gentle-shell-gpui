@@ -32,6 +32,14 @@ const EMBEDDED: &[&str] = &[
     include_str!("../../themes/Clay-Light.json"),
 ];
 
+/// Names shown for themes whose `name` (the file's, the persisted choice and
+/// Pi's `theme` setting) stays as `gentle-pi` ships it.
+const DISPLAY_NAMES: &[(&str, &str)] = &[
+    ("Gentleman-Cute", "Blossom"),
+    ("Gentleman-Sexy", "Fuchsia"),
+    ("Gentle", "Midnight"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     /// `<gentle-pi>/themes/`.
@@ -84,6 +92,17 @@ pub struct Theme {
     pub background: Option<Backdrop>,
     /// The file the theme was read from, when it has one.
     pub file: Option<PathBuf>,
+}
+
+impl Theme {
+    /// The name the interface shows; `name` stays the id that is persisted
+    /// and matched.
+    pub fn display_name(&self) -> &str {
+        DISPLAY_NAMES
+            .iter()
+            .find(|(id, _)| same_name(id, &self.name))
+            .map_or(&self.name, |(_, shown)| shown)
+    }
 }
 
 // ── Color math ─────────────────────────────────────────────────────────────
@@ -1533,7 +1552,7 @@ mod tests {
         assert_eq!(light.selection, 0xcdd9e6);
         assert_eq!(light.info, 0x3f6a9a);
 
-        // Both show under "Gentle Shell" exactly once, under their own names.
+        // Both show under "BBC Shell" exactly once, under their own names.
         let catalog = load_catalog(Vec::new(), Vec::new());
         for name in ["Studio", "Studio Light"] {
             assert_eq!(
@@ -1596,7 +1615,7 @@ mod tests {
         assert_eq!(light.selection, 0xefd9cc);
         assert_eq!(light.info, 0x9c4a2e);
 
-        // Both show under "Gentle Shell" exactly once, under their own names.
+        // Both show under "BBC Shell" exactly once, under their own names.
         let catalog = load_catalog(Vec::new(), Vec::new());
         for name in ["Clay", "Clay Light"] {
             assert_eq!(
@@ -1663,6 +1682,32 @@ mod tests {
             pick_default(&catalog, Some("Gone"), Some("dark")),
             at("Gentleman-Cute")
         );
+    }
+
+    #[test]
+    fn bundled_themes_keep_their_ids_under_neutral_names() {
+        let dir = scratch("ids");
+        let store = dir.join("settings.json");
+        let catalog = load_catalog(Vec::new(), Vec::new());
+        for (id, shown) in [
+            ("Gentleman-Cute", "Blossom"),
+            ("Gentleman-Sexy", "Fuchsia"),
+            ("Gentle", "Midnight"),
+        ] {
+            write_persisted(&store, id).unwrap();
+            let persisted = read_persisted(&store);
+            let at = pick_default(&catalog, persisted.as_deref(), None);
+            assert_eq!(catalog[at].name, id);
+            assert_eq!(catalog[at].display_name(), shown);
+            let from_pi = pick_default(&catalog, None, Some(&id.to_lowercase()));
+            assert_eq!(catalog[from_pi].name, id);
+        }
+        let default = pick_default(&catalog, None, None);
+        assert_eq!(catalog[default].name, DEFAULT_THEME);
+        assert!(catalog.iter().all(|t| !t.display_name().contains("Gentle")));
+        let studio = catalog.iter().find(|t| t.name == "Studio").unwrap();
+        assert_eq!(studio.display_name(), "Studio");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

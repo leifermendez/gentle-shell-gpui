@@ -669,7 +669,7 @@ impl SessionView {
                     this.transcript.notice(
                         NoticeLevel::Warning,
                         format!(
-                            "{}'s gentle-shell-server can't relay Gentle Desktop yet, so \
+                            "{}'s gentle-shell-server can't relay the desktop channel yet, so \
                              Profiles and the permission mode stay unavailable in this tab: \
                              update it there.",
                             at.machine_name
@@ -1606,7 +1606,9 @@ impl SessionView {
     ) {
         if self.link().is_none() {
             done(
-                Err("Gentle Shell is still starting in this tab; try again in a moment.".into()),
+                Err(
+                    "The agent engine is still starting in this tab; try again in a moment.".into(),
+                ),
                 cx,
             );
             return;
@@ -1616,7 +1618,7 @@ impl SessionView {
             let outcome = match result {
                 Ok(data) if data["disposition"] == "handled" => Ok(()),
                 Ok(data) => Err(format!(
-                    "Gentle Shell did not run {text} (disposition {}). Is gentle-pi up to date?",
+                    "The agent engine did not run {text} (disposition {}). Is gentle-pi up to date?",
                     data["disposition"]
                 )),
                 Err(error) => Err(format!("{error:#}")),

@@ -1,8 +1,8 @@
-//! Gentle Shell's startup banner: the braille rose and the pixel "Gentle Shell"
-//! wordmark, drawn as real pixels instead of terminal glyphs. The art comes
-//! from the brand assets `gentle_rose.txt` and `gentle_shell_combo.txt` (and
-//! their `_color` versions for the rose's shading and the wordmark's two
-//! tones); palettes and `banner.json` semantics from gentle-pi
+//! BBC Shell's startup banner: the braille BuilderBot symbol and the pixel
+//! "BBC Shell" wordmark, drawn as real pixels instead of terminal glyphs. The
+//! symbol is the BuilderBot logo mark packed into braille cells, and the
+//! wordmark is a bold italic in half-block pixels with a `▒` drop shadow;
+//! palettes and `banner.json` semantics from gentle-pi
 //! `extensions/startup-banner.ts`.
 
 use std::path::Path;
@@ -14,66 +14,66 @@ use gpui_kit::*;
 use crate::shared::themes;
 
 const TEXT_LOGO: &[&str] = &[
-    "              ▄▄▄▀▀▀▀▀██                              ▄▄▀▄▄          ▄▄█▀▀▀██         ▄▄▀▄▄           ▄▄▀▄▄    ▄▄▀▄▄",
-    "          ▄▄█▀▀▒▒▒▒▒▄▄█▀▒                 ▄██     ▄▄█▀█▄█▀▒▒       ▄█▀▀▒▒▒▄█▀▒    ▄▄█▀█▄█▀▒▒      ▄▄█▀█▄█▀▒▄▄█▀█▄█▀▒▒",
-    "      ▄▄██▀▒▒▒▒▒▄▄▄▀▀▒▒▒▒           ▀▀▀▀██▀▀▀▀▀███▀█▄▀▀▒▒▒▒      ██▄▄▒▒▒▒▒▒▒   ▄██▀█▄▀▀▒▒▒▒    ▄██▀█▄▀▀▒▄██▀█▄▀▀▒▒▒▒",
-    "    ▄██▀▒▒▒▒     ▒▒▄▄█ ▄▄▄▀██ █▄▀█▄  ▄██▀▒▒▒▒▄██▀▀▀▄▄▄▀██          ▀▀▀██▄▄   ▄███▀▀▒▒▄▄▄▀██  ▄██▀▀▀▒▒ ▄██▀▀▀▒▒",
-    "   ██▀▒▒▒     ▄▄▄███▀▄██▄▄█▀ ██▒▄█▀▄██▀▒▒▒▄▄██▀▒▒▄██▄▄█▀▒       ▄▄     ▀██ ▄██▀▒██▒▄██▄▄█▀▄▄██▀▒▒▒ ▄▄██▀▒▒▄▄▄",
-    "    ▀█▄▄▄▄▄▀▀▀█▄▄███▄█▀▀▄▄▄▀██▒▒█▄▀▒██▄▄▀▀▀▒▀█▄▄██▀▀▄▄▄▀▀        ▀█▄▄▄▄█▀▀█▀▀▒▒██▄▄█▀▀▄▄▄▀▀▒▀█▄▄▀▀▀▒▀█▄▄▀▀▀▒",
-    "     ▒▄▄▄█▀▀▀█▄█▀▀▒▒▒▒▒  ▒▒▒▒▒ ▒▒▒▒▒ ▒▒ ▒▒▒▒▒▒▒ ▒▒▒▒▒▒ ▒▒▒▒        ▒▀▀▀▀▒▒▒▒  ▒▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒▒  ▒▒▒▒▒▒▒▒",
-    "  ▄▄▀▀ ▒▒▒▒▄██▀▒▒▒▒",
-    "▄█ ▒▒▒▄▄██▀▀▒▒▒▒",
-    " ▀▀▀▀▀▀▒▒▒▒▒▒",
-    "  ▒▒▒▒▒▒",
+    "         ▄███████████▄       ▄███████████▄         ▄▄▄███████▄               ▄▄▄██████▄      ▄███▀                           ▄██▀   ▄███▀",
+    "        ██████████████▄     ██████████████▄     ▄█████▀▀██████▒           ▄█████▀▀█████▄    ████▒▒▒                         ███▒▒▒ ████▒▒▒",
+    "       ▄███▀▒▒▒▒▒▒▄███▀▒   ▄██▀▒▒▒▒▒▒▒▄███▀▒  ▄▄██▀▀▒▒▒▒▒▒████▀          ▄███▀▒▒▒▒▒▄███▀▒  ▄███▀▒ ▄▄▄           ▄▄▄        ▄██▀▒  ▄███▀▒",
+    "      ████▒▒▒    ████▒▒▒  ███▒▒▒    ▄███▀▒▒▒ ████▒▒▒▒      ▒▒▒▒▒        ████▄▄▄     ▒▒▒▒▒ ████▄███████     ▄████████▄     ███▒▒▒ ████▒▒▒",
+    "     ▄████████████▀▀▒▒   ▄████████████▀▒▒▒ ▄▄██▀▀▒                       ██████████▄     ▄███▀▀▀▒▒████▀  ▄▄██▀▀▒▒▒███▀   ▄██▀▒  ▄███▀▒",
+    "    ████▀▀▀▀▀▀█████▄▒   ████▀▀▀▀▀▀████▄▒  ████▄▒▒▒                        ▀▀▀███████▒   ████▒▒▒▒▒████▒▒▒████▄▄▄▄▄███▄▒▒ ███▒▒▒ ████▒▒▒",
+    "   ▄███▀▒▒▒▒▒▒▒▄███▀▒  ▄██▀▒▒▒▒▒▒▒▒████▀  ▄███▀▒      ▄▄▄▄          ▄▄▄▄   ▒▒▒▒▒████▀  ▄███▀▒   ▄███▀▒ ▄███████████▀▀▒ ▄██▀▒  ▄███▀▒",
+    "  ████▒▒▒     ████▒▒▒ ███▒▒▒     ▄████▒▒▒▀███▄▒▒    ▄████▒▒        ▀███▄▒     ▄████▒▒▒████▒▒▒  ████▒▒▒████▒▒▒▒▒▄▄▒▒▒▒▒███▒▒▒ ████▒▒▒",
+    " ▄██████████████▀▀▒  ▄██████████████▀▒▒   ██████▄▄████▀▀▒▒          ██████▄▄▄████▀▒▒ ▄███▀▒   ▄███▀▒  █████▄▄▄███▀   ▄██▀▒  ▄███▀▒",
+    "████████████▀▀▒▒▒▒▒ ███████████▀▀▀▒▒▒▒    ▀▀██████▀▀▒▒▒▒▒           ▀▀███████▀▀▒▒▒▒ ████▒▒▒  ▀███▒▒▒  ▀██████▀▀▒▒▒▒ ███▒▒▒ ████▒▒▒",
+    " ▒▒▒▒▒▒▒▒▒▒▒▒▒▒      ▒▒▒▒▒▒▒▒▒▒▒▒▒▒        ▒▒▒▒▒▒▒▒▒▒                ▒▒▒▒▒▒▒▒▒▒▒     ▒▒▒▒     ▒▒▒▒     ▒▒▒▒▒▒▒▒▒     ▒▒▒    ▒▒▒▒",
 ];
 
-const ROSE: &[&str] = &[
-    "            ⣠⣿⣿⣶⣶⣤⣤⣤⣤⣤⣤⣤⣀    ⢀⡀",
-    "         ⢀⣴⣾⣿⣿⠟⠝⢙⣙⣙⣙⣙⢙⣿⣷⢿⢿⢿⢿⢿⣿⣷⣄⡀",
-    "      ⣀⣠⣴⣿⣿⣿⠟⢡⣶⡿⠟⢟⡽⣿⣿⣿⣿⡟⢶⣤⣤⣄⣁⠁⠙⢿⣿⣦",
-    "   ⢀⣴⣿⣿⠅⣿⣿⣿⠅⢀⣿⠏ ⢰⡏⢹⢯⡤⢖⣯⣍⠻⡍⢻⡌⢽⣷⠄ ⢿⣿⡷⢶⣤⣤",
-    "⢀⣀⣴⣿⣿⣿⠟ ⠹⣿⣿  ⢻⣇ ⠘⠻⣦⣈⢙⣻⣿⣷⣾⡥⠜⢁⣼⠟⠁⢴⣿⡿⠁⢽⣿⣿⣄",
-    "⢻⣿⢿⣿⣿⣟⠅  ⠘⢿⣧ ⠘⠙⢦⣀  ⠙⠳⢤  ⢀⡴⠞⠛⠝⢀⣴⣿⠟  ⢽⣿⣿⢿⡆",
-    " ⣿⢝⢿⣿⣧⠁   ⢸⠍⠳⣄  ⠉⠓⠦⢄⢀⣀⣁⣤⣥⣤⣤⣶⠿⢿⡟⠁   ⣽⣿⢿⣽⡇",
-    " ⢿⣟⠝⢿⣿⣷⣄  ⠝⠕⠅⠈⠂ ⢀⡤⠖⠛⠉⠉⡁⣀   ⢀⠅⢽⠇  ⢀⣽⣿⣿⣿⠏",
-    " ⠈⠻⢷⣝⣝⣿⢿⢷⣤⣄    ⠴⠉⠄⢔⢴⢾⢿⢿⢿⢗⠔⠔⠄⠁ ⢁⢄⣵⣿⡿⠟⢉⢽⣷⡄",
-    "    ⠈⠉⠉⢿⡛⠿⢿⣿⣶⣤⣀⡁  ⠁⠁⠙⠅⠙⠁⠁⠁ ⣀⣴⣾⢿⠿⠛⠉ ⢤⣽⣿⣿⣇",
-    "       ⠈⢿⣧⡄ ⠁⠉⠛⠿⠿⢷⣶⣤⣀   ⢀⡴⠛⠉⠁ ⠁ ⢀⣴⢿⢿⣽⠟⠉⠁",
-    "         ⠙⠻⣷⣥⣄⢀    ⠈⠙⢷⡄ ⠁ ⢀⢄⣴⣴⢵⠿⢟⣭⣽⠟⠁",
-    "            ⢉⢙⣛⣿⠷⢤⣄⡀  ⢿⢠⠔⢓⣛⠿⠿⠷⠷⠟⠛⠉⠁",
-    "            ⠈⠙⠛⠛⠓⠒⢖⠙⠷⡄⢈⡴⠟⢅⢴⣶⣤⣤⠄",
-    "                   ⢷⡄⠱⢍⡤⠐⠉⠉⠉⠉",
-    "                   ⠈⣷ ⠍",
-    "                    ⣿⢄",
+const SYMBOL: &[&str] = &[
+    " ⣤⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣶⣤⡀",
+    "⣼⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦",
+    "⢹⣿⣿⣿⣿⣯⡉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠙⠻⣿⣿⣿⣿⣧",
+    " ⠻⣿⣿⣿⣿⣿⣦⡀             ⢸⣿⣿⣿⣿",
+    "  ⠈⠻⣿⣿⣿⣿⣿⣦⡀           ⢸⣿⣿⣿⣿",
+    "    ⠈⠻⣿⣿⣿⣿⣿⣦⣀⣀⣀⣀⣀⣀⣀⣀⣀⣤⣿⣿⣿⣿⡟",
+    "      ⠈⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠟⠁",
+    "        ⠈⠛⠿⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⠛⠁",
+    "",
+    " ⣤⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣶⣤⡀",
+    "⣼⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⡀",
+    "⢹⣿⣿⣿⣿⣯⡉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠛⣿⣿⣿⣿⣧",
+    " ⠻⣿⣿⣿⣿⣿⣦⡀             ⢸⣿⣿⣿⣿",
+    "  ⠈⠻⣿⣿⣿⣿⣿⣦⡀           ⢸⣿⣿⣿⣿",
+    "    ⠈⠻⣿⣿⣿⣿⣿⣦⣄⣀⣀⣀⣀⣀⣀⣀⣠⣴⣿⣿⣿⣿⡟",
+    "      ⠈⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠟",
+    "        ⠈⠛⠿⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⠛⠁",
 ];
 
-/// Each rose cell's shade, `0` darkest to `9` lightest, from
-/// `gentle_rose_color.txt`: the cell's lightness over the base color's,
+/// Each symbol cell's shade, `0` darkest to `9` lightest: lit from the top
+/// left, the cell's lightness over the base color's is
 /// `0.55 + 0.075 × shade` ([`shade_factor`]).
-const ROSE_SHADE: &[&str] = &[
-    "            7767687656668    66",
-    "         678755455455555564566796",
-    "      6757654566556666656555433478",
-    "   687536652366 665666665565563 476675",
-    "3887663 465  65 56666666666666045563479",
-    "8656642  565 5666  666  656536566  35477",
-    " 835643   4566  6665666566655556   45367",
-    " 7435643  22266 66666653   0026  335556",
-    " 3866545555    26033454333300 2344555575",
-    "    666665655662  03222300 6565566 24468",
-    "       6755 356655555   66563 0 34347886",
-    "         776543    3656 3 33444344686",
-    "            76765553  5335555556780",
-    "            6965564445565346896",
-    "                   5532433565",
-    "                   36 2",
-    "                    62",
+const SYMBOL_SHADE: &[&str] = &[
+    " 888888888877777777777777",
+    "88888888777777777777777777",
+    "888877777777777777777777766",
+    " 77777777             66666",
+    "  777777777           66666",
+    "    77777777776666666666666",
+    "      777766666666666666666",
+    "        66666666666666666",
+    "",
+    " 666666666666666666665555",
+    "666666666666666665555555555",
+    "666666666666655555555555555",
+    " 66666666             55555",
+    "  666555555           55555",
+    "    55555555555555555554444",
+    "      55555555555554444444",
+    "        55555555444444444",
 ];
 
-/// Columns of space between the rose and the wordmark in the combo asset.
+/// Columns of space between the symbol and the wordmark.
 const GAP: f32 = 5.0;
 
-/// A [`ROSE_SHADE`] digit as a lightness multiplier.
+/// A [`SYMBOL_SHADE`] digit as a lightness multiplier.
 fn shade_factor(shade: char) -> f32 {
     0.55 + 0.075 * shade.to_digit(10).unwrap_or(6) as f32
 }
@@ -92,12 +92,12 @@ struct Pixel {
 struct Art {
     logo: Vec<Pixel>,
     logo_size: (u16, u16),
-    rose: Vec<(u16, u16)>,
-    /// [`shade_factor`] of each `rose` dot, in the same order.
-    rose_shade: Vec<f32>,
-    /// When each `rose` dot opens, 0..=1 of the bloom ([`bloom_times`]).
-    rose_at: Vec<f32>,
-    rose_size: (u16, u16),
+    symbol: Vec<(u16, u16)>,
+    /// [`shade_factor`] of each `symbol` dot, in the same order.
+    symbol_shade: Vec<f32>,
+    /// When each `symbol` dot appears, 0..=1 of the bloom ([`bloom_times`]).
+    symbol_at: Vec<f32>,
+    symbol_size: (u16, u16),
 }
 
 static ART: LazyLock<Art> = LazyLock::new(|| {
@@ -145,10 +145,10 @@ static ART: LazyLock<Art> = LazyLock::new(|| {
         (0, 3),
         (1, 3),
     ];
-    let mut rose = Vec::new();
-    let mut rose_shade = Vec::new();
-    let mut rose_w = 0;
-    for (row, (line, shades)) in ROSE.iter().zip(ROSE_SHADE).enumerate() {
+    let mut symbol = Vec::new();
+    let mut symbol_shade = Vec::new();
+    let mut symbol_w = 0;
+    for (row, (line, shades)) in SYMBOL.iter().zip(SYMBOL_SHADE).enumerate() {
         let shades = shades.chars().chain(std::iter::repeat(' '));
         for (col, (ch, shade)) in line.chars().zip(shades).enumerate() {
             let code = ch as u32;
@@ -158,27 +158,27 @@ static ART: LazyLock<Art> = LazyLock::new(|| {
             let bits = code - 0x2800;
             for (bit, (dx, dy)) in DOTS.iter().enumerate() {
                 if bits & (1 << bit) != 0 {
-                    rose.push((col as u16 * 2 + dx, row as u16 * 4 + dy));
-                    rose_shade.push(shade_factor(shade));
-                    rose_w = rose_w.max(col as u16 * 2 + dx + 1);
+                    symbol.push((col as u16 * 2 + dx, row as u16 * 4 + dy));
+                    symbol_shade.push(shade_factor(shade));
+                    symbol_w = symbol_w.max(col as u16 * 2 + dx + 1);
                 }
             }
         }
     }
-    let rose_size = (rose_w, ROSE.len() as u16 * 4);
+    let symbol_size = (symbol_w, SYMBOL.len() as u16 * 4);
     Art {
         logo,
         logo_size: (logo_w, TEXT_LOGO.len() as u16 * 2),
-        rose_at: bloom_times(&rose, rose_size),
-        rose,
-        rose_shade,
-        rose_size,
+        symbol_at: bloom_times(&symbol, symbol_size),
+        symbol,
+        symbol_shade,
+        symbol_size,
     }
 });
 
 /// How far the wordmark's italic leans: a stroke moves this many pixels
 /// right per pixel up, so `x + SLANT × y` is constant along it.
-const SLANT: f32 = 0.8;
+const SLANT: f32 = 0.5;
 
 /// When a pen writing the wordmark reaches each of `pixels`, 0..=1. It sweeps
 /// along the italic's slant at a steady ink rate: it takes its time over the
@@ -221,10 +221,14 @@ fn pen_times(ink: &[(u16, u16)], pixels: &[(u16, u16)]) -> Vec<f32> {
         .collect()
 }
 
-/// When each rose dot opens, 0..=1: from the heart of the bloom outward, so
-/// the petals unfold and the stem comes last.
+/// Where the symbol blooms from and sways about, as a share of its size: its
+/// center, between the two bars.
+const HEART: (f32, f32) = (0.5, 0.5);
+
+/// When each symbol dot appears, 0..=1: from its [`HEART`] outward, so the
+/// bars grow toward their corners and the outer edges come last.
 fn bloom_times(dots: &[(u16, u16)], (w, h): (u16, u16)) -> Vec<f32> {
-    let (cx, cy) = (w as f32 * 0.5, h as f32 * 0.32);
+    let (cx, cy) = (w as f32 * HEART.0, h as f32 * HEART.1);
     let dist = |&(x, y): &(u16, u16)| ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
     let far = dots.iter().map(dist).fold(1f32, f32::max);
     dots.iter().map(|d| dist(d) / far).collect()
@@ -232,6 +236,7 @@ fn bloom_times(dots: &[(u16, u16)], (w, h): (u16, u16)) -> Vec<f32> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BannerConfig {
+    /// Shows the symbol; named after `banner.json`'s `showRose`.
     pub show_rose: bool,
     pub show_text_logo: bool,
     pub palette: Palette,
@@ -246,7 +251,7 @@ pub enum Palette {
 }
 
 impl Palette {
-    /// (rose, logo ink, logo shadow)
+    /// (symbol, logo ink, logo shadow)
     fn colors(self) -> (Rgba, Rgba, Rgba) {
         let c = |r: u32, g: u32, b: u32| rgb((r << 16) | (g << 8) | b);
         match self {
@@ -268,7 +273,7 @@ impl Default for BannerConfig {
     }
 }
 
-/// A solid theme's banner colors: the rose blooms in `petal` (the theme's
+/// A solid theme's banner colors: the symbol blooms in `petal` (the theme's
 /// accent — what `ui::petal()` reads), the wordmark is written in its
 /// `fg`, and the shadow dims from the ink (like the fixed palettes: dimmer
 /// and grayer than the ink). Other themes keep the palette `banner.json`
@@ -306,13 +311,13 @@ pub fn read_config(config_home: &Path) -> BannerConfig {
     }
 }
 
-/// The rose's dots (x, y in dot units) and its size, for other effects that
+/// The symbol's dots (x, y in dot units) and its size, for other effects that
 /// draw it (the max-effort surge).
 pub fn rose() -> (&'static [(u16, u16)], (u16, u16)) {
-    (&ART.rose, ART.rose_size)
+    (&ART.symbol, ART.symbol_size)
 }
 
-/// Gentle Shell's pixel rose, `height` px tall, in `color`.
+/// BBC Shell's pixel symbol, `height` px tall, in `color`.
 pub fn pixel_rose(height: f32, color: Hsla) -> impl IntoElement {
     let (dots, (width, rows)) = rose();
     let dot = height / rows.max(1) as f32;
@@ -337,7 +342,7 @@ pub fn pixel_rose(height: f32, color: Hsla) -> impl IntoElement {
 /// 0 to 1 over this, linearly (the pacing is inside [`banner`]).
 pub const WRITE: Duration = Duration::from_millis(2600);
 
-/// Share of `reveal` the rose blooms over.
+/// Share of `reveal` the symbol blooms over.
 const BLOOM_UNTIL: f32 = 0.5;
 /// Share of `reveal` before the pen touches down.
 const PEN_FROM: f32 = 0.14;
@@ -345,7 +350,7 @@ const PEN_FROM: f32 = 0.14;
 const WET: f32 = 0.09;
 /// Pen time past the last pixel, so the final strokes dry too.
 const PEN_TAIL: f32 = WET + 0.03;
-/// The rose's float while the banner writes itself: a slow rise and fall
+/// The symbol's float while the banner writes itself: a slow rise and fall
 /// (in wordmark pixels) and a sway (in radians), each with its period in
 /// seconds, easing to rest from this share of `reveal` on.
 const BOB: (f32, f32) = (0.9, 5.2);
@@ -367,40 +372,44 @@ fn lighten(color: Hsla, by: f32) -> Hsla {
 }
 
 /// The banner at `scale` px per wordmark pixel. With `reveal` going 0 → 1
-/// over [`WRITE`], the rose blooms from its heart outward while a pen writes
-/// the wordmark in cursive, each stroke glowing like wet ink before it dries
-/// and its shadow settles. Meanwhile the rose floats (it rises, sways, and a
-/// glint crosses its petals) and comes to rest as the writing ends. Every
-/// motion follows `reveal`, so a finished banner is still and asks for no
-/// frames; with reduced motion the rose doesn't float at all.
+/// over [`WRITE`], the symbol blooms from its center outward while a pen
+/// writes the wordmark, each stroke glowing like wet ink before it dries and
+/// its shadow settles. Meanwhile the symbol floats (it rises, sways, and a
+/// glint crosses it) and comes to rest as the writing ends. Every motion
+/// follows `reveal`, so a finished banner is still and asks for no frames;
+/// with reduced motion the symbol doesn't float at all.
 pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement {
     let art = &*ART;
     // A solid theme tints the banner in its own colors; every other theme
     // keeps the palette banner.json chose (which stays read-only).
-    let (rose_base, ink, shadow) = if themes::solid() {
+    let (symbol_base, ink, shadow) = if themes::solid() {
         // The petal is the theme's accent (the same color; the palette only
         // carries it under `accent`).
         let (petal, fg) = themes::palette(|p| (p.accent, p.fg));
         solid_colors(petal, fg)
     } else {
-        let (rose_color, ink, shadow) = config.palette.colors();
-        (Hsla::from(rose_color), Hsla::from(ink), Hsla::from(shadow))
+        let (symbol_color, ink, shadow) = config.palette.colors();
+        (
+            Hsla::from(symbol_color),
+            Hsla::from(ink),
+            Hsla::from(shadow),
+        )
     };
     let logo_size = size(
         px(art.logo_size.0 as f32 * scale),
         px(art.logo_size.1 as f32 * scale),
     );
-    // Laid out like the combo asset: a terminal cell is one wordmark pixel
-    // wide and two tall, and holds 2×4 braille dots, so a dot is half a
-    // pixel; the rose then stands 17 cells to the wordmark's 11, centered.
+    // Laid out like a terminal banner: a cell is one wordmark pixel wide and
+    // two tall, and holds 2×4 braille dots, so a dot is half a pixel; the
+    // symbol then stands 17 cells to the wordmark's 11, centered.
     let dot = scale / 2.0;
-    let rose_size = size(
-        px(art.rose_size.0 as f32 * dot),
-        px(art.rose_size.1 as f32 * dot),
+    let symbol_size = size(
+        px(art.symbol_size.0 as f32 * dot),
+        px(art.symbol_size.1 as f32 * dot),
     );
     let reveal = reveal.clamp(0.0, 1.0);
 
-    let rose = canvas(
+    let symbol = canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
             use std::f32::consts::TAU;
@@ -417,17 +426,17 @@ pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement
             // One glint sweeps the diagonal, from off one corner to past the
             // other, as the banner writes.
             let glint = reveal * 1.8 - 0.4;
-            let (w, h) = (ART.rose_size.0 as f32, ART.rose_size.1 as f32);
-            // It sways about the bloom, like a flower held by its stem.
-            let (pivot_x, pivot_y) = (w * 0.5, h * 0.32);
+            let (w, h) = (ART.symbol_size.0 as f32, ART.symbol_size.1 as f32);
+            // It sways about the point it blooms from.
+            let (pivot_x, pivot_y) = (w * HEART.0, h * HEART.1);
             let bloom = reveal / BLOOM_UNTIL;
             let side = px((dot * 0.55).max(1.0));
-            for (i, &(x, y)) in ART.rose.iter().enumerate() {
-                let open = smoothstep((bloom - ART.rose_at[i] * 0.75) / 0.25);
+            for (i, &(x, y)) in ART.symbol.iter().enumerate() {
+                let open = smoothstep((bloom - ART.symbol_at[i] * 0.75) / 0.25);
                 if open <= 0.0 {
                     continue;
                 }
-                // Petals open outward as they appear.
+                // Dots spread outward as they appear.
                 let unfold = 0.82 + 0.18 * open;
                 let (dx, dy) = ((x as f32 - pivot_x) * unfold, (y as f32 - pivot_y) * unfold);
                 let (rx, ry) = (pivot_x + dx * cos - dy * sin, pivot_y + dx * sin + dy * cos);
@@ -438,9 +447,9 @@ pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement
                     (1.0 - ((along - glint) / 0.12).abs()).max(0.0).powi(2) * 0.35
                 };
                 let base = Hsla {
-                    l: (rose_base.l * ART.rose_shade[i]).min(0.95),
+                    l: (symbol_base.l * ART.symbol_shade[i]).min(0.95),
                     a: open,
-                    ..rose_base
+                    ..symbol_base
                 };
                 let origin = point(
                     bounds.origin.x + px(rx * dot),
@@ -453,8 +462,8 @@ pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement
             }
         },
     )
-    .w(rose_size.width)
-    .h(rose_size.height);
+    .w(symbol_size.width)
+    .h(symbol_size.height);
 
     let logo = canvas(
         |_, _, _| {},
@@ -498,7 +507,7 @@ pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement
         .flex_row()
         .items_center()
         .gap(px(scale * GAP))
-        .when(config.show_rose, |d| d.child(rose))
+        .when(config.show_rose, |d| d.child(symbol))
         .when(config.show_text_logo, |d| d.child(logo))
 }
 
@@ -507,7 +516,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 #[cfg(test)]
 mod tests {
     use super::{
-        ART, BannerConfig, Palette, ROSE, ROSE_SHADE, bloom_times, pen_times, read_config,
+        ART, BannerConfig, Palette, SLANT, SYMBOL, SYMBOL_SHADE, bloom_times, pen_times,
+        read_config,
     };
 
     #[test]
@@ -520,17 +530,20 @@ mod tests {
         // Crossing the blank takes longer than writing a pixel.
         assert!(at[3] - at[2] > 3.0 * (at[2] - at[1]), "{at:?}");
 
-        // The real wordmark: "Gentle" is done before "Shell" starts.
-        let gentle = ART.logo.iter().filter(|p| !p.shadow && p.x < 50);
-        let shell = ART.logo.iter().filter(|p| !p.shadow && p.x > 70);
-        let gentle_end = gentle.map(|p| p.at).fold(0f32, f32::max);
+        // The real wordmark: "BBC" is done before "Shell" starts. The words
+        // split along the italic's slant, where the pen sweeps.
+        let along = |p: &&super::Pixel| p.x as f32 + SLANT * p.y as f32;
+        let ink = || ART.logo.iter().filter(|p| !p.shadow);
+        let bbc = ink().filter(|p| along(p) < 66.0);
+        let shell = ink().filter(|p| along(p) > 72.0);
+        let bbc_end = bbc.map(|p| p.at).fold(0f32, f32::max);
         let shell_start = shell.map(|p| p.at).fold(1f32, f32::min);
-        assert!(gentle_end < shell_start, "{gentle_end} vs {shell_start}");
+        assert!(bbc_end < shell_start, "{bbc_end} vs {shell_start}");
     }
 
     #[test]
-    fn rose_blooms_from_its_heart_outward() {
-        let dots = [(10, 6), (10, 18), (0, 0)];
+    fn symbol_blooms_from_its_center_outward() {
+        let dots = [(10, 10), (10, 2), (0, 0)];
         let at = bloom_times(&dots, (20, 20));
         assert!(at[0] < at[1] && at[1] < at[2], "{at:?}");
     }
@@ -542,14 +555,14 @@ mod tests {
         assert!(art.logo_size.0 > 100);
         assert!(art.logo.iter().any(|p| p.shadow) && art.logo.iter().any(|p| !p.shadow));
         // `⣿` sets all eight dots.
-        assert!(art.rose.len() > 500);
-        assert_eq!(art.rose_size.1, ROSE.len() as u16 * 4);
+        assert!(art.symbol.len() > 500);
+        assert_eq!(art.symbol_size.1, SYMBOL.len() as u16 * 4);
     }
 
     #[test]
-    fn every_rose_cell_has_a_shade() {
-        assert_eq!(ROSE.len(), ROSE_SHADE.len());
-        for (line, shades) in ROSE.iter().zip(ROSE_SHADE) {
+    fn every_symbol_cell_has_a_shade() {
+        assert_eq!(SYMBOL.len(), SYMBOL_SHADE.len());
+        for (line, shades) in SYMBOL.iter().zip(SYMBOL_SHADE) {
             let mut shades = shades.chars().chain(std::iter::repeat(' '));
             for ch in line.chars() {
                 let shade = shades.next().unwrap();
@@ -560,14 +573,14 @@ mod tests {
     }
 
     #[test]
-    fn solid_banner_colors_bloom_the_rose_and_dim_the_shadow_from_the_ink() {
+    fn solid_banner_colors_bloom_the_symbol_and_dim_the_shadow_from_the_ink() {
         use gpui_kit::hsla;
         let petal = hsla(330. / 360., 0.85, 0.62, 1.);
         let fg = hsla(240. / 360., 0.03, 0.93, 1.);
-        // The rose blooms in the petal passed in, the wordmark is written in
-        // the fg, and the shadow dims from the ink.
-        let (rose, ink, shadow) = super::solid_colors(petal, fg);
-        assert_eq!((rose.h, rose.s, rose.l), (petal.h, petal.s, petal.l));
+        // The symbol blooms in the petal passed in, the wordmark is written
+        // in the fg, and the shadow dims from the ink.
+        let (symbol, ink, shadow) = super::solid_colors(petal, fg);
+        assert_eq!((symbol.h, symbol.s, symbol.l), (petal.h, petal.s, petal.l));
         assert_eq!((ink.h, ink.s, ink.l), (fg.h, fg.s, fg.l));
         assert!((shadow.l - fg.l * 0.44).abs() < 1e-5);
         assert!((shadow.s - fg.s * 0.45).abs() < 1e-5);

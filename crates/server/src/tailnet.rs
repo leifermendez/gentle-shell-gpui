@@ -132,7 +132,7 @@ impl Tailscale {
                 anyhow!(
                     "--tailnet needs Tailscale on this machine, and its tailscale CLI was not \
                      found. Installed since this server started? Restart the server \
-                     (`gentle-shell-server stop`, then start it or reopen Gentle Shell Desktop), or set \
+                     (`gentle-shell-server stop`, then start it or reopen BBC Shell), or set \
                      GENTLE_SHELL_TAILSCALE to the CLI's path"
                 )
             })?;

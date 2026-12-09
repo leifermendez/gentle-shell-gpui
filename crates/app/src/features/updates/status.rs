@@ -456,7 +456,7 @@ mod tests {
             rows(&main, false),
             owned(&[
                 ("Channel", "main"),
-                ("Gentle Shell", "newer commit 0336985abcde on main"),
+                ("Agent engine", "newer commit 0336985abcde on main"),
                 ("Update command", "gentle-shell upgrade"),
                 (
                     "Pi",
@@ -476,7 +476,7 @@ mod tests {
             rows(&current, false),
             owned(&[
                 ("Channel", "main"),
-                ("Gentle Shell", "up to date (4.9.0)"),
+                ("Agent engine", "up to date (4.9.0)"),
                 ("Update command", "gentle-shell upgrade --channel main"),
                 ("Pi", "up to date (1.5.2)"),
                 ("Last checked", "2026-11-17 12:00 UTC"),
@@ -492,12 +492,12 @@ mod tests {
             "pi": { "current": "1.5.2", "latest": null, "state": "unknown", "command": "gentle-shell update", "checkedAt": null },
             "packages": { "available": false, "items": [], "truncated": false, "command": "gentle-shell update --extensions", "checkedAt": null }
         }));
-        let off = "not checked: Gentle Shell is offline (PI_OFFLINE)";
+        let off = "not checked: the agent engine is offline (PI_OFFLINE)";
         assert_eq!(
             rows(&offline, false),
             owned(&[
                 ("Channel", "release"),
-                ("Gentle Shell", off),
+                ("Agent engine", off),
                 ("Update command", "gentle-shell upgrade"),
                 ("Pi", off),
             ])
@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(
             packages_note(&offline, 0, &Words::english()),
             Some(
-                "Gentle Shell couldn't read Pi's package list, so updates weren't checked"
+                "The agent engine couldn't read Pi's package list, so updates weren't checked"
                     .to_string()
             )
         );
@@ -517,7 +517,7 @@ mod tests {
             r[3],
             (
                 "Pi".to_string(),
-                "not checked: Gentle Shell checks Pi only on bundled installs".to_string()
+                "not checked: the agent engine checks Pi only on bundled installs".to_string()
             )
         );
         let never = status(serde_json::json!({
@@ -529,7 +529,7 @@ mod tests {
         let r = rows(&never, false);
         assert_eq!(
             r[1],
-            ("Gentle Shell".to_string(), "not checked yet".to_string())
+            ("Agent engine".to_string(), "not checked yet".to_string())
         );
         assert_eq!(r[3], ("Pi".to_string(), "not checked yet".to_string()));
     }
@@ -545,7 +545,7 @@ mod tests {
             assert_eq!(
                 r[1],
                 (
-                    "Gentle Shell".to_string(),
+                    "Agent engine".to_string(),
                     "updated by gentle-ai".to_string()
                 )
             );

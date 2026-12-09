@@ -735,7 +735,7 @@ impl SettingsView {
         let state = cx.global::<themes::Themes>();
         let active = state.active_theme().clone();
         let groups = [
-            (themes::Source::Gentle, "Gentle Shell".to_string()),
+            (themes::Source::Gentle, "BBC Shell".to_string()),
             (
                 themes::Source::App,
                 language::text(cx, "settings.appearance.theme.group_animated"),
@@ -780,7 +780,7 @@ impl SettingsView {
                         .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(ui::fg())
-                        .child(active.name.clone()),
+                        .child(active.display_name().to_string()),
                 )
                 .child(div().text_xs().text_color(ui::muted()).child(kind))
                 // Full card width: measures it for the page's miniatures.
@@ -825,7 +825,7 @@ impl SettingsView {
                 .filter(|(_, t)| {
                     t.source == source
                         && filter.admits(t)
-                        && (query.is_empty() || t.name.to_lowercase().contains(&query))
+                        && (query.is_empty() || t.display_name().to_lowercase().contains(&query))
                 })
                 .map(|(i, t)| (i, t.clone()))
                 .collect();
@@ -1636,7 +1636,7 @@ fn theme_choice(
         opacity: 1.,
     };
     Choice {
-        label: theme.name.clone().into(),
+        label: theme.display_name().to_string().into(),
         thumb: miniatures::theme(
             ui::Palette::new(theme, opaque),
             input,
@@ -1717,7 +1717,7 @@ fn theme_card(
                         .truncate()
                         .text_xs()
                         .text_color(if selected { ui::fg() } else { ui::muted() })
-                        .child(theme.name.clone()),
+                        .child(theme.display_name().to_string()),
                 )
                 .when(selected, |d| {
                     d.child(Icon::new(IconName::Check).xsmall().text_color(ui::accent()))

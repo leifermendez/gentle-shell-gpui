@@ -155,7 +155,7 @@ fn serve(cwd: &Path, json: bool) -> Result<(Server, String), String> {
     drop(stdin);
     let _ = child.wait();
     Err(match why.trim() {
-        "" => "gentle-shell tower ended without serving. Is your Gentle Shell up to date?".into(),
+        "" => "gentle-shell tower ended without serving. Is your agent engine up to date?".into(),
         why => why.to_string(),
     })
 }

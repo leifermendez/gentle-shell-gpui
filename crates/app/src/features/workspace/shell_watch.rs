@@ -120,7 +120,7 @@ impl Workspace {
         }
         let title = match versions.iter().next() {
             Some(version) if versions.len() == 1 => format!(
-                "Gentle Shell {version} {}",
+                "Agent engine {version} {}",
                 language::text(cx, "workspace.shell.installed")
             ),
             _ => language::text(cx, "workspace.shell.updated"),

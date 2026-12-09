@@ -99,7 +99,7 @@ impl SettingsView {
     pub(super) fn tower_section(&self, cx: &mut Context<Self>) -> Div {
         let section = section_described(
             IconName::Building2,
-            "Gentle Tower",
+            "Tower",
             language::text(cx, "settings.integrations.tower.description"),
         );
         let Some(status) = &self.tower.status else {
@@ -136,7 +136,7 @@ impl SettingsView {
         section
             .child(h_flex().pb_2().child(ui::chip(state, color)))
             .child(row(
-                "Gentle Shell",
+                "Agent engine",
                 status.version.clone().unwrap_or_else(|| "—".into()),
             ))
             .when_some(status.package.as_ref(), |d, package| {

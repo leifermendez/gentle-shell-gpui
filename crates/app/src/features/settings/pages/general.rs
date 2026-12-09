@@ -50,7 +50,7 @@ fn gentle_shell_section(
     let probing = |label| {
         pending_row(label, language::text(cx, "settings.general.shell.checking")).into_any_element()
     };
-    section(IconName::SquareTerminal, "Gentle Shell")
+    section(IconName::SquareTerminal, "Agent engine")
         .child(if probed {
             row(
                 language::text(cx, "settings.general.shell.home"),

@@ -323,7 +323,7 @@ pub fn status(cx: &App) -> &Status {
 pub fn badge(cx: &App) -> Option<(String, String)> {
     let available = |version: &str| {
         format!(
-            "Gentle Shell {version} {}",
+            "BBC Shell {version} {}",
             language::text(cx, "app_update.available")
         )
     };
@@ -343,7 +343,7 @@ pub fn badge(cx: &App) -> Option<(String, String)> {
         Status::Ready { release: r, .. } => Some((
             language::text(cx, "app_update.badge.restart"),
             format!(
-                "Gentle Shell {} {}",
+                "BBC Shell {} {}",
                 r.version,
                 language::text(cx, "app_update.installed")
             ),
@@ -474,7 +474,7 @@ pub fn restart(cx: &mut App) {
         Err(e) => set_status(
             Status::Failed {
                 problem: Problem::new(format!(
-                    "Gentle Shell {} {} ({e}). {}",
+                    "BBC Shell {} {} ({e}). {}",
                     release.version,
                     language::text(cx, "app_update.error.restart_prefix"),
                     language::text(cx, "app_update.error.restart_suffix")
