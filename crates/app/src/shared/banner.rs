@@ -73,6 +73,10 @@ const SYMBOL_SHADE: &[&str] = &[
 /// Columns of space between the symbol and the wordmark.
 const GAP: f32 = 5.0;
 
+/// How much bigger the symbol is drawn when the wordmark is off: alone, it
+/// is the whole banner and reads small at the shared cell size.
+const ALONE_GROWTH: f32 = 1.35;
+
 /// A [`SYMBOL_SHADE`] digit as a lightness multiplier.
 fn shade_factor(shade: char) -> f32 {
     0.55 + 0.075 * shade.to_digit(10).unwrap_or(6) as f32
@@ -98,6 +102,10 @@ struct Art {
     /// When each `symbol` dot appears, 0..=1 of the bloom ([`bloom_times`]).
     symbol_at: Vec<f32>,
     symbol_size: (u16, u16),
+    /// The symbol's ink: `(min x, min y, max x + 1, max y + 1)` among its
+    /// dots. Without the wordmark the banner draws only this box, so the
+    /// symbol sits in the middle of the pane instead of off to its left.
+    symbol_bounds: (u16, u16, u16, u16),
 }
 
 static ART: LazyLock<Art> = LazyLock::new(|| {
@@ -166,6 +174,12 @@ static ART: LazyLock<Art> = LazyLock::new(|| {
         }
     }
     let symbol_size = (symbol_w, SYMBOL.len() as u16 * 4);
+    let symbol_bounds = (
+        symbol.iter().map(|&(x, _)| x).min().unwrap_or(0),
+        symbol.iter().map(|&(_, y)| y).min().unwrap_or(0),
+        symbol.iter().map(|&(x, _)| x + 1).max().unwrap_or(1),
+        symbol.iter().map(|&(_, y)| y + 1).max().unwrap_or(1),
+    );
     Art {
         logo,
         logo_size: (logo_w, TEXT_LOGO.len() as u16 * 2),
@@ -173,6 +187,7 @@ static ART: LazyLock<Art> = LazyLock::new(|| {
         symbol,
         symbol_shade,
         symbol_size,
+        symbol_bounds,
     }
 });
 
@@ -403,10 +418,18 @@ pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement
     // two tall, and holds 2×4 braille dots, so a dot is half a pixel; the
     // symbol then stands 17 cells to the wordmark's 11, centered.
     let dot = scale / 2.0;
-    let symbol_size = size(
-        px(art.symbol_size.0 as f32 * dot),
-        px(art.symbol_size.1 as f32 * dot),
-    );
+    // Without the wordmark there is nothing to center the symbol against, so
+    // it is drawn from its own ink and grown to fill the space it has.
+    let (crop, dot) = if config.show_text_logo {
+        ((0.0, 0.0, art.symbol_size.0 as f32, art.symbol_size.1 as f32), dot)
+    } else {
+        let (x0, y0, x1, y1) = art.symbol_bounds;
+        (
+            (x0 as f32, y0 as f32, x1 as f32, y1 as f32),
+            dot * ALONE_GROWTH,
+        )
+    };
+    let symbol_size = size(px((crop.2 - crop.0) * dot), px((crop.3 - crop.1) * dot));
     let reveal = reveal.clamp(0.0, 1.0);
 
     let symbol = canvas(
@@ -426,7 +449,7 @@ pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement
             // One glint sweeps the diagonal, from off one corner to past the
             // other, as the banner writes.
             let glint = reveal * 1.8 - 0.4;
-            let (w, h) = (ART.symbol_size.0 as f32, ART.symbol_size.1 as f32);
+            let (w, h) = (crop.2 - crop.0, crop.3 - crop.1);
             // It sways about the point it blooms from.
             let (pivot_x, pivot_y) = (w * HEART.0, h * HEART.1);
             let bloom = reveal / BLOOM_UNTIL;
@@ -436,11 +459,13 @@ pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement
                 if open <= 0.0 {
                     continue;
                 }
+                // The canvas shows `crop` only, so dots are placed in its frame.
+                let (lx, ly) = (x as f32 - crop.0, y as f32 - crop.1);
                 // Dots spread outward as they appear.
                 let unfold = 0.82 + 0.18 * open;
-                let (dx, dy) = ((x as f32 - pivot_x) * unfold, (y as f32 - pivot_y) * unfold);
+                let (dx, dy) = ((lx - pivot_x) * unfold, (ly - pivot_y) * unfold);
                 let (rx, ry) = (pivot_x + dx * cos - dy * sin, pivot_y + dx * sin + dy * cos);
-                let along = (x as f32 / w + y as f32 / h) * 0.5;
+                let along = (lx / w + ly / h) * 0.5;
                 let shine = if still {
                     0.0
                 } else {
