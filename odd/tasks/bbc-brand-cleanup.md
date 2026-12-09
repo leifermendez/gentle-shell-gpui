@@ -20,11 +20,11 @@ Branch: `feat/bbc-shell-identity` (base `61feac5`). Delivery: ask-on-risk. Test 
 
 - [x] T0 — prior identity work (name, bundle id, data dir, updater, icon) — inline — `61feac5`
 - [x] T1 — S6 remove `npm:gentle-pi@4.1.0` (backup `settings.json.bak-20261209-gentle-pi-410`) — inline — no repo commit; verified `get_commands` lists `gentle:desktop`
-- [ ] T2 — S1, S2 locale values `crates/core/locales/{en,es}.json` — delegated (parallel units)
-- [ ] T3 — S1, S2, S3 visible literals in Rust sources and `crates/server/web` — delegated (parallel units)
-- [ ] T4 — S4 banner — delegated (parallel units)
-- [ ] T5 — S5 README and docs — delegated (parallel units)
-- [ ] T6 — seam check: full tests, fix locale-text pins, rebuild and reinstall BBC Shell — inline
+- [x] T2 — S1, S2 locale values `crates/core/locales/{en,es}.json` — delegated — same 3,575 keys in both files, no visible "Gentle" left in values
+- [x] T3 — S1, S2, S3 visible literals in Rust sources and `crates/server/web`, theme display names with the persisted ids kept — delegated — `6d58822`
+- [x] T4 — S4 banner: BuilderBot symbol in braille plus a "BBC Shell" wordmark — delegated — `6d58822`
+- [x] T5 — S5 README, docs and the Windows/Linux packaging, attribution notice — delegated + inline — `6d58822`
+- [x] T6 — seam check: fixed six locale-text pins in `updates/status.rs`, `setup/gentle.rs` and `session/view_tests.rs`; `cargo check --workspace --all-targets` clean, app 1,304 tests and core 841 tests pass; release build, bundle and install of `~/Applications/BBC Shell.app` — inline — `6d58822`
 
 Route evidence: T2–T5 are independent units with disjoint edit surfaces, each several hundred changed lines, launched together (Writer trigger: parallelism). T3 Risk: item 3 (theme names persisted in user settings).
 
