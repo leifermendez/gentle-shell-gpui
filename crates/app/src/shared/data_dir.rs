@@ -1,4 +1,4 @@
-//! The app's own folder: `<data dir>/gentle-shell-gpui/` (workspaces,
+//! The app's own folder: `<data dir>/bbc-shell/` (workspaces,
 //! settings, the single-instance record, the toolchain it installs).
 //!
 //! `GENTLE_SHELL_GPUI_DATA_DIR` replaces it. A build started with it is a
@@ -20,6 +20,6 @@ pub fn overridden() -> bool {
 pub fn app() -> Option<PathBuf> {
     match std::env::var_os(OVERRIDE) {
         Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
-        _ => dirs::data_dir().map(|dir| dir.join("gentle-shell-gpui")),
+        _ => dirs::data_dir().map(|dir| dir.join("bbc-shell")),
     }
 }

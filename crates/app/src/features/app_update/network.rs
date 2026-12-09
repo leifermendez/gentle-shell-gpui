@@ -11,7 +11,7 @@ use super::release::{Release, hex, parse_release};
 use super::{Phase, Problem, Words, fail};
 
 const RELEASES_API: &str =
-    "https://api.github.com/repos/Gentleman-Programming/gentle-shell-gpui/releases";
+    "https://api.github.com/repos/leifermendez/gentle-shell-gpui/releases";
 const USER_AGENT: &str = concat!("gentle-shell-gpui/", env!("CARGO_PKG_VERSION"));
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
