@@ -32,4 +32,5 @@ Route evidence: T2–T5 are independent units with disjoint edit surfaces, each 
 
 - L1 (2026-12-09) User: "como hago para remover todo todo lo que dice Gentle no quiero problem de marca ..." then chose "A".
 - L2 Measured ~5,700 "gentle" mentions in 469 files; 234 English locale values, ~230 Rust literal lines, README 57, docs ~600. Most are engine identifiers that must stay.
-- L3 T1 done: launcher comment says `npm:gentle-pi` "must never survive setup"; after removal `get_commands` lists `gentle:desktop`. Open tabs need a reload.
+- L3 (2026-12-09) T1 done: launcher comment says `npm:gentle-pi` "must never survive setup"; after removal `get_commands` lists `gentle:desktop`. Open tabs need a reload.
+- L4 (2026-12-09) T6 evidence: bundled binary has 0 hits for "coming soon to Gentle Desktop", 2 for "coming soon to BBC Shell", 139 for "BBC Shell"; the persisted theme ids `Gentleman-Cute`/`Gentleman-Sexy`/`Gentle` stay in the binary by design, shown as Blossom/Fuchsia/Midnight. The four writers never returned a report; their edits were verified here instead (diff scoped to their surfaces, tests, clippy).
