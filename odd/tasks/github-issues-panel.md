@@ -41,3 +41,5 @@ User request, verbatim:
 - L1 (2026-12-09) User asked whether a workspace's GitHub repo issues could be listed; then: the verbatim request quoted above.
 - L3 (2026-12-09) User: "arranca". Work moved to an isolated worktree `../gentle-shell-gpui-issues` on `feat/github-issues` from `61feac5`, so it does not wait for the brand cleanup; merge after both land. `gh issue list --json` fields verified on `builberbot/builderbot-manager`; `comments` excluded (full bodies).
 - L2 Implementation waits for `odd/tasks/bbc-brand-cleanup.md` T2–T6, whose writers own `crates/app/src/**` and the locale files. T1 runs read-only now.
+
+- L4 (2026-12-09) Rebased onto `main` (the identity commit belongs to PR #1) and opened PR #2 (base `main`). No CI checks run on this fork. The Issues pane UI (T3) and the cards (T7) are still open.
