@@ -7413,3 +7413,65 @@ fn a_snapshot_of_another_conversation_resets_the_view(cx: &mut TestAppContext) {
     snapshot(cx, "d", &finished);
     assert!(kept(cx));
 }
+
+/// The tab's issue branch, already read, so no `gh` runs: `pr` is the pull
+/// request `gh` would have found, if any.
+fn on_issue_branch(view: &Entity<SessionView>, cx: &mut VisualTestContext, pr: Option<&str>) {
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        view.git.snapshot = Some(crate::features::git::GitSnapshot {
+            branch: Some("feat/199-release".into()),
+            files: Vec::new(),
+        });
+        view.git.work.read_for = Some(("feat/199-release".into(), 199));
+        view.git.work.pull_request =
+            pr.map(|json| gentle_core::git::pull_request::parse(json).unwrap());
+        cx.notify();
+    });
+}
+
+const CARD_PR: &str = r#"{"number": 202, "title": "feat: release automation", "state": "OPEN",
+    "isDraft": false, "url": "https://github.com/o/r/pull/202", "headRefName": "feat/199-release",
+    "baseRefName": "main", "reviewDecision": "REVIEW_REQUIRED",
+    "closingIssuesReferences": [{"number": 199}], "commits": [{"oid": "a1"}],
+    "statusCheckRollup": [{"name": "suites", "status": "COMPLETED", "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/o/r/actions/runs/1/job/2"}]}"#;
+
+#[gpui::test]
+fn issue_chips_unfold_and_fold_the_floating_card(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    on_issue_branch(&view, cx, None);
+    assert!(drawn(cx, "work-card-toggle"));
+    assert!(!drawn(cx, "work-card"));
+    click(cx, "work-card-toggle");
+    assert!(drawn(cx, "work-card"));
+    // No pull request yet: the card offers to open one.
+    assert!(drawn(cx, "work-card-create-pr"));
+    assert!(!drawn(cx, "work-card-open-pr"));
+    click(cx, "work-card-toggle");
+    assert!(!drawn(cx, "work-card"));
+}
+
+#[gpui::test]
+fn the_floating_card_follows_the_pull_request(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    on_issue_branch(&view, cx, Some(CARD_PR));
+    click(cx, "work-card-toggle");
+    assert!(drawn(cx, "work-card-open-pr"));
+    assert!(drawn(cx, "work-card-view-ci"));
+    assert!(!drawn(cx, "work-card-create-pr"));
+}
+
+#[gpui::test]
+fn a_tab_without_an_issue_has_no_card(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        view.git.snapshot = Some(crate::features::git::GitSnapshot {
+            branch: Some("main".into()),
+            files: Vec::new(),
+        });
+        cx.notify();
+    });
+    assert!(!drawn(cx, "work-card-toggle"));
+}

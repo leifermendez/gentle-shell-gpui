@@ -6,6 +6,8 @@
 
 use serde::Deserialize;
 
+use crate::usage::time::parse_iso_ms;
+
 /// The fields `gh pr view --json` is asked for.
 pub const FIELDS: &str = "number,title,state,isDraft,url,headRefName,baseRefName,reviewDecision,closingIssuesReferences,commits,statusCheckRollup";
 
@@ -214,6 +216,44 @@ impl Checks {
     }
 }
 
+/// What "Create PR now" asks the agent: open the branch's pull request so
+/// that merging it closes `issue`.
+pub fn create_pr_prompt(issue: u64, branch: &str) -> String {
+    format!(
+        "Open a pull request for the branch `{branch}` that closes GitHub issue #{issue}: commit what is pending, push the branch, then run `gh pr create` with a title and a body that summarize the changes and include `Closes #{issue}`."
+    )
+}
+
+/// Whether the card should read the pull request again on its own: it is
+/// open and a check is still pending or running.
+pub fn polls(pr: &PullRequest) -> bool {
+    pr.state == State::Open && Checks::of(&pr.checks).waiting > 0
+}
+
+/// Where "View CI" goes: the first failed check's page, else the first check
+/// with a page, else the pull request's Checks tab.
+pub fn ci_url(pr: &PullRequest) -> String {
+    let failed = pr
+        .checks
+        .iter()
+        .filter(|check| check.state == CheckState::Failed)
+        .find_map(|check| check.url.clone());
+    failed
+        .or_else(|| pr.checks.iter().find_map(|check| check.url.clone()))
+        .unwrap_or_else(|| format!("{}/checks", pr.url))
+}
+
+/// How long `check` ran: from its start to its end, or to `now_ms` while it
+/// runs. `None` before it starts.
+pub fn check_duration_ms(check: &Check, now_ms: i64) -> Option<u64> {
+    let started = parse_iso_ms(check.started_at.as_deref()?)?;
+    let ended = match check.completed_at.as_deref() {
+        Some(at) => parse_iso_ms(at)?,
+        None => now_ms,
+    };
+    u64::try_from(ended - started).ok()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Issue,
@@ -378,6 +418,52 @@ mod tests {
             .map(str::to_string)
             .to_vec();
         assert_eq!(view_args("feat/199-x"), expected);
+    }
+
+    #[test]
+    fn create_pr_prompt_closes_the_issue() {
+        let prompt = create_pr_prompt(199, "feat/199-release");
+        assert!(prompt.contains("`feat/199-release`"));
+        assert!(prompt.contains("`Closes #199`"));
+        assert!(prompt.contains("gh pr create"));
+    }
+
+    #[test]
+    fn waiting_checks_of_an_open_pull_request_keep_polling() {
+        use CheckState::*;
+        assert!(polls(&pr(State::Open, Review::None, vec![Passed, Running])));
+        assert!(polls(&pr(State::Open, Review::None, vec![Pending])));
+        assert!(!polls(&pr(State::Open, Review::None, vec![Passed, Failed])));
+        assert!(!polls(&pr(State::Open, Review::None, vec![])));
+        assert!(!polls(&pr(State::Merged, Review::None, vec![Pending])));
+        assert!(!polls(&pr(State::Closed, Review::None, vec![Running])));
+    }
+
+    #[test]
+    fn ci_link_prefers_a_failed_check() {
+        let pr = parse(SAMPLE).unwrap();
+        // `e2e` failed but has no link: the first linked check stands in.
+        assert_eq!(ci_url(&pr), "https://github.com/o/r/actions/runs/1/job/2");
+        let mut failed = pr.clone();
+        failed.checks[3].url = Some("https://github.com/o/r/actions/runs/1/job/9".into());
+        assert_eq!(
+            ci_url(&failed),
+            "https://github.com/o/r/actions/runs/1/job/9"
+        );
+        let mut unlinked = pr.clone();
+        unlinked.checks.iter_mut().for_each(|c| c.url = None);
+        assert_eq!(ci_url(&unlinked), "https://github.com/o/r/pull/202/checks");
+    }
+
+    #[test]
+    fn check_duration_from_start_to_end_or_now() {
+        let pr = parse(SAMPLE).unwrap();
+        let now = parse_iso_ms("2026-12-09T10:05:00Z").unwrap();
+        assert_eq!(check_duration_ms(&pr.checks[0], now), Some(120_000));
+        // Still running: until now.
+        assert_eq!(check_duration_ms(&pr.checks[1], now), Some(300_000));
+        // Never started.
+        assert_eq!(check_duration_ms(&pr.checks[2], now), None);
     }
 
     #[test]

@@ -82,6 +82,20 @@ pub struct Issue {
     pub pull_requests: Vec<u64>,
 }
 
+/// `gh` arguments viewing issue `number` of the current folder's repository.
+pub fn view_args(number: u64) -> Vec<String> {
+    let number = number.to_string();
+    ["issue", "view", number.as_str(), "--json", FIELDS]
+        .map(str::to_string)
+        .to_vec()
+}
+
+/// The issue in a `gh issue view --json FIELDS` answer.
+pub fn parse_issue(json: &str) -> Result<Issue, String> {
+    let raw: RawIssue = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    Ok(raw.into_issue())
+}
+
 /// The issues in a `gh issue list --json FIELDS` answer.
 pub fn parse_issues(json: &str) -> Result<Vec<Issue>, String> {
     let raw: Vec<RawIssue> = serde_json::from_str(json).map_err(|e| e.to_string())?;
@@ -324,6 +338,22 @@ mod tests {
         assert_eq!(second.state, State::Closed);
         assert_eq!(second.author, None);
         assert!(second.pull_requests.is_empty());
+    }
+
+    #[test]
+    fn views_one_issue() {
+        let expected: Vec<String> = ["issue", "view", "199", "--json", FIELDS]
+            .map(str::to_string)
+            .to_vec();
+        assert_eq!(view_args(199), expected);
+        let json = r#"{"number": 199, "title": "Release automation", "state": "OPEN",
+            "url": "https://github.com/o/r/issues/199", "labels": [], "assignees": []}"#;
+        let issue = parse_issue(json).unwrap();
+        assert_eq!(issue.number, 199);
+        assert_eq!(issue.title, "Release automation");
+        assert_eq!(issue.state, State::Open);
+        assert_eq!(issue.url, "https://github.com/o/r/issues/199");
+        assert!(parse_issue("[]").is_err());
     }
 
     #[test]

@@ -201,6 +201,7 @@ impl SessionView {
         if effects.settled {
             // Always once at turn end, whatever the tool calls scheduled.
             self.refresh_git(cx);
+            self.refresh_work(cx);
         } else if effects.files_touched {
             self.refresh_git_soon(cx);
         }

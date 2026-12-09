@@ -6,7 +6,8 @@
 use std::path::Path;
 use std::process::Stdio;
 
-use gentle_core::git::issues::{GhError, classify_error};
+use gentle_core::git::issues::{GhError, Issue, classify_error};
+use gentle_core::git::pull_request::PullRequest;
 
 /// `gh` with `args` in `cwd`, its standard output when it succeeds.
 pub fn run(cwd: &Path, args: &[&str]) -> Result<String, GhError> {
@@ -39,12 +40,17 @@ pub fn args(args: &[String]) -> Vec<&str> {
 
 /// The pull request whose head is `branch` in `cwd`, when `gh` knows one:
 /// a branch with none, or a `gh` that can't answer, has none to show.
-pub fn pull_request_number(cwd: &Path, branch: &str) -> Option<u64> {
+pub fn pull_request(cwd: &Path, branch: &str) -> Option<PullRequest> {
     let args = gentle_core::git::pull_request::view_args(branch);
     let answer = run(cwd, &self::args(&args)).ok()?;
-    gentle_core::git::pull_request::parse(&answer)
-        .ok()
-        .map(|pull_request| pull_request.number)
+    gentle_core::git::pull_request::parse(&answer).ok()
+}
+
+/// Issue `number` of the repository in `cwd`, when `gh` can read it.
+pub fn issue(cwd: &Path, number: u64) -> Option<Issue> {
+    let args = gentle_core::git::issues::view_args(number);
+    let answer = run(cwd, &self::args(&args)).ok()?;
+    gentle_core::git::issues::parse_issue(&answer).ok()
 }
 
 /// What a finished `gh` means: its output, or why it failed, in its own

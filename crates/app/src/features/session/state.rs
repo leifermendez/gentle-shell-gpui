@@ -510,13 +510,30 @@ pub(super) struct GitStatus {
     pub(super) seq: u64,
     /// A deferred refresh is waiting.
     pub(super) scheduled: bool,
-    /// The GitHub issue an agent prompt opened this tab from: the tab header
-    /// shows it beside the issue its branch names.
+    /// The floating issue and pull request card.
+    pub(super) work: WorkCard,
+}
+
+/// What the floating card knows about the issue the tab follows and its
+/// branch, as `gh` and `git` last answered.
+#[derive(Default)]
+pub(super) struct WorkCard {
+    /// The GitHub issue an agent prompt opened this tab from: the card
+    /// follows it before the issue its branch names.
     pub(super) opened_from_issue: Option<u64>,
-    /// The pull request `gh` found for this tab's branch, once read.
-    pub(super) pull_request: Option<u64>,
-    /// The branch `pull_request` was read for: another branch reads again.
-    pub(super) pull_request_branch: Option<String>,
+    /// The branch and issue last read: another pair reads again.
+    pub(super) read_for: Option<(String, u64)>,
+    /// Bumped per read; an answer from an older read is dropped.
+    pub(super) seq: u64,
+    pub(super) issue: Option<gentle_core::git::issues::Issue>,
+    pub(super) pull_request: Option<gentle_core::git::pull_request::PullRequest>,
+    /// Commits the branch holds over the default branch, while it has no
+    /// pull request.
+    pub(super) commits_ahead: usize,
+    /// The card is unfolded below its chips.
+    pub(super) open: bool,
+    /// A timed read is waiting for pending checks.
+    pub(super) polling: bool,
 }
 
 /// Gentle Desktop's RPC channel (`gentle-shell.desktop-rpc/v1`) in one tab.

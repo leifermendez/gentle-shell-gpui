@@ -181,6 +181,13 @@ A pane beside your work (⌘K → Issues) for a workspace whose repository is on
 
 Each row shows the state, `#number`, the title, its labels in their GitHub colors, the assignee's initials (their login in the tooltip) and how long ago it last changed. A click opens an agent tab that works on the issue (its number, title and URL in the prompt, and a first step of reading it with `gh issue view --comments`); the arrow opens the issue on GitHub. An issue already being worked on is marked with an accent bar and a note saying why: the local branches whose name names it (`feat/172-…`), the pull requests that close it, or an agent tab opened from it.
 
+An agent tab that follows an issue (opened from the pane, or on a branch whose name names one) shows chips above the conversation: the issue's `#number`, its pull request's `PR #number` and a `CI passed/total` summary. A click unfolds the floating card below them:
+
+- **No pull request yet**: the stages Issue → Branch → Fix → PR → Merge, a note that the card follows the pull request once one is opened with `Closes #N`, **Create PR now** (asks the agent to commit, push and open it) and **View issue**.
+- **With a pull request**: the stages Issue → Commits → CI → Review → Merge, `Closes #N` when it does, the branch and its base, the checks (failed and running first, with how long each ran), **Open PR**, **View CI** (the first failed check, else the checks) and **Issue**.
+
+The card reads again when a turn ends, and every 30 seconds while a check is still pending.
+
 ---
 
 ### Command palette (⌘K) — Every command, one keystroke away

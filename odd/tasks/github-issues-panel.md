@@ -33,7 +33,7 @@ User request, verbatim:
 - [x] T3 — S3 Issues pane UI, entry points, locales (en/es), docs — delegated writer — clippy clean, 1315/1316 app tests (the 1 failure is pre-existing on `main`, fixed by PR #3)
 - [x] T4 — S4 in-progress detection and highlight — same writer as T3 — issues tests pass
 - [x] T6 — S5 core: `gentle_core::git::pull_request` (gh pr view args, missing-PR detection, PR/review/check parser for CheckRun and StatusContext, check counts, card stages, tab issue) — inline — RED 8 failed / GREEN 79 git tests passed, clippy clean
-- [ ] T7 — S5 floating issue/PR cards, collapsed chips, tab header chips, refresh policy — partial: tab header chips (`Issue #n`, `PR #n`) done with T3; cards, collapsed chips and refresh policy open
+- [x] T7 — S5 floating issue/PR cards, collapsed chips, tab header chips, refresh policy — inline — core RED 6 missing fns / GREEN 862 core tests; 3 view tests (written after the code, no RED); 1318/1319 app tests (the 1 failure is pre-existing on `main`, fixed by PR #3), clippy clean
 - [ ] T5 — full tests, rebuild and reinstall BBC Shell — inline
 
 ## Log
@@ -44,3 +44,4 @@ User request, verbatim:
 
 - L4 (2026-12-09) Rebased onto `main` (the identity commit belongs to PR #1) and opened PR #2 (base `main`). No CI checks run on this fork. The Issues pane UI (T3) and the cards (T7) are still open.
 - L5 (2026-12-09) User: "neceisto que haga issue y pr". The fork had issues disabled; enabled them to open the tracking issue. T3/T4 committed onto PR #2; the floating cards (rest of T7) stay tracked by the issue.
+- L6 (2026-12-09) User: "ok puedes darme la nueva version compila que muestra las tarjeta flotante". The mockup zips are no longer in `~/Downloads`, so the card follows S5's written description. The tab chips are the collapsed card; a click unfolds the card below them (absolute in the conversation, left side, so it does not cover the todo island docked right). Data: `gh issue view`, `gh pr view`, `git rev-list --count <base>..HEAD`; read per branch+issue, at turn end, and every 30 s while checks are pending.
