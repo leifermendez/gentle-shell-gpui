@@ -3106,6 +3106,31 @@ fn card_spec(item: &Item, cx: &App) -> Option<CardSpec> {
                 name.as_str(),
                 "bash" | "bash_background" | "monitor" | "codemode"
             );
+            // A BBC CLI call (`tools::BBC_CLI`) says its subcommand and what it
+            // answered instead of the `cd … && npx …` it was wrapped in.
+            let bbc = matches!(name.as_str(), "bash" | "bash_background" | "monitor")
+                && arg("command").is_some_and(|c| tools::bbc_subcommand(c).is_some());
+            if bbc {
+                let subject = match tools::bbc_headline(output) {
+                    Some(headline) => format!("{} · {headline}", summary.subject),
+                    None => summary.subject,
+                };
+                return Some(CardSpec {
+                    icon: IconName::Bot,
+                    title: summary.title.into(),
+                    subject: subject.into(),
+                    chip: None,
+                    added: None,
+                    removed: None,
+                    input_lines,
+                    output_lines,
+                    has_output,
+                    always_output: true,
+                    status: *status,
+                    input_rows: BodyLines::default(),
+                    output_rows: BodyLines::default(),
+                });
+            }
             let chip = match name.as_str() {
                 "bash" | "bash_background" | "monitor" => {
                     Some(command_language(arg("command").unwrap_or_default()).into())
@@ -3227,7 +3252,7 @@ fn step_tone(icon: IconName) -> Hsla {
         IconName::FileText | IconName::Search | IconName::Folder => ui::info(),
         IconName::FilePen => ui::teal(),
         IconName::Users => ui::purple(),
-        IconName::Globe => ui::accent(),
+        IconName::Globe | IconName::Bot => ui::accent(),
         _ => ui::muted(),
     }
 }
@@ -4422,6 +4447,43 @@ mod tests {
                     "item {ix} built when drawn"
                 );
             }
+        });
+    }
+
+    /// A command that runs `@bbcsoftwarefactory/cli` is a BBC card: its
+    /// subcommand and what it answered, not the `cd … && npx …` around it.
+    #[gpui::test]
+    fn a_bbc_cli_call_shows_its_subcommand_and_answer(cx: &mut gpui_kit::TestAppContext) {
+        let bash = |command: &str, output: &str| Item::Tool {
+            call_id: "t1".into(),
+            name: "bash".into(),
+            args: serde_json::json!({ "command": command }),
+            status: ToolStatus::Done,
+            output: output.into(),
+            images: Vec::new(),
+            details: serde_json::json!({}),
+            duration_ms: None,
+        };
+        cx.update(|cx| {
+            let bbc = super::card_spec(
+                &bash(
+                    "cd /w && npx -y @bbcsoftwarefactory/cli triage-question --question \"x\" 2>&1 | tail -30",
+                    "{\n  \"verdict\": \"allow_question\"\n}",
+                ),
+                cx,
+            )
+            .unwrap();
+            assert!(matches!(bbc.icon, super::IconName::Bot));
+            assert_eq!(bbc.title.as_ref(), "BBC");
+            assert_eq!(bbc.subject.as_ref(), "triage-question · verdict: allow_question");
+            assert!(bbc.chip.is_none());
+            let running = super::card_spec(&bash("npx -y @bbcsoftwarefactory/cli recap", ""), cx).unwrap();
+            assert_eq!(running.subject.as_ref(), "recap");
+            // Any other command keeps its Bash card.
+            let plain = super::card_spec(&bash("cargo test", "ok"), cx).unwrap();
+            assert!(matches!(plain.icon, super::IconName::CodeXml));
+            assert_eq!(plain.title.as_ref(), "Bash");
+            assert_eq!(plain.subject.as_ref(), "cargo test");
         });
     }
 
