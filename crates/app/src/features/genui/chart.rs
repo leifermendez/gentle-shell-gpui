@@ -709,9 +709,7 @@ mod tests {
             blur: 0.,
             opacity: 0.,
         };
-        let shipped = themes::load_catalog(Vec::new(), Vec::new())
-            .into_iter()
-            .chain(themes::example_themes());
+        let shipped = themes::load_catalog();
         for theme in shipped {
             let colors = series_palette(&ui::Palette::new(&theme, glass()));
             for (a, b) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {

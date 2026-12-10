@@ -6,7 +6,7 @@
 use gentle_core::design_board::{self, Board, GlassValues, Surfaces, Swatch, ThemeTokens, Tokens};
 use gpui_kit::Hsla;
 
-use crate::shared::themes::{self, Glass, Source, Theme};
+use crate::shared::themes::{self, Glass, Theme};
 use crate::shared::ui::Palette;
 
 /// The glass the board is resolved at: the macOS and Windows defaults
@@ -74,13 +74,9 @@ fn theme_tokens(theme: &Theme) -> ThemeTokens {
     }
 }
 
-/// The board for the embedded Gentle Shell themes, in catalog order.
+/// The board for BBC Shell's embedded themes, in catalog order.
 fn board_svg() -> String {
-    let themes = themes::load_catalog(Vec::new(), Vec::new())
-        .iter()
-        .filter(|t| t.source == Source::Gentle)
-        .map(theme_tokens)
-        .collect();
+    let themes = themes::load_catalog().iter().map(theme_tokens).collect();
     design_board::svg(&Board {
         glass: GlassValues {
             transparency: GLASS.transparency,

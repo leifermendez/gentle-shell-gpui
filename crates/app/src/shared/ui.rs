@@ -2486,21 +2486,31 @@ mod tests {
 
     #[test]
     fn palette_follows_the_theme() {
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
+        let catalog = crate::shared::themes::load_catalog();
         let find = |name: &str| catalog.iter().find(|t| t.name == name).unwrap();
-        let cute = Palette::new(find("Gentleman-Cute"), clear_at(0.));
-        assert!(!cute.light);
-        assert_eq!(cute.fg, Hsla::from(rgb(0xf6eff3)));
-        assert_eq!(cute.border_strong, Hsla::from(rgb(0x563040)));
-        let latte = Palette::new(find("Catppuccin Latte"), clear_at(0.));
-        assert!(latte.light);
-        assert!(latte.fg.l < latte.window_bg.l);
+        let dark = Palette::new(find("BBC Shell"), clear_at(0.));
+        assert!(!dark.light);
+        assert_eq!(dark.fg, Hsla::from(rgb(0xc9d1d9)));
+        assert_eq!(dark.accent, Hsla::from(rgb(0xf778ba)));
+        let light = Palette::new(find("BBC Shell Light"), clear_at(0.));
+        assert!(light.light);
+        assert_eq!(light.fg, Hsla::from(rgb(0x111827)));
+        assert!(light.fg.l < light.window_bg.l);
+    }
+
+    /// BBC Shell's glass, made see-through: both shipped themes are solid, so
+    /// the Transparency and Opacity sliders need a theme that isn't.
+    fn glassy(name: &str) -> crate::shared::themes::Theme {
+        let catalog = crate::shared::themes::load_catalog();
+        let mut theme = catalog.iter().find(|t| t.name == name).unwrap().clone();
+        theme.solid = false;
+        theme
     }
 
     #[test]
     fn transparency_fades_glass_but_not_text_or_modals() {
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let cute = catalog.iter().find(|t| t.name == "Gentleman-Cute").unwrap();
+        let glassy = glassy("BBC Shell");
+        let cute = &glassy;
         let (solid, clear) = (
             Palette::new(cute, clear_at(0.)),
             Palette::new(cute, clear_at(1.)),
@@ -2523,8 +2533,8 @@ mod tests {
 
     #[test]
     fn glass_follows_transparency_and_opacity_lifts_the_text_areas() {
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let cute = catalog.iter().find(|t| t.name == "Gentleman-Cute").unwrap();
+        let glassy = glassy("BBC Shell");
+        let cute = &glassy;
         let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
         let fade = |solid: f32, floor: f32, clear: f32| solid - (solid - floor) * clear;
         // Out of the box (Opacity 0) every glass role is the transparency's
@@ -2623,7 +2633,7 @@ mod tests {
         // status colors and input borders at 3:1; with Opacity at 100 %
         // (where the slider points anyone who finds the glass hard to
         // read), over a black and a white backdrop, at any Transparency.
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
+        let catalog = crate::shared::themes::load_catalog();
         let mut failures = Vec::new();
         for theme in &catalog {
             for transparency in [0., 0.6, 1.] {
@@ -2650,9 +2660,9 @@ mod tests {
 
     #[test]
     fn ink_that_already_reads_is_left_alone() {
-        // Gentleman-Cute's own text colors read on their glass: no nudge.
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let cute = catalog.iter().find(|t| t.name == "Gentleman-Cute").unwrap();
+        // BBC Shell's own text colors read on its glass: no nudge.
+        let catalog = crate::shared::themes::load_catalog();
+        let cute = catalog.iter().find(|t| t.name == "BBC Shell").unwrap();
         let p = Palette::new(cute, Glass::DEFAULT);
         assert_eq!(p.fg, Hsla::from(rgb(cute.fg)));
     }
@@ -2662,9 +2672,8 @@ mod tests {
     fn linux_default_keeps_glass_readable_without_desktop_blur() {
         // Linux compositors rarely blur behind a window (X11 never does), so
         // until the user moves the slider the desktop must not read through.
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let cute = catalog.iter().find(|t| t.name == "Gentleman-Cute").unwrap();
-        let p = Palette::new(cute, Glass::DEFAULT);
+        let glassy = glassy("BBC Shell");
+        let p = Palette::new(&glassy, Glass::DEFAULT);
         for surface in [p.window_bg, p.panel, p.surface] {
             assert!(
                 surface.a >= 0.8,
@@ -2683,12 +2692,7 @@ mod tests {
             "vars": {"bg": "#1b1b1d"},
             "colors": {"text": "#ececec", "userMessageBg": "#2a2a2e"}
         }"##;
-        let theme = crate::shared::themes::parse_pi_theme(
-            text,
-            crate::shared::themes::Source::Gentle,
-            None,
-        )
-        .unwrap();
+        let theme = crate::shared::themes::parse_pi_theme(text, None).unwrap();
         assert!(theme.solid);
         let raised = Hsla::from(rgb(0x2a2a2e));
         for clear in [0., 0.6, 1.] {
@@ -2710,24 +2714,6 @@ mod tests {
             Palette::new(&theme, clear_at(0.)),
             Palette::new(&theme, all)
         );
-    }
-
-    #[test]
-    fn oled_surfaces_stay_true_black_at_any_transparency() {
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let oled = catalog
-            .iter()
-            .find(|t| t.name == crate::shared::themes::OLED_THEME)
-            .unwrap();
-        let black = Hsla::from(rgb(0x000000));
-        for clear in [0., 0.6, 1.] {
-            let p = Palette::new(oled, clear_at(clear));
-            for surface in [p.window_bg, p.panel, p.well, p.screen] {
-                assert_eq!(surface, black, "at transparency {clear}");
-            }
-            // Layers above black stay opaque too, so nothing behind them glows.
-            assert_eq!((p.surface.a, p.popover.a, p.raised.a), (1., 1., 1.));
-        }
     }
 
     #[test]

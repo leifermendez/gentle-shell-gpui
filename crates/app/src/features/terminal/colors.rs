@@ -141,47 +141,49 @@ mod tests {
     }
 
     fn theme(name: &str) -> TermColors {
-        let catalog = themes::load_catalog(Vec::new(), Vec::new());
+        let catalog = themes::load_catalog();
         TermColors::new(catalog.iter().find(|t| t.name == name).unwrap())
     }
 
     #[test]
-    fn ansi_16_uses_gentleman_palette() {
-        let t = theme("Gentleman-Cute");
+    fn ansi_16_uses_the_bbc_shell_palette() {
+        let t = theme("BBC Shell");
         let none = Colors::default();
         let named = |c| resolve_in(&t, Color::Named(c), &none);
-        assert_eq!(named(NamedColor::Red), rgb(0xff, 0x71, 0x8f));
-        assert_eq!(named(NamedColor::Green), rgb(0xb4, 0xe7, 0xc7));
-        assert_eq!(named(NamedColor::Yellow), rgb(0xf2, 0xb8, 0x6d));
-        assert_eq!(named(NamedColor::BrightYellow), rgb(0xe0, 0xc2, 0x7a));
-        assert_eq!(named(NamedColor::Blue), rgb(0xa9, 0xc7, 0xee));
-        assert_eq!(named(NamedColor::Magenta), rgb(0xf0, 0x95, 0xc8));
-        assert_eq!(named(NamedColor::Cyan), rgb(0xc4, 0xda, 0xf6));
-        assert_eq!(named(NamedColor::White), rgb(0xf6, 0xef, 0xf3));
-        assert_eq!(named(NamedColor::BrightBlack), rgb(0x76, 0x61, 0x6b));
+        assert_eq!(named(NamedColor::Red), rgb(0xff, 0x7b, 0x72));
+        assert_eq!(named(NamedColor::Green), rgb(0x3f, 0xb9, 0x50));
+        assert_eq!(named(NamedColor::Yellow), rgb(0xd2, 0x99, 0x22));
+        assert_eq!(named(NamedColor::BrightYellow), rgb(0xe3, 0xb3, 0x41));
+        assert_eq!(named(NamedColor::Blue), rgb(0x58, 0xa6, 0xff));
+        assert_eq!(named(NamedColor::Magenta), rgb(0xdb, 0x27, 0x77));
+        assert_eq!(named(NamedColor::Cyan), rgb(0x39, 0xc5, 0xcf));
+        assert_eq!(named(NamedColor::White), rgb(0xb1, 0xba, 0xc4));
+        assert_eq!(named(NamedColor::BrightBlack), rgb(0x6e, 0x76, 0x81));
         // Indexed 0–15 are the same table.
         assert_eq!(
             resolve_in(&t, Color::Indexed(1), &none),
-            rgb(0xff, 0x71, 0x8f)
+            rgb(0xff, 0x7b, 0x72)
         );
-        assert_eq!(named_in(&t, NamedColor::Foreground), rgb(0xf6, 0xef, 0xf3));
+        assert_eq!(named_in(&t, NamedColor::Foreground), rgb(0xc9, 0xd1, 0xd9));
     }
 
     #[test]
-    fn other_themes_swap_the_table() {
-        let t = theme("Dracula");
+    fn the_light_theme_swaps_the_table() {
+        let t = theme("BBC Shell Light");
         let none = Colors::default();
         assert_eq!(
             resolve_in(&t, Color::Named(NamedColor::Red), &none),
-            rgb(0xff, 0x55, 0x55)
+            rgb(0xdc, 0x26, 0x26)
         );
-        assert_eq!(named_in(&t, NamedColor::Background), rgb(0x28, 0x2a, 0x36));
-        assert_eq!(indexed_in(&t, 12), rgb(0xd6, 0xac, 0xff));
+        assert_eq!(named_in(&t, NamedColor::Background), rgb(0xfb, 0xfb, 0xfc));
+        assert_eq!(named_in(&t, NamedColor::Foreground), rgb(0x11, 0x18, 0x27));
+        assert_eq!(indexed_in(&t, 12), rgb(0x3b, 0x82, 0xf6));
+        assert_eq!(indexed_in(&t, 13), rgb(0xbe, 0x18, 0x5d));
     }
 
     #[test]
     fn xterm_256_cube_and_grays() {
-        let t = theme("Gentleman-Cute");
+        let t = theme("BBC Shell");
         assert_eq!(indexed_in(&t, 16), rgb(0, 0, 0));
         assert_eq!(indexed_in(&t, 196), rgb(255, 0, 0));
         assert_eq!(indexed_in(&t, 46), rgb(0, 255, 0));
@@ -194,7 +196,7 @@ mod tests {
 
     #[test]
     fn truecolor_and_overrides() {
-        let t = theme("Gentleman-Cute");
+        let t = theme("BBC Shell");
         let mut colors = Colors::default();
         assert_eq!(
             resolve_in(&t, Color::Spec(rgb(1, 2, 3)), &colors),
@@ -210,7 +212,7 @@ mod tests {
 
     #[test]
     fn default_background_is_transparent_and_dim_darkens() {
-        let t = theme("Gentleman-Cute");
+        let t = theme("BBC Shell");
         let none = Colors::default();
         assert_eq!(
             background(Color::Named(NamedColor::Background), &none),

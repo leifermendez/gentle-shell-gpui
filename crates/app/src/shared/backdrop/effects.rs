@@ -128,6 +128,7 @@ impl Effects {
     /// The `index`th rendered effect at scene time `t`, at full resolution,
     /// over the picture under its region: opaque RGBA, with its width and
     /// height. For previews.
+    #[cfg(test)]
     pub fn moment(&mut self, index: usize, t: f64) -> Option<(u32, u32, Vec<u8>)> {
         self.prepare(1.);
         let prepared = self.prepared.get(index)?;

@@ -1,13 +1,8 @@
 //! Appearance's Typography, Themes and Visual effects pages: the interface
-//! size and fonts; the theme library (searched by name, filtered by kind)
-//! and sharing themes (export one as a `.gentletheme` file, import one from
-//! a file, a link or a drop); the person's own background (an image or a
-//! video over any theme, picked or dropped); and the window's glass
+//! size and fonts; BBC Shell's two themes; the person's own background (an
+//! image or a video over the theme, picked or dropped); and the window's glass
 //! (transparency, blur, opacity) with the theme's decorations, motion and
 //! the panel edges.
-
-use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::shared::button::ActionButton;
 use gentle_core::appearance_preview::Grid;
@@ -19,7 +14,8 @@ use gentle_core::theme_decorations::ThemeDecorations;
 use gentle_core::typing_kisses::TypingKisses;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use std::path::{Path, PathBuf};
+
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -31,57 +27,20 @@ use super::miniatures;
 use super::previews::{Choice, Group, widen_note, with_summary};
 use crate::features::session::input_style;
 use crate::platform::video::{self, VideoError};
+use crate::shared::backdrop;
 use crate::shared::backdrop::custom::{self as custom_background, CustomBackground, MAX_DIM};
 use crate::shared::backdrop::model::{Fit, VideoSource};
-use crate::shared::backdrop::{self, SHARE_EXTENSION};
 use crate::shared::{language, themes, ui};
 
-/// A shared theme bigger than this isn't downloaded.
-const MAX_DOWNLOAD: u64 = 32 << 20;
-
-/// Which themes the library shows, by kind.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ThemeFilter {
-    #[default]
-    All,
-    Dark,
-    Light,
-    /// With a backdrop of its own: a sky, a picture or a scene.
-    Animated,
-}
-
-impl ThemeFilter {
-    const ALL: [Self; 4] = [Self::All, Self::Dark, Self::Light, Self::Animated];
-
-    /// The kind a theme is shown as: animated first, then light or dark.
-    fn of(theme: &themes::Theme) -> Self {
-        if theme.background.is_some() {
-            Self::Animated
-        } else if theme.light {
-            Self::Light
-        } else {
-            Self::Dark
-        }
-    }
-
-    /// Whether the library shows `theme` under this filter. An animated
-    /// theme is still dark or light.
-    fn admits(self, theme: &themes::Theme) -> bool {
-        match self {
-            Self::All => true,
-            Self::Dark => !theme.light,
-            Self::Light => theme.light,
-            Self::Animated => theme.background.is_some(),
-        }
-    }
-
-    fn label_key(self) -> &'static str {
-        match self {
-            Self::All => "settings.appearance.themes.filter_all",
-            Self::Dark => "settings.appearance.themes.filter_dark",
-            Self::Light => "settings.appearance.themes.filter_light",
-            Self::Animated => "settings.appearance.themes.filter_animated",
-        }
+/// The kind a theme is shown as, as the catalog key of its label: an
+/// animated one first, then light or dark.
+fn kind_key(theme: &themes::Theme) -> &'static str {
+    if theme.background.is_some() {
+        "settings.appearance.themes.filter_animated"
+    } else if theme.light {
+        "settings.appearance.themes.filter_light"
+    } else {
+        "settings.appearance.themes.filter_dark"
     }
 }
 
@@ -303,166 +262,7 @@ fn edit_background(cx: &mut App, edit: impl FnOnce(&mut CustomBackground)) {
     custom_background::set_custom(Some(custom), true, cx);
 }
 
-/// Sharing themes: the link field and how the last import or export went.
-pub(super) struct ThemeShare {
-    url: Entity<InputState>,
-    /// `(text, failed)`.
-    note: Option<(String, bool)>,
-    /// A link being downloaded.
-    busy: bool,
-    _url: Subscription,
-}
-
-impl ThemeShare {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
-        let placeholder = language::text(cx, "settings.appearance.theme.import_placeholder");
-        let url = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let subscription = cx.subscribe_in(
-            &url,
-            window,
-            |this, input, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    let link = input.read(cx).value().trim().to_string();
-                    if !link.is_empty() {
-                        input.update(cx, |s, cx| s.set_value("", window, cx));
-                        this.import_theme_link(link, cx);
-                    }
-                }
-            },
-        );
-        Self {
-            url,
-            note: None,
-            busy: false,
-            _url: subscription,
-        }
-    }
-}
-
 impl SettingsView {
-    fn theme_note(&mut self, note: Result<String, String>, cx: &mut Context<Self>) {
-        self.theme_share.note = Some(match note {
-            Ok(text) => (text, false),
-            Err(text) => (text, true),
-        });
-        cx.notify();
-    }
-
-    fn install_theme(&mut self, text: Result<String, String>, cx: &mut Context<Self>) {
-        let added = language::text(cx, "settings.appearance.theme.added");
-        let switched = language::text(cx, "settings.appearance.theme.added_hint");
-        let result = text.and_then(|text| themes::install_shared(&text, cx));
-        self.theme_note(
-            result.map(|name| format!("{added} \u{201c}{name}\u{201d} {switched}")),
-            cx,
-        );
-    }
-
-    /// Import… : pick `.gentletheme` (or theme `.json`) files.
-    fn import_theme_files(&mut self, cx: &mut Context<Self>) {
-        let prompt = language::text(cx, "settings.appearance.theme.import_prompt");
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(prompt.into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| this.import_theme_paths(paths, cx));
-        })
-        .detach();
-    }
-
-    fn import_theme_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let couldnt_read = language::text(cx, "settings.appearance.theme.couldnt_read");
-        for path in paths {
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("{couldnt_read} {}: {e}", path.display()));
-            self.install_theme(text, cx);
-        }
-    }
-
-    fn import_theme_link(&mut self, link: String, cx: &mut Context<Self>) {
-        let couldnt_download = language::text(cx, "settings.appearance.theme.couldnt_download");
-        if !(link.starts_with("https://") || link.starts_with("http://")) {
-            self.theme_note(
-                Err(language::text(cx, "settings.appearance.theme.link_prefix")),
-                cx,
-            );
-            return;
-        }
-        self.theme_share.busy = true;
-        cx.notify();
-        let download = cx.background_executor().spawn(async move {
-            let agent: ureq::Agent = crate::shared::http::config()
-                .http_status_as_error(false)
-                .timeout_global(Some(Duration::from_secs(30)))
-                .build()
-                .into();
-            let mut response = agent
-                .get(&link)
-                .call()
-                .map_err(|e| format!("{couldnt_download}: {e}"))?;
-            if !response.status().is_success() {
-                return Err(format!("{couldnt_download}: HTTP {}", response.status()));
-            }
-            response
-                .body_mut()
-                .with_config()
-                .limit(MAX_DOWNLOAD)
-                .read_to_string()
-                .map_err(|e| format!("{couldnt_download}: {e}"))
-        });
-        cx.spawn(async move |this, cx| {
-            let text = download.await;
-            let _ = this.update(cx, |this, cx| {
-                this.theme_share.busy = false;
-                this.install_theme(text, cx);
-            });
-        })
-        .detach();
-    }
-
-    /// Share: save the theme as one `.gentletheme` file, scene and image inside.
-    fn share_theme(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(theme) = cx.global::<themes::Themes>().catalog.get(index).cloned() else {
-            return;
-        };
-        let (stem, text) = match themes::share_text(&theme) {
-            Some(Ok(shared)) => shared,
-            Some(Err(err)) => {
-                let couldnt_share = language::text(cx, "settings.appearance.theme.couldnt_share");
-                return self.theme_note(Err(format!("{couldnt_share}: {err}")), cx);
-            }
-            None => return,
-        };
-        let saved = language::text(cx, "settings.appearance.theme.saved");
-        let saved_hint = language::text(cx, "settings.appearance.theme.saved_hint");
-        let couldnt_save = language::text(cx, "settings.appearance.theme.couldnt_save");
-        let directory = dirs::download_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let chosen = cx.prompt_for_new_path(&directory, Some(&format!("{stem}.{SHARE_EXTENSION}")));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = chosen.await else {
-                return;
-            };
-            let written = std::fs::write(&path, text)
-                .map(|()| format!("{saved} {}: {saved_hint}", path.display()))
-                .map_err(|e| format!("{couldnt_save}: {e}"));
-            let _ = this.update(cx, |this, cx| {
-                if written.is_ok() {
-                    cx.reveal_path(&path);
-                }
-                this.theme_note(written, cx);
-            });
-        })
-        .detach();
-    }
-
     /// Visual effects: the window's glass (Transparency, Blur and Opacity
     /// sliders), the theme's decorations and scene motion, motion in the
     /// background, typing kisses and the panel edges.
@@ -728,36 +528,17 @@ impl SettingsView {
         .children(self.fonts_rows(cx))
     }
 
-    /// Themes: the active one, then the library (a card per theme drawn in
-    /// its own colors; a click applies it to every window and remembers it),
-    /// searched by name and filtered by kind, and importing one.
+    /// The theme: the active one, then BBC Shell's two themes side by side,
+    /// drawn in their own colors; a click applies it to every window and
+    /// remembers it.
     pub(super) fn theme_library_section(&self, cx: &mut Context<Self>) -> Div {
         let state = cx.global::<themes::Themes>();
-        let active = state.active_theme().clone();
-        let groups = [
-            (themes::Source::Gentle, "BBC Shell".to_string()),
-            (
-                themes::Source::App,
-                language::text(cx, "settings.appearance.theme.group_animated"),
-            ),
-            (
-                themes::Source::Pi,
-                language::text(cx, "settings.appearance.theme.group_pi"),
-            ),
-            (
-                themes::Source::Builtin,
-                language::text(cx, "settings.appearance.theme.group_popular"),
-            ),
-        ];
-        let query = self.theme_search.read(cx).value().trim().to_lowercase();
-        let filter = self.theme_filter;
-        let kind = language::text(cx, ThemeFilter::of(&active).label_key());
-        let filters: Vec<String> = ThemeFilter::ALL
-            .iter()
-            .map(|f| language::text(cx, f.label_key()))
-            .collect();
-        let columns = Grid::THEME.columns(self.preview_fit());
-        let mut card = section(
+        let active_theme = state.active_theme().clone();
+        let kind = language::text(cx, kind_key(&active_theme));
+        let columns = Grid::PAIR.columns(self.preview_fit());
+        let active = cx.global::<themes::Themes>().active;
+        let input = input_style::style(cx);
+        section(
             IconName::Sparkles,
             language::text(cx, "settings.appearance.theme.library"),
         )
@@ -780,190 +561,63 @@ impl SettingsView {
                         .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(ui::fg())
-                        .child(active.display_name().to_string()),
+                        .child(active_theme.display_name().to_string()),
                 )
                 .child(div().text_xs().text_color(ui::muted()).child(kind))
                 // Full card width: measures it for the page's miniatures.
                 .child(self.measure_previews(cx)),
         )
-        .child(
-            h_flex()
-                .gap_2()
-                .pb_1()
-                .flex_wrap()
-                .child(
-                    ui::field()
-                        .flex_1()
-                        .min_w(rems(160. / 16.))
-                        .child(Icon::new(IconName::Search).small().text_color(ui::faint()))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.theme_search).appearance(false).small()),
-                        ),
+        .child(self.theme_choices(active, columns, input, cx))
+    }
+
+    /// BBC Shell's themes: the miniatures on a wide window, the cards on a
+    /// narrow one.
+    fn theme_choices(
+        &self,
+        active: usize,
+        columns: Option<usize>,
+        input: InputStyle,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let entries: Vec<(usize, themes::Theme)> = cx
+            .global::<themes::Themes>()
+            .catalog
+            .iter()
+            .cloned()
+            .enumerate()
+            .collect();
+        match columns {
+            Some(columns) => {
+                let choices: Vec<Choice> = entries
+                    .iter()
+                    .map(|(_, t)| theme_choice(t, input))
+                    .collect();
+                let indices: Vec<usize> = entries.iter().map(|(i, _)| *i).collect();
+                self.choice_grid(
+                    Group::Themes(0),
+                    columns,
+                    choices,
+                    entries.iter().position(|(i, _)| *i == active),
+                    move |index, _, cx| themes::select(indices[index], cx),
+                    cx,
                 )
-                .child(ui::segmented(
-                    "theme-filter",
-                    &filters,
-                    ThemeFilter::ALL.iter().position(|f| *f == filter),
-                    cx.listener(|this, index: &usize, _, cx| {
-                        this.theme_filter = ThemeFilter::ALL[*index];
-                        cx.notify();
-                    }),
-                )),
-        );
-        let active = cx.global::<themes::Themes>().active;
-        let input = input_style::style(cx);
-        let mut shown = false;
-        for (place, (source, label)) in groups.into_iter().enumerate() {
-            let entries: Vec<(usize, themes::Theme)> = cx
-                .global::<themes::Themes>()
-                .catalog
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| {
-                    t.source == source
-                        && filter.admits(t)
-                        && (query.is_empty() || t.display_name().to_lowercase().contains(&query))
-                })
-                .map(|(i, t)| (i, t.clone()))
-                .collect();
-            if entries.is_empty() {
-                continue;
             }
-            shown = true;
-            let grid = match columns {
-                Some(columns) => {
-                    let selected = entries.iter().position(|(i, _)| *i == active);
-                    let choices = entries
-                        .iter()
-                        .map(|(i, t)| theme_choice(*i, t, input, cx))
-                        .collect();
-                    let indices: Vec<usize> = entries.into_iter().map(|(i, _)| i).collect();
-                    self.choice_grid(
-                        Group::Themes(place),
-                        columns,
-                        choices,
-                        selected,
-                        move |index, _, cx| themes::select(indices[index], cx),
-                        cx,
-                    )
-                }
-                None => div().grid().grid_cols(4).gap_2().children(
+            None => div()
+                .grid()
+                .grid_cols(2)
+                .gap_2()
+                .children(
                     entries
                         .into_iter()
-                        .map(|(i, t)| theme_card(i, &t, i == active, cx)),
-                ),
-            };
-            card = card
-                .child(div().pt_2().pb_1p5().child(ui::section_label(label)))
-                .child(grid);
-        }
-        if columns.is_none() {
-            card = card.child(div().pt_2().child(widen_note(cx)));
-        }
-        if !shown {
-            card = card.child(
-                div()
-                    .py_3()
-                    .text_xs()
-                    .text_color(ui::muted())
-                    .child(language::text(cx, "settings.appearance.themes.no_match")),
-            );
-        }
-        card.child(div().pt_3().child(self.share_bar(cx)))
-    }
-
-    /// Above the animated themes: how to get more, and importing them.
-    fn share_bar(&self, cx: &mut Context<Self>) -> Div {
-        let share = &self.theme_share;
-        v_flex()
-            .gap_2()
-            .pb_2()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(ui::muted())
-                    .child(language::text(
-                        cx,
-                        "settings.appearance.theme.share_description",
-                    )),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div().flex_1().min_w_0().child(super::layout::field(
-                            h_flex()
-                                .gap_2()
-                                .child(Icon::new(IconName::Link).xsmall().text_color(ui::faint()))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(Input::new(&share.url).appearance(false).small()),
-                                ),
-                            false,
-                        )),
-                    )
-                    .when(share.busy, |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(ui::muted())
-                                .child(language::text(cx, "settings.appearance.theme.downloading")),
-                        )
-                    })
-                    .child(
-                        ActionButton::new("theme-import")
-                            .small()
-                            .icon(Icon::new(IconName::Download))
-                            .label(language::text(cx, "settings.appearance.theme.import"))
-                            .on_click(cx.listener(|this, _, _, cx| this.import_theme_files(cx))),
-                    )
-                    .when_some(themes::app_themes_dir(), |d, dir| {
-                        d.child(
-                            ActionButton::new("theme-folder")
-                                .small()
-                                .secondary()
-                                .icon(Icon::new(IconName::FolderOpen))
-                                .tooltip(language::text(
-                                    cx,
-                                    "settings.appearance.theme.open_folder",
-                                ))
-                                .on_click(move |_, _, cx| {
-                                    let _ = std::fs::create_dir_all(&dir);
-                                    cx.open_url(&format!("file://{}", dir.display()))
-                                }),
-                        )
-                    }),
-            )
-            .when_some(share.note.clone(), |d, (text, failed)| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(if failed { ui::danger() } else { ui::success() })
-                        .child(text),
+                        .map(|(i, t)| theme_card(i, &t, i == active)),
                 )
-            })
+                .child(widen_note(cx)),
+        }
     }
 
-    /// Theme files dropped on the page are imported; the first image or
+    /// Theme files dropped on the page are no longer read; the first image or
     /// video among them becomes the custom background.
     pub(super) fn theme_drop(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        let themes: Vec<PathBuf> = paths
-            .paths()
-            .iter()
-            .filter(|p| {
-                p.extension()
-                    .is_some_and(|x| x == SHARE_EXTENSION || x == "json")
-            })
-            .cloned()
-            .collect();
-        if !themes.is_empty() {
-            self.import_theme_paths(themes, cx);
-        }
         if let Some(media) = paths.paths().iter().find(|p| MediaKind::of(p).is_some()) {
             self.use_background_file(media.clone(), None, cx);
         }
@@ -1608,27 +1262,9 @@ fn sky(theme: &themes::Theme) -> Option<(u32, u32)> {
         .map(|b| (b.sky[0], b.sky[b.sky.len() - 1]))
 }
 
-/// Share, on a theme of the app's own (`.gentletheme`).
-fn share_button(index: usize, cx: &mut Context<SettingsView>) -> ActionButton {
-    ActionButton::new(("theme-share", index))
-        .secondary()
-        .xsmall()
-        .icon(Icon::new(IconName::Share2))
-        .tooltip(language::text(cx, "settings.appearance.theme.share"))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.share_theme(index, cx);
-        }))
-}
-
 /// A theme in the library's miniatures: a pane drawn in its own palette
 /// (opaque, as its colors are), with the composer in use.
-fn theme_choice(
-    index: usize,
-    theme: &themes::Theme,
-    input: InputStyle,
-    cx: &mut Context<SettingsView>,
-) -> Choice {
+fn theme_choice(theme: &themes::Theme, input: InputStyle) -> Choice {
     let solid = |hex: u32| -> Hsla { rgb(hex).into() };
     let opaque = themes::Glass {
         transparency: 0.,
@@ -1636,6 +1272,7 @@ fn theme_choice(
         opacity: 1.,
     };
     Choice {
+        trailing: None,
         label: theme.display_name().to_string().into(),
         thumb: miniatures::theme(
             ui::Palette::new(theme, opaque),
@@ -1644,21 +1281,13 @@ fn theme_choice(
             swatches(theme).map(solid),
         )
         .into_any_element(),
-        trailing: (theme.source == themes::Source::App)
-            .then(|| share_button(index, cx).into_any_element()),
     }
 }
 
-fn theme_card(
-    index: usize,
-    theme: &themes::Theme,
-    selected: bool,
-    cx: &mut Context<SettingsView>,
-) -> Stateful<Div> {
+fn theme_card(index: usize, theme: &themes::Theme, selected: bool) -> Stateful<Div> {
     let solid = |hex: u32| -> Hsla { rgb(hex).into() };
     let swatches = swatches(theme);
     let sky = sky(theme);
-    let shareable = theme.source == themes::Source::App;
     div()
         .id(("theme-card", index))
         .flex()
@@ -1721,8 +1350,7 @@ fn theme_card(
                 )
                 .when(selected, |d| {
                     d.child(Icon::new(IconName::Check).xsmall().text_color(ui::accent()))
-                })
-                .when(shareable, |d| d.child(share_button(index, cx))),
+                }),
         )
 }
 

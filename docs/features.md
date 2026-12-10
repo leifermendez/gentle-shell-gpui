@@ -12,7 +12,7 @@ Everything BBC Shell does, screen by screen. The [README](../README.md) is the s
 | [Generative UI](#generative-ui) | Diagrams, panels, run plans, change review, sequence diagrams, data models, state machines, timelines and HTML pages. |
 | [Agents and control](#agents-and-control) | Agents, profiles, permissions, review mode, where agents run, providers, and usage. |
 | [Build, test and preview](#build-test-and-preview) | The design canvas, the in-app browser, devices, Maestro and architecture docs. |
-| [Make it yours](#make-it-yours) | Configuration, themes, animated backgrounds, music and the water reminder. |
+| [Make it yours](#make-it-yours) | Configuration, themes, music and the water reminder. |
 | [Known gaps](#known-gaps) | What is missing or not tested yet. |
 
 <p align="center">
@@ -691,20 +691,15 @@ Three sliders, 0–100% each, set the glass. **Transparency** (default 60%; 15% 
 
 ---
 
-### Animated theme backgrounds — Live scenes behind the glass
+### Themes — BBC Shell's two looks
 
-Like Claude Desktop's custom themes, or Wallpaper Engine: an app theme can put an animated scene behind the glass panes, over a sky gradient, an image (animated GIFs play) or a looping video. A scene is JavaScript run in a sandbox (embedded QuickJS: no files, network or timers; each frame is time-boxed and memory is capped), drawing pixels (shapes, text, glows, gradients) or ASCII cells and sprites. You can also put your own picture or video behind any theme.
+Two themes ship, both solid and built from the BuilderBot brand kit: **BBC Shell** (the default, dark: `#0d1117` window, `#c9d1d9` ink, `#f778ba` magenta) and **BBC Shell Light** (white cards on `#fbfbfc`, `#111827` ink, `#db2777` as the call to action). Configuration › Appearance › Theme shows them side by side, each card and miniature drawn in its own colors; a click applies it everywhere and is remembered.
 
-<details>
-<summary><kbd>More</kbd> <strong>Scenes, sandbox and sharing</strong></summary>
-
-<br>
-
-20 themes ship with scenes (Aurora, Petals, Rosefall and Rosefall Pink (falling rose petals), Heavy Rain Forest (a downpour in a misty rainforest), Tube Amp (a valve amplifier glowing in the dark), Context Rain (characters pile up as the shown conversation's context fills, and pour out when it is compacted; it reads `g.app`, see the GUIDE), EGDEV Pulso (an isometric city of tokens under a red cube) and Panda (a panda waving from a bamboo grove), and Moonlit, Koi Pond, Sakura Dusk, Neon Rain, Jellyfish, Lantern Night, Fireflies, Snow Cabin, Star Voyage, Honu Lagoon and Cloud Drift adapted from [claude-desktop-themes](https://github.com/0toshigami/claude-desktop-themes), MIT), whose live wallpapers also run unchanged. Ask any agent for one ("a theme with koi in a pond, in my colors"): every agent is pointed at `<data dir>/bbc-shell/themes/GUIDE.md` and writes the theme and its scene there; a failing scene leaves `scene-error.txt` with the error and line. Theme folders are watched, so new or edited themes appear within seconds. **Share** saves a theme as one `.gentletheme` file (scene and image inside); import one with **Import…**, a link, or by dropping it on Configuration › Appearance › Theme. Cost: a scene's script runs on its own thread and is held under 8% of one core (heavier scenes show fewer frames, down to 8 fps); scenes move only while the window is in front and hold still with reduced motion. **Scene motion**: Calm (default, up to 12 fps; about 10% of one core on an M-series Mac, measured), Smooth (up to 24 fps; about 16%), Still (no cost).
+That is the whole catalog: the app does not read themes from a folder, a file, a link or a drop, and ships no popular schemes, example themes or OLED black. The animated-background engine (sky, picture, scene, camera and picture effects) is still in the code, but neither shipped theme carries a backdrop, so no scene runs and nothing in Configuration offers one.
 
 **Decorations** (Configuration › Appearance › Theme, for a theme with a backdrop): Hide drops the theme's sky, picture, scene and picture effects and keeps its colors; the scene stops, so it costs nothing. Show brings the same backdrop back. The choice applies to every theme and is kept across restarts (`themeDecorations` in `settings.json`).
 
-**Your own background** (Configuration › Appearance › Themes › Background): Image or Video picks a file (PNG, JPEG, GIF, WebP; MP4, MOV, M4V, and WebM where the system decodes it), or drop one on the Themes page; Theme goes back to the theme's own. It shows behind any theme, with **Fit** (Cover, Contain, Center, Tile), a **Position** anchor, **Dim**, **Parallax** (the background drifts a little against the pointer for depth; 0 is off) and **Keep the theme's scene on top** (rain over your video, say). A video plays silently in a loop at the chosen **Speed**, follows the same rules as scenes (it rests behind other apps, after two minutes without input, with reduced motion or while saving power) and, with **Pause on battery**, holds its frame on battery. Videos are decoded by the system: AVFoundation on macOS, Media Foundation on Windows, GStreamer on Linux (with the codec's plugin installed, e.g. `gstreamer1.0-libav` for H.264). Saved as `customBackground` in `settings.json`. Themes can carry a video too (`video`, `fit`, `position`, `parallax`; see the GUIDE).
+**Your own background** (Configuration › Appearance › Themes › Background): Image or Video picks a file (PNG, JPEG, GIF, WebP; MP4, MOV, M4V, and WebM where the system decodes it), or drop one on the Themes page; Theme goes back to the theme's own. It shows behind any theme, with **Fit** (Cover, Contain, Center, Tile), a **Position** anchor, **Dim**, **Parallax** (the background drifts a little against the pointer for depth; 0 is off) and **Keep the theme's scene on top** (rain over your video, say). A video plays silently in a loop at the chosen **Speed**, follows the same rules as scenes (it rests behind other apps, after two minutes without input, with reduced motion or while saving power) and, with **Pause on battery**, holds its frame on battery. Videos are decoded by the system: AVFoundation on macOS, Media Foundation on Windows, GStreamer on Linux (with the codec's plugin installed, e.g. `gstreamer1.0-libav` for H.264). Saved as `customBackground` in `settings.json`.
 
 </details>
 

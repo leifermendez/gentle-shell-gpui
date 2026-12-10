@@ -29,7 +29,7 @@ use crate::platform::power::{self, Power};
 use crate::platform::video::{PlayOptions, VideoError, VideoFrame, VideoPlayer};
 use crate::shared::themes::Themes;
 use crate::shared::ui;
-pub use model::{Backdrop, SHARE_EXTENSION};
+pub use model::Backdrop;
 use model::{Fit, VideoSource};
 pub use scene::AppState;
 use scene::{Pace, STRIDE, Scene, Setup};
@@ -112,6 +112,7 @@ pub fn builtin_scene(name: &str) -> Option<&'static str> {
 }
 
 /// The names of the built-in scenes.
+#[cfg(test)]
 pub fn builtin_scene_names() -> impl Iterator<Item = &'static str> {
     SCENES.iter().map(|(name, _)| *name)
 }

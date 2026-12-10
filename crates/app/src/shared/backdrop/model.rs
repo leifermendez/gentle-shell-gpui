@@ -37,8 +37,6 @@ pub use gentle_core::backdrop_layout::Fit;
 use gentle_core::backdrop_layout::MAX_PARALLAX;
 
 /// The extension of a shared theme: one JSON file with its scene and image inside.
-pub const SHARE_EXTENSION: &str = "gentletheme";
-
 /// Larger scene files are refused.
 const MAX_SCENE: u64 = 1 << 20;
 /// Larger images are refused.
@@ -432,23 +430,6 @@ fn data_video(uri: &str, into: &Path) -> Option<PathBuf> {
 }
 
 /// The video file at `path` as a `data:` URI, or why it can't be one.
-fn video_uri(path: &Path) -> Result<String, String> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let extension = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let (_, mime) = VIDEO_TYPES
-        .iter()
-        .find(|(e, _)| *e == extension)
-        .ok_or_else(|| format!("{name} isn't a video themes can carry"))?;
-    let bytes = read_limited(path, MAX_VIDEO)
-        .ok_or_else(|| format!("the video {name} is missing or bigger than 64 MB"))?;
-    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(format!("data:{mime};base64,{data}"))
-}
-
 /// A scene by name: a `.js` file beside the theme, else a built-in one.
 fn named_scene(name: &str, dir: Option<&Path>) -> Option<SceneCode> {
     let file = if name.ends_with(".js") {
@@ -604,86 +585,6 @@ pub(super) fn position(value: Option<&Value>) -> (f32, f32) {
     (at(0), at(1))
 }
 
-/// The theme file `text` (in `dir`) as one self-contained file to share:
-/// its scene, image and video are put inside, and a claude-desktop-themes
-/// `wallpaper` becomes a `background`.
-pub fn bundle(text: &str, dir: &Path) -> Result<String, String> {
-    let mut theme: Value =
-        serde_json::from_str(text).map_err(|e| format!("not a theme file: {e}"))?;
-    let object = theme.as_object_mut().ok_or("not a theme file")?;
-    let mut background = match object.remove("background") {
-        Some(Value::Object(b)) => b,
-        _ => Map::new(),
-    };
-    if let Some(Value::String(wallpaper)) = object.remove("wallpaper") {
-        background
-            .entry("scene")
-            .or_insert(Value::String(wallpaper));
-    }
-    for key in ["speed", "cell"] {
-        if let Some(value) = object.remove(key) {
-            background.entry(key).or_insert(value);
-        }
-    }
-    if let Some(Value::String(name)) = background.get("scene").cloned() {
-        // A file beside the theme goes inside; a built-in name stays a name.
-        let file = if name.ends_with(".js") {
-            name.clone()
-        } else {
-            format!("{name}.js")
-        };
-        if let Some(path) = beside(Some(dir), &file) {
-            let code = read_limited(&path, MAX_SCENE).ok_or("the scene file is too big")?;
-            let code = String::from_utf8(code).map_err(|_| "the scene file isn't text")?;
-            background.remove("scene");
-            background.insert("sceneCode".into(), Value::String(code));
-        } else if super::builtin_scene(name.trim_end_matches(".js")).is_none() {
-            return Err(format!("the scene {name} isn't beside the theme"));
-        }
-    }
-    if let Some(Value::String(name)) = background.get("image").cloned()
-        && !name.starts_with("data:")
-    {
-        let image = beside(Some(dir), &name)
-            .and_then(|path| file_image(&path))
-            .ok_or_else(|| format!("the image {name} isn't beside the theme"))?;
-        let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
-        background.insert(
-            "image".into(),
-            Value::String(format!("data:{};base64,{data}", image.format.mime_type())),
-        );
-    }
-    if let Some(Value::String(name)) = background.get("video").cloned()
-        && !name.starts_with("data:")
-    {
-        let path = beside(Some(dir), &name)
-            .ok_or_else(|| format!("the video {name} isn't beside the theme"))?;
-        background.insert("video".into(), Value::String(video_uri(&path)?));
-    }
-    if !background.is_empty() {
-        object.insert("background".into(), Value::Object(background));
-    }
-    serde_json::to_string_pretty(&theme).map_err(|e| e.to_string())
-}
-
-/// A file name for a theme called `name`: lowercase, dashes for the rest.
-pub fn file_stem(name: &str) -> String {
-    let mut stem = String::new();
-    for c in name.trim().chars() {
-        if c.is_alphanumeric() {
-            stem.extend(c.to_lowercase());
-        } else if !stem.ends_with('-') && !stem.is_empty() {
-            stem.push('-');
-        }
-    }
-    let stem = stem.trim_end_matches('-').to_string();
-    if stem.is_empty() {
-        "theme".to_string()
-    } else {
-        stem
-    }
-}
-
 /// The colors a scene sees as `g.theme`.
 pub fn scene_colors(theme: &crate::shared::themes::Theme) -> String {
     let hex = |c: u32| format!("#{c:06x}");
@@ -772,47 +673,6 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_file_carries_its_scene_and_image_and_reads_back() {
-        let dir = temp();
-        std::fs::write(dir.join("koi.js"), "SCENES.koi = { draw() {} }").unwrap();
-        // A 1×1 PNG.
-        let png = base64::engine::general_purpose::STANDARD
-            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
-            .unwrap();
-        std::fs::write(dir.join("art.png"), &png).unwrap();
-        // The claude-desktop-themes shape: `wallpaper` and `speed` at the top.
-        let text = r##"{"name": "Koi", "bg": "#11332d", "wallpaper": "koi", "speed": 2,
-            "background": {"image": "art.png"}}"##;
-        let shared = bundle(text, &dir).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        let value: Value = serde_json::from_str(&shared).unwrap();
-        assert_eq!(value.get("wallpaper"), None);
-        let backdrop = parse(&value, None, resolve).unwrap();
-        assert_eq!(&*backdrop.scene.unwrap().code, "SCENES.koi = { draw() {} }");
-        assert_eq!(backdrop.image.unwrap().bytes, png);
-        assert_eq!(backdrop.speed, 2.);
-    }
-
-    #[test]
-    fn sharing_refuses_a_missing_scene_but_keeps_built_in_names() {
-        let dir = temp();
-        let missing = bundle(r#"{"name": "x", "background": {"scene": "gone.js"}}"#, &dir);
-        assert!(missing.is_err());
-        let built_in =
-            bundle(r#"{"name": "x", "background": {"scene": "moonlit"}}"#, &dir).unwrap();
-        assert!(built_in.contains(r#""scene": "moonlit""#));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn file_stems() {
-        assert_eq!(file_stem("  Sakura Dusk!! v2 "), "sakura-dusk-v2");
-        assert_eq!(file_stem("Ñandú"), "ñandú");
-        assert_eq!(file_stem("///"), "theme");
-    }
-
-    #[test]
     fn reads_a_video_and_how_it_fills_the_window() {
         let dir = temp();
         std::fs::write(dir.join("loop.mp4"), b"not really a video").unwrap();
@@ -897,41 +757,6 @@ mod tests {
         );
         assert_eq!(data_video(&huge, &videos), None);
         std::fs::remove_dir_all(videos).unwrap();
-    }
-
-    #[test]
-    fn a_shared_file_carries_its_video_and_plays_it_back() {
-        let dir = temp();
-        let bytes = b"\x00\x00\x00\x18ftypmp42 a tiny movie".to_vec();
-        std::fs::write(dir.join("loop.mov"), &bytes).unwrap();
-        let text = r#"{"name": "Film", "background": {"video": "loop.mov", "fit": "tile"}}"#;
-        let shared = bundle(text, &dir).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        let value: Value = serde_json::from_str(&shared).unwrap();
-        let uri = value
-            .pointer("/background/video")
-            .unwrap()
-            .as_str()
-            .unwrap();
-        assert!(uri.starts_with("data:video/quicktime;base64,"), "{uri}");
-        let videos = temp();
-        let backdrop = parse_with(&value, None, Some(&videos), resolve).unwrap();
-        let video = backdrop.video.unwrap();
-        assert_eq!(video.path.parent(), Some(videos.as_path()));
-        assert_eq!(video.path.extension().unwrap(), "mov");
-        assert_eq!(std::fs::read(&video.path).unwrap(), bytes);
-        assert_eq!(backdrop.fit, Fit::Tile);
-        std::fs::remove_dir_all(videos).unwrap();
-
-        // A video that isn't beside the theme can't be shared.
-        let dir = temp();
-        let missing = bundle(
-            r#"{"name": "x", "background": {"video": "gone.mp4"}}"#,
-            &dir,
-        );
-        assert!(missing.is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

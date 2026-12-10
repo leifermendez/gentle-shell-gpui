@@ -414,7 +414,6 @@ mod tests {
                 .catalog
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| t.source == themes::Source::Gentle)
                 .nth(1)
                 .map(|(i, _)| i)
                 .expect("two BBC Shell themes")
