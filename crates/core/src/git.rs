@@ -5,7 +5,8 @@
 //! stashes, worktrees and submodules, `log` commits and their graph's lanes,
 //! `ops` the Git pane's operations and a commit's changed files, `commit`
 //! the Changes tab's commit button, `avatar` where an author's picture comes
-//! from, `issues` the Issues pane's GitHub issues.
+//! from, `issues` the Issues pane's GitHub issues, `work_subjects` the issues
+//! and pull requests a conversation works on.
 
 pub mod activity;
 pub mod avatar;
@@ -17,6 +18,7 @@ pub mod pull_request;
 pub mod refs;
 pub mod repo;
 pub mod status;
+pub mod work_subjects;
 
 pub fn truncate_diff(diff: &str, max: usize) -> String {
     if diff.len() <= max {

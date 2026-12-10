@@ -2,13 +2,15 @@
 //! and follows the issue or pull request the conversation is about, from its
 //! branch to the merge. Folded, it is its header row alone.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
+use gentle_core::git::avatar::github_repo;
 use gentle_core::git::issues::{self, Issue, Mention};
 use gentle_core::git::pull_request::{
     self, Check, CheckState, Checks, PullRequest, Review, Stage, Status, Track,
 };
-use gentle_core::transcript::Item;
+use gentle_core::git::work_subjects::{self, Record, Seen};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -19,8 +21,7 @@ use super::todo_island::{TODO_TOP, todo_left};
 use crate::features::git;
 use crate::features::session::SessionView;
 use crate::shared::button::ActionButton;
-use crate::shared::language;
-use crate::shared::ui;
+use crate::shared::{data_dir, language, ui};
 
 /// How often an open pull request with pending checks is read again.
 const POLL: Duration = Duration::from_secs(30);
@@ -30,6 +31,11 @@ const CARD_W: f32 = 400.;
 const CARD_GAP: f32 = 8.;
 /// Checks listed before the rest fold into "+N more".
 const CARD_CHECKS: usize = 5;
+/// Chips shown above the card (the newest, and the one shown); the rest
+/// fold into "+N more".
+const CARD_CHIPS: usize = 5;
+/// The records' folder under the app's data folder.
+const RECORDS: &str = "work-cards";
 
 impl SessionView {
     /// The tab was opened by an agent prompt about a GitHub issue (the
@@ -38,11 +44,10 @@ impl SessionView {
         self.git.work.opened_from_issue = issue;
     }
 
-    /// What this tab follows: the latest issue or pull request the
-    /// conversation names, else the issue it was opened from.
+    /// What the card shows: the record's selected issue or pull request,
+    /// else its newest.
     fn tab_subject(&self) -> Option<Mention> {
-        let work = &self.git.work;
-        pull_request::tab_subject(work.mention.1, work.opened_from_issue)
+        self.git.work.record.current()
     }
 
     /// The issue the card shows: the one it follows, or the one its pull
@@ -66,19 +71,167 @@ impl SessionView {
         self.git.snapshot.as_ref().and_then(|s| s.branch.as_deref())
     }
 
-    /// Search the messages added since the last search for an issue or pull
-    /// request the user names (`issue #208`, `PR 202`): the latest wins.
-    fn scan_mentions(&mut self) {
-        let items = &self.transcript.items;
-        let (mut scanned, mut found) = self.git.work.mention;
-        if items.len() < scanned {
-            (scanned, found) = (0, None);
+    /// Where the conversation's record is kept: the app's data folder (tests
+    /// name their own, or keep it in memory).
+    fn records_dir(&self) -> Option<PathBuf> {
+        if cfg!(test) {
+            return self.git.work.records_dir.clone();
         }
-        let newer = items[scanned..].iter().rev().find_map(|item| match item {
-            Item::User { text, .. } => issues::subject(text),
-            _ => None,
-        });
-        self.git.work.mention = (items.len(), newer.or(found));
+        data_dir::app().map(|dir| dir.join(RECORDS))
+    }
+
+    /// Once the conversation has a session file, read the record an earlier
+    /// run kept for it, and keep what was gathered meanwhile.
+    fn prepare_record(&mut self, cx: &mut Context<Self>) {
+        let path = self
+            .session_file()
+            .and_then(|file| work_subjects::record_name(&file))
+            .and_then(|name| Some(self.records_dir()?.join(name)));
+        if path == self.git.work.record_path {
+            return;
+        }
+        self.git.work.record_path = path.clone();
+        let Some(path) = path else {
+            return;
+        };
+        self.git.work.loading = true;
+        cx.spawn(async move |this, cx| {
+            let read = path.clone();
+            let stored = cx
+                .background_executor()
+                .spawn(async move { work_subjects::load(&read) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let work = &mut this.git.work;
+                if work.record_path.as_ref() != Some(&path) {
+                    return;
+                }
+                work.loading = false;
+                let gathered = std::mem::replace(&mut work.record, stored);
+                if gathered != Record::default() {
+                    work.record.merge(gathered);
+                    this.save_work(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Add to the record what the conversation's new items point at: the
+    /// user's messages, the agent's `gh` and `git` commands, and links. A
+    /// link or `--repo` counts only for the folder's own repository, read
+    /// the first time one comes up.
+    fn scan_work(&mut self, cx: &mut Context<Self>) {
+        let work = &mut self.git.work;
+        let mut seen = std::mem::take(&mut work.pending);
+        if let Some(number) = work.opened_from_issue.take() {
+            seen.push(Seen {
+                mention: Mention::Issue(number),
+                user: None,
+                repo: None,
+            });
+        }
+        seen.extend(work.scanner.scan(&self.transcript.items));
+        if seen.is_empty() {
+            return;
+        }
+        let repo = match &work.repo {
+            Some(repo) => repo.clone(),
+            None if seen.iter().any(|s| s.repo.is_some()) => {
+                work.pending = seen;
+                self.read_repo(cx);
+                return;
+            }
+            None => None,
+        };
+        let repo = repo.as_ref().map(|(owner, name)| (owner.as_str(), name.as_str()));
+        seen.retain(|s| s.in_repo(repo));
+        if work.record.absorb(&seen) {
+            self.save_work(cx);
+        }
+    }
+
+    /// Read the folder's GitHub repository from its `origin` remote.
+    fn read_repo(&mut self, cx: &mut Context<Self>) {
+        if self.git.work.reading_repo {
+            return;
+        }
+        self.git.work.reading_repo = true;
+        let cwd = self.cwd.clone();
+        cx.spawn(async move |this, cx| {
+            let repo = cx
+                .background_executor()
+                .spawn(async move {
+                    git::config(&cwd, "remote.origin.url").and_then(|url| github_repo(&url))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.git.work.reading_repo = false;
+                this.git.work.repo = Some(repo);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Write the record to its file, off the main thread: one writer at a
+    /// time, which writes the latest record until nothing changed since.
+    fn save_work(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.git.work.record_path.clone() else {
+            return;
+        };
+        self.git.work.dirty = true;
+        if self.git.work.saving {
+            return;
+        }
+        self.git.work.saving = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let next = this.update(cx, |this, _| {
+                    let work = &mut this.git.work;
+                    // Another conversation's record: its own writer saves it.
+                    if work.record_path.as_ref() != Some(&path) {
+                        return None;
+                    }
+                    if !work.dirty {
+                        work.saving = false;
+                        return None;
+                    }
+                    work.dirty = false;
+                    Some(work.record.clone())
+                });
+                let Ok(Some(record)) = next else {
+                    break;
+                };
+                let path = path.clone();
+                // A record that cannot be written stays in memory for this run.
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = work_subjects::save(&path, &record);
+                    })
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    /// Show `mention`, one of the conversation's.
+    fn select_work(&mut self, mention: Mention, cx: &mut Context<Self>) {
+        if self.git.work.record.select(mention) {
+            self.save_work(cx);
+            cx.notify();
+        }
+    }
+
+    /// Remove `mention` from the conversation's card: it stays out until a
+    /// later message names it.
+    fn remove_work(&mut self, mention: Mention, cx: &mut Context<Self>) {
+        let users = self.git.work.scanner.users();
+        if self.git.work.record.remove(mention, users) {
+            self.save_work(cx);
+            cx.notify();
+        }
     }
 
     /// Read the card's issue, pull request and commits once per branch and
@@ -88,7 +241,11 @@ impl SessionView {
         if self.is_remote() {
             return;
         }
-        self.scan_mentions();
+        self.prepare_record(cx);
+        if self.git.work.loading {
+            return;
+        }
+        self.scan_work(cx);
         let (Some(subject), Some(branch)) = (self.tab_subject(), self.tab_branch()) else {
             return;
         };
@@ -194,10 +351,9 @@ impl SessionView {
         let subject = self.tab_subject()?;
         // A folder outside git, or not yet read, has no branch to follow.
         self.tab_branch()?;
-        // A pull request is shown once read: until then there is nothing to say.
-        if matches!(subject, Mention::PullRequest(_)) && self.git.work.pull_request.is_none() {
-            return None;
-        }
+        // A pull request is shown once read: until then only its chip says so.
+        let ready =
+            !(matches!(subject, Mention::PullRequest(_)) && self.git.work.pull_request.is_none());
         let number = self.card_issue();
         let pane = self.pane_width.get() / f32::from(rems(1. / 16.).to_pixels(rem_size));
         let w = (pane - 32.).clamp(240., CARD_W);
@@ -227,10 +383,53 @@ impl SessionView {
                     spread_radius: px(1.),
                     inset: false,
                 }])
-                .child(self.render_work_header(number, cx))
-                .when(!folded, |d| d.child(self.render_work_body(number, cx)))
+                .child(self.render_work_chips(subject, ready, cx))
+                .when(ready, |d| d.child(self.render_work_header(number, cx)))
+                .when(ready && !folded, |d| d.child(self.render_work_body(number, cx)))
                 .into_any_element(),
         )
+    }
+
+    /// The conversation's issues and pull requests, one chip each: a click
+    /// shows it, its `×` removes it. The newest are shown, and `shown`.
+    fn render_work_chips(
+        &self,
+        shown: Mention,
+        above_header: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let subjects = &self.git.work.record.subjects;
+        let mut chips: Vec<Mention> = subjects
+            .iter()
+            .skip(subjects.len().saturating_sub(CARD_CHIPS))
+            .copied()
+            .collect();
+        if !chips.contains(&shown) {
+            chips[0] = shown;
+        }
+        let hidden = subjects.len() - chips.len();
+        h_flex()
+            .flex_wrap()
+            .gap(rems(6. / 16.))
+            .px(rems(10. / 16.))
+            .py(rems(8. / 16.))
+            .when(above_header, |d| d.border_b_1().border_color(ui::border()))
+            .children(
+                chips
+                    .into_iter()
+                    .map(|mention| work_chip(mention, mention == shown, cx)),
+            )
+            .when(hidden > 0, |d| {
+                d.child(
+                    div()
+                        .text_size(rems(12. / 16.))
+                        .text_color(ui::muted())
+                        .child(
+                            language::text(cx, "issues.card.more")
+                                .replace("{n}", &hidden.to_string()),
+                        ),
+                )
+            })
     }
 
     /// "Issue #208 · title · Sin PR" or "PR #202 · title · Abierto": a click
@@ -346,6 +545,20 @@ impl SessionView {
                             cx.stop_propagation();
                             cx.open_url(&url);
                         }),
+                )
+            })
+            .when_some(self.tab_subject(), |d, subject| {
+                d.child(
+                    ActionButton::new("work-card-remove")
+                        .debug_selector(|| "work-card-remove".into())
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(IconName::X))
+                        .tooltip(language::text(cx, "issues.card.remove"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.remove_work(subject, cx);
+                        })),
                 )
             })
             .child(
@@ -780,6 +993,54 @@ fn read_subject(
             (issue, pull_request)
         }
     }
+}
+
+/// One of the conversation's issues or pull requests: `#303` with its icon,
+/// accented when the card shows it, and `×`.
+fn work_chip(mention: Mention, shown: bool, cx: &mut Context<SessionView>) -> AnyElement {
+    let (icon, kind, number) = match mention {
+        Mention::Issue(n) => (IconName::CircleDot, "issue", n),
+        Mention::PullRequest(n) => (IconName::GitCompare, "pr", n),
+    };
+    let chip = format!("work-chip-{kind}-{number}");
+    let remove = format!("work-chip-remove-{kind}-{number}");
+    let tone = if shown { ui::accent() } else { ui::muted() };
+    h_flex()
+        .id(SharedString::from(chip.clone()))
+        .debug_selector(move || chip.clone())
+        .flex_none()
+        .h(rems(24. / 16.))
+        .pl(rems(8. / 16.))
+        .pr(rems(2. / 16.))
+        .gap(rems(4. / 16.))
+        .rounded(rems(7. / 16.))
+        .border_1()
+        .border_color(if shown { ui::accent() } else { ui::border() })
+        .when(shown, |d| d.bg(ui::accent().opacity(0.12)))
+        .cursor_pointer()
+        .hover(|d| d.bg(ui::surface_hover()))
+        .on_click(cx.listener(move |this, _, _, cx| this.select_work(mention, cx)))
+        .child(Icon::new(icon).xsmall().text_color(tone))
+        .child(
+            div()
+                .font_family(ui::mono())
+                .text_size(ui::code_rems(12.))
+                .text_color(ui::fg())
+                .child(format!("#{number}")),
+        )
+        .child(
+            ActionButton::new(SharedString::from(remove.clone()))
+                .debug_selector(move || remove.clone())
+                .ghost()
+                .xsmall()
+                .icon(Icon::new(IconName::X))
+                .tooltip(language::text(cx, "issues.card.remove"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.remove_work(mention, cx);
+                })),
+        )
+        .into_any_element()
 }
 
 fn link_chip() -> Div {

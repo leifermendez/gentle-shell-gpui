@@ -788,11 +788,15 @@ impl SessionView {
         self.usage.reset_session_stats();
         self.usage.context_latch.rearm();
         // A read still running for the old conversation's card is dropped:
-        // its sequence number no longer matches.
-        let work = &self.git.work;
+        // its sequence number no longer matches. The folder, and so its
+        // repository, stays.
+        let work = &mut self.git.work;
         self.git.work = WorkCard {
             folded: work.folded,
             seq: work.seq + 1,
+            repo: work.repo.take(),
+            reading_repo: work.reading_repo,
+            records_dir: work.records_dir.take(),
             ..Default::default()
         };
     }

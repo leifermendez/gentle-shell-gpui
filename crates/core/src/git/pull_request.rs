@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-use super::issues::{Mention, branch_issue_numbers};
+use super::issues::branch_issue_numbers;
 use crate::usage::time::parse_iso_ms;
 
 /// The fields `gh pr view --json` is asked for.
@@ -365,13 +365,6 @@ pub fn stages(track: &Track) -> Vec<(Stage, Status)> {
     stages
 }
 
-/// What an agent tab follows: the latest issue or pull request its
-/// conversation names, else the issue it was opened from. The branch alone
-/// follows nothing: a new conversation on an issue's branch has no card.
-pub fn tab_subject(mentioned: Option<Mention>, opened_from: Option<u64>) -> Option<Mention> {
-    mentioned.or(opened_from.map(Mention::Issue))
-}
-
 /// Whether `branch` is the branch of `issue`: its name points at it.
 pub fn on_issue_branch(branch: &str, issue: u64) -> bool {
     branch_issue_numbers(branch).contains(&issue)
@@ -683,16 +676,7 @@ mod tests {
     }
 
     #[test]
-    fn the_conversation_decides_what_the_tab_follows() {
-        use Mention::*;
-        assert_eq!(
-            tab_subject(Some(PullRequest(5)), Some(7)),
-            Some(PullRequest(5))
-        );
-        assert_eq!(tab_subject(Some(Issue(208)), Some(7)), Some(Issue(208)));
-        assert_eq!(tab_subject(None, Some(7)), Some(Issue(7)));
-        // A new conversation names nothing: the branch alone follows nothing.
-        assert_eq!(tab_subject(None, None), None);
+    fn a_branch_is_the_branch_of_the_issue_it_names() {
         assert!(on_issue_branch("feat/199-x", 199));
         assert!(!on_issue_branch("feat/199-x", 208));
     }
