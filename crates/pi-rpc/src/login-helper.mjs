@@ -80,9 +80,20 @@ async function registerNativeProviders(runtime, root) {
 	}
 }
 
+// The app may add a provider to models.json while this helper runs, and the
+// runtime only reads that file when created or refreshed.
+async function knowProvider(provider) {
+	const known = () => runtime.getProviders().some((p) => p.id === provider);
+	if (known() || typeof runtime.refresh !== "function") return;
+	try {
+		await runtime.refresh();
+	} catch {}
+}
+
 async function login(provider, authType) {
 	abort = new AbortController();
 	try {
+		await knowProvider(provider);
 		await runtime.login(
 			provider,
 			authType,

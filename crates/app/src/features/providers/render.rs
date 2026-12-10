@@ -67,6 +67,7 @@ pub(super) fn notice(icon: IconName, color: Hsla, text: String) -> Div {
 impl Render for ProvidersView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let listing = self.flow.is_none()
+            && self.custom.is_none()
             && self.pending_logout.is_none()
             && !(self.error.is_some() && self.helper.is_none());
         let body: AnyElement = if let Some((cwd, label)) = &self.remote {
@@ -160,6 +161,8 @@ impl Render for ProvidersView {
                         ),
                 )
                 .into_any_element()
+        } else if self.custom.is_some() {
+            self.render_custom(cx)
         } else if let Some(flow) = &self.flow {
             self.render_flow(flow, cx).into_any_element()
         } else if self.providers.is_empty() {

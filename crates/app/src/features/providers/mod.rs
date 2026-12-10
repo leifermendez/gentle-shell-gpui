@@ -10,6 +10,7 @@ use pi_rpc::{AuthPrompt, LoginHelper, ProviderInfo};
 
 use crate::shared::language;
 
+mod custom;
 mod flow_view;
 mod list;
 mod login;
@@ -47,6 +48,14 @@ pub struct ProvidersView {
     error: Option<String>,
     providers: Vec<ProviderInfo>,
     filter: Entity<InputState>,
+    /// The custom-provider form: any OpenAI-compatible endpoint.
+    custom: Option<custom::Custom>,
+    name: Entity<InputState>,
+    base_url: Entity<InputState>,
+    api_key: Entity<InputState>,
+    /// The form's key, until the engine's API-key prompt for the new
+    /// provider takes it; never written anywhere by this app.
+    custom_key: Option<String>,
     answer: Entity<InputState>,
     secret: Entity<InputState>,
     flow: Option<Flow>,
@@ -97,6 +106,19 @@ impl ProvidersView {
         });
         let answer = cx.new(|cx| InputState::new(window, cx));
         let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(language::text(cx, "providers.custom.name_placeholder"))
+        });
+        let base_url = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(language::text(cx, "providers.custom.url_placeholder"))
+        });
+        let api_key = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder(language::text(cx, "providers.custom.key_placeholder"))
+        });
         let submit_on_enter = |this: &mut Self,
                                _: &Entity<InputState>,
                                event: &InputEvent,
@@ -110,6 +132,18 @@ impl ProvidersView {
             cx.subscribe_in(&secret, window, submit_on_enter),
             cx.subscribe_in(&filter, window, |_, _, _: &InputEvent, _, cx| cx.notify()),
             cx.subscribe_in(&answer, window, submit_on_enter),
+            cx.subscribe_in(&name, window, |_, _, _: &InputEvent, _, cx| cx.notify()),
+            cx.subscribe_in(&base_url, window, |_, _, _: &InputEvent, _, cx| cx.notify()),
+            // Enter on the key adds the provider, like the form's button.
+            cx.subscribe_in(
+                &api_key,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.save_custom(window, cx);
+                    }
+                },
+            ),
         ];
         let mut this = Self {
             mode,
@@ -118,6 +152,11 @@ impl ProvidersView {
             error: None,
             providers: Vec::new(),
             filter,
+            custom: None,
+            name,
+            base_url,
+            api_key,
+            custom_key: None,
             answer,
             secret,
             flow: None,

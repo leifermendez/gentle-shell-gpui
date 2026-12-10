@@ -2,7 +2,7 @@
 
 use crate::shared::button::ActionButton;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pi_rpc::ProviderInfo;
@@ -90,7 +90,80 @@ impl ProvidersView {
                     .child(ui::card().p_1().gap_0p5().children(rows)),
             );
         }
-        column
+        column.when(self.mode != Mode::Logout, |d| {
+            d.child(self.render_custom_entry(cx))
+        })
+    }
+
+    /// The way in: an endpoint of your own, with its base URL and API key.
+    fn render_custom_entry(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .px_1()
+                    .pb_1()
+                    .child(ui::section_label(language::text(
+                        cx,
+                        "providers.group.custom",
+                    ))),
+            )
+            .child(
+                ui::card().p_1().child(
+                    h_flex()
+                        .id("provider-row-custom")
+                        .px_2()
+                        .py_1p5()
+                        .gap_3()
+                        .rounded_lg()
+                        .hover(|s| s.bg(ui::surface_hover()))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .size(rems(30. / 16.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_lg()
+                                .bg(ui::accent().opacity(0.12))
+                                .border_1()
+                                .border_color(ui::accent().opacity(0.25))
+                                .child(
+                                    Icon::new(IconName::Server)
+                                        .xsmall()
+                                        .text_color(ui::accent()),
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(ui::fg())
+                                        .child(language::text(cx, "providers.custom.title")),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(ui::muted())
+                                        .child(language::text(cx, "providers.custom.hint")),
+                                ),
+                        )
+                        .child(
+                            ActionButton::new("provider-custom-add")
+                                .small()
+                                .icon(Icon::new(IconName::Plus))
+                                .label(language::text(cx, "providers.custom.add"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.open_custom(window, cx)),
+                                ),
+                        ),
+                ),
+            )
     }
 
     fn render_row(

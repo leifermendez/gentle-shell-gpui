@@ -53,10 +53,17 @@ impl ProvidersView {
     }
 
     fn handle(&mut self, message: LoginMessage, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(message, LoginMessage::Error(_) | LoginMessage::Exited) {
+            self.custom_key = None;
+        }
         match message {
             LoginMessage::Ready => {}
             LoginMessage::Providers(list) => self.providers = list,
             LoginMessage::Prompt { id, prompt } => {
+                if self.answer_custom_key(id, &prompt) {
+                    cx.notify();
+                    return;
+                }
                 if let Some(flow) = &mut self.flow {
                     if let AuthPrompt::Select { options, .. } = &prompt {
                         self.option_cursor =
@@ -96,6 +103,7 @@ impl ProvidersView {
                 }
             }
             LoginMessage::Done => {
+                self.custom_key = None;
                 if let Some(flow) = &mut self.flow {
                     flow.finished = Some(Ok(()));
                     flow.prompt = None;
@@ -251,6 +259,7 @@ impl ProvidersView {
     }
 
     pub(super) fn cancel_flow(&mut self, cx: &mut Context<Self>) {
+        self.custom_key = None;
         if let (Some(helper), Some(flow)) = (&self.helper, &self.flow)
             && flow.finished.is_none()
         {
