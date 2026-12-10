@@ -18,7 +18,7 @@ use crate::shared::backdrop::{self, Backdrop};
 use crate::shared::ui;
 
 /// The theme used when nothing else is chosen (and the fallback for unknown names).
-pub const DEFAULT_THEME: &str = "Gentleman-Cute";
+pub const DEFAULT_THEME: &str = "BBC Shell";
 
 /// Gentle Shell's themes, embedded so the app looks right before (or
 /// without) finding the installed `gentle-pi`; the installed files win.
@@ -30,6 +30,8 @@ const EMBEDDED: &[&str] = &[
     include_str!("../../themes/Studio-Light.json"),
     include_str!("../../themes/Clay.json"),
     include_str!("../../themes/Clay-Light.json"),
+    include_str!("../../themes/BBC-Shell.json"),
+    include_str!("../../themes/BBC-Shell-Light.json"),
 ];
 
 /// Names shown for themes whose `name` (the file's, the persisted choice and
@@ -367,6 +369,14 @@ fn gentle_ansi(name: &str) -> Option<[u32; 16]> {
         "Clay Light" => [
             0x3e3d39, 0xb0413a, 0x4f7a43, 0x94661a, 0x4a6d8c, 0xa15c74, 0x3f7d78, 0x7d7870,
             0x9a958b, 0xc9544c, 0x64945a, 0xb08124, 0x6a8aa6, 0xb8748c, 0x54938d, 0x2b2a27,
+        ],
+        "BBC Shell" => [
+            0x484f58, 0xff7b72, 0x3fb950, 0xd29922, 0x58a6ff, 0xdb2777, 0x39c5cf, 0xb1bac4,
+            0x6e7681, 0xffa198, 0x56d364, 0xe3b341, 0x79c0ff, 0xf778ba, 0x56d4dd, 0xffffff,
+        ],
+        "BBC Shell Light" => [
+            0x1f2937, 0xdc2626, 0x15803d, 0xb45309, 0x2563eb, 0xdb2777, 0x0e7490, 0x4b5563,
+            0x6b7280, 0xef4444, 0x16a34a, 0xd97706, 0x3b82f6, 0xbe185d, 0x0891b2, 0x111827,
         ],
         _ => return None,
     })
@@ -984,13 +994,13 @@ impl Glass {
     };
 }
 
-/// The resolved active theme; Gentleman-Cute until [`init`] runs.
+/// The resolved active theme; [`DEFAULT_THEME`] until [`init`] runs.
 static ACTIVE: LazyLock<RwLock<Resolved>> = LazyLock::new(|| {
-    let cute = embedded_gentle()
+    let default = embedded_gentle()
         .into_iter()
         .find(|t| t.name == DEFAULT_THEME)
-        .expect("Gentleman-Cute is embedded");
-    RwLock::new(Resolved::new(&cute, Glass::DEFAULT))
+        .expect("the default theme is embedded");
+    RwLock::new(Resolved::new(&default, Glass::DEFAULT))
 });
 
 /// Read the active UI palette.
@@ -1576,6 +1586,64 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_bbc_shell_themes() {
+        let dark = parse_pi_theme(EMBEDDED[7], Source::Gentle, None).unwrap();
+        assert_eq!(dark.name, "BBC Shell");
+        assert!(dark.solid);
+        assert!(!dark.light);
+        assert_eq!(dark.bg, 0x0d1117);
+        assert_eq!(dark.fg, 0xc9d1d9);
+        assert_eq!(dark.muted, 0xb1bac4);
+        assert_eq!(dark.faint, 0x8b949e);
+        assert_eq!(dark.accent, 0xf778ba);
+        assert_eq!(dark.accent_active, 0xdb2777);
+        assert_eq!(dark.raised, 0x21262d);
+        assert_eq!(dark.border, 0x30363d);
+        assert_eq!(dark.heading, 0xc9d1d9);
+        assert_eq!(dark.success, 0x3fb950);
+        assert_eq!(dark.warning, 0xd29922);
+        assert_eq!(dark.danger, 0xff7b72);
+        assert_eq!(dark.selection, 0x36152a);
+        assert_eq!(dark.info, 0x58a6ff);
+        assert_eq!(dark.ansi, gentle_ansi("BBC Shell").unwrap());
+
+        let light = parse_pi_theme(EMBEDDED[8], Source::Gentle, None).unwrap();
+        assert_eq!(light.name, "BBC Shell Light");
+        assert!(light.solid);
+        assert!(light.light);
+        assert_eq!(light.bg, 0xfbfbfc);
+        assert_eq!(light.fg, 0x111827);
+        assert_eq!(light.muted, 0x5d6167);
+        assert_eq!(light.faint, 0x6b7280);
+        assert_eq!(light.accent, 0xdb2777);
+        assert_eq!(light.accent_active, 0x831843);
+        assert_eq!(light.raised, 0xf3f4f6);
+        assert_eq!(light.border, 0xe8eaed);
+        assert_eq!(light.heading, 0x111827);
+        assert_eq!(light.success, 0x16a34a);
+        assert_eq!(light.warning, 0xd97706);
+        assert_eq!(light.danger, 0xdc2626);
+        assert_eq!(light.selection, 0xfce7f3);
+        assert_eq!(light.info, 0x2563eb);
+        assert_eq!(light.ansi, gentle_ansi("BBC Shell Light").unwrap());
+
+        // Both show under "BBC Shell" exactly once, and the dark one is the default.
+        let catalog = load_catalog(Vec::new(), Vec::new());
+        for name in ["BBC Shell", "BBC Shell Light"] {
+            assert_eq!(
+                catalog.iter().filter(|t| t.name == name).count(),
+                1,
+                "{name} should appear once"
+            );
+        }
+        assert_eq!(DEFAULT_THEME, "BBC Shell");
+        assert_eq!(
+            catalog[pick_default(&catalog, None, None)].name,
+            "BBC Shell"
+        );
+    }
+
+    #[test]
     fn parses_the_clay_themes() {
         let clay = parse_pi_theme(EMBEDDED[5], Source::Gentle, None).unwrap();
         assert_eq!(clay.name, "Clay");
@@ -1667,7 +1735,7 @@ mod tests {
             at("Nord")
         );
         assert_eq!(pick_default(&catalog, None, Some("dracula")), at("Dracula"));
-        assert_eq!(pick_default(&catalog, None, None), at("Gentleman-Cute"));
+        assert_eq!(pick_default(&catalog, None, None), at("BBC Shell"));
     }
 
     #[test]
@@ -1680,7 +1748,7 @@ mod tests {
         );
         assert_eq!(
             pick_default(&catalog, Some("Gone"), Some("dark")),
-            at("Gentleman-Cute")
+            at("BBC Shell")
         );
     }
 
