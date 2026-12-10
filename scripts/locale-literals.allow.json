@@ -100,6 +100,10 @@
     },
     {
       "file": "crates/app/src/features/explorer/mod.rs",
+      "literal": "agent"
+    },
+    {
+      "file": "crates/app/src/features/explorer/mod.rs",
       "literal": "close"
     },
     {

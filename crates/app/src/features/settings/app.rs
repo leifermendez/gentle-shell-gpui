@@ -180,11 +180,12 @@ pub(super) fn app_section(cx: &App) -> Div {
                         .gap_2()
                         .text_xs()
                         .child(Spinner::new().xsmall().color(ui::accent()))
-                        .child(div().flex_1().text_color(ui::fg()).child(format!(
-                            "{} BBC Shell {}…",
-                            language::text(cx, "settings.updates.app.downloading"),
-                            release.version
-                        )))
+                        .child(
+                            div().flex_1().text_color(ui::fg()).child(
+                                language::text(cx, "settings.updates.app.downloading")
+                                    .replace("{version}", &release.version),
+                            ),
+                        )
                         .child(
                             div()
                                 .text_size(ui::code_rems(12.))
@@ -220,11 +221,10 @@ pub(super) fn app_section(cx: &App) -> Div {
             .text_xs()
             .text_color(ui::muted())
             .child(Spinner::new().xsmall().color(ui::accent()))
-            .child(format!(
-                "{} BBC Shell {}…",
-                language::text(cx, "settings.updates.app.verified"),
-                release.version
-            ))
+            .child(
+                language::text(cx, "settings.updates.app.verified")
+                    .replace("{version}", &release.version),
+            )
             .into_any_element(),
         app_update::Status::Ready { release, .. } => v_flex()
             .mt_2()
