@@ -29,7 +29,7 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub(super) struct Custom {
     /// The models the endpoint listed.
-    pub(super) models: Vec<String>,
+    pub(super) models: Vec<custom_provider::Model>,
     pub(super) fetching: bool,
     /// Why the form cannot go on, in the screen's language.
     pub(super) problem: Option<String>,
@@ -171,9 +171,10 @@ impl ProvidersView {
                         return;
                     }
                 };
-                custom.models = models.clone();
                 // Re-read before writing: another tab may have added one.
                 let current = Self::read_models_file();
+                let models = custom_provider::keep_declared_limits(&current, &id, models);
+                custom.models = models.clone();
                 let written = custom_provider::upsert(
                     &current,
                     &id,
@@ -352,7 +353,7 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// The endpoint's model ids, or why it said nothing. A refused key and a
 /// wrong URL are told apart, since they need different fixes.
-fn fetch_models(url: &str, key: &str) -> Result<Vec<String>, FetchError> {
+fn fetch_models(url: &str, key: &str) -> Result<Vec<custom_provider::Model>, FetchError> {
     let agent: ureq::Agent = crate::shared::http::config()
         .http_status_as_error(false)
         .timeout_global(Some(FETCH_TIMEOUT))
@@ -374,7 +375,7 @@ fn fetch_models(url: &str, key: &str) -> Result<Vec<String>, FetchError> {
         .body_mut()
         .read_to_string()
         .map_err(|e| FetchError::Unreachable(e.to_string()))?;
-    Ok(custom_provider::parse_model_ids(&body))
+    Ok(custom_provider::parse_models(&body))
 }
 
 #[cfg(test)]
@@ -417,7 +418,11 @@ mod tests {
             CURRENT,
         )
         .unwrap();
-        let entry = custom_provider::entry(&name, "https://api.ai.50x.energy/v1/", &["m".into()]);
+        let entry = custom_provider::entry(
+            &name,
+            "https://api.ai.50x.energy/v1/",
+            &[custom_provider::Model::named("m")],
+        );
         let json = custom_provider::upsert(CURRENT, &id, &entry).unwrap();
         assert_eq!(custom_provider::ids(&json), vec!["acme", "50x-energy"]);
         assert_eq!(

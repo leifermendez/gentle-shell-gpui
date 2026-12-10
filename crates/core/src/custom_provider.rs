@@ -94,10 +94,36 @@ pub fn models_url(base_url: &str) -> String {
     format!("{}/models", normalized_url(base_url))
 }
 
-/// The model ids in a `GET /models` answer: `{"data": [{"id": …}]}`, or a
-/// bare array of ids or of objects. Sorted and deduplicated, so the same
+/// A model an endpoint lists, with the limits it states. A limit it does not
+/// state is left out of `models.json`, where the engine assumes its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Model {
+    pub id: String,
+    /// Prompt plus response, in tokens.
+    pub context_window: Option<u64>,
+    /// The longest response, in tokens.
+    pub max_tokens: Option<u64>,
+}
+
+impl Model {
+    pub fn named(id: &str) -> Self {
+        Self {
+            id: id.to_string(),
+            context_window: None,
+            max_tokens: None,
+        }
+    }
+}
+
+/// The context field names OpenAI-compatible servers use: OpenRouter-style
+/// first, then vLLM's own.
+const CONTEXT_FIELDS: [&str; 3] = ["context_length", "max_model_len", "context_window"];
+const OUTPUT_FIELDS: [&str; 2] = ["max_output_tokens", "max_completion_tokens"];
+
+/// The models in a `GET /models` answer: `{"data": [{"id": …}]}`, or a bare
+/// array of ids or of objects. Sorted by id and deduplicated, so the same
 /// endpoint always declares the same list.
-pub fn parse_model_ids(body: &str) -> Vec<String> {
+pub fn parse_models(body: &str) -> Vec<Model> {
     let Ok(json) = serde_json::from_str::<Value>(body) else {
         return Vec::new();
     };
@@ -109,36 +135,82 @@ pub fn parse_model_ids(body: &str) -> Vec<String> {
         },
         _ => Vec::new(),
     };
-    let mut ids: Vec<String> = items
+    let mut models: Vec<Model> = items
         .iter()
         .filter_map(|item| match item {
-            Value::String(id) => Some(id.trim().to_string()),
-            Value::Object(map) => map
-                .get("id")
-                .or_else(|| map.get("name"))
-                .and_then(Value::as_str)
-                .map(|id| id.trim().to_string()),
+            Value::String(id) => Some(Model::named(id.trim())),
+            Value::Object(map) => {
+                let id = map.get("id").or_else(|| map.get("name"))?.as_str()?;
+                Some(Model {
+                    id: id.trim().to_string(),
+                    context_window: first_count(map, &CONTEXT_FIELDS),
+                    max_tokens: first_count(map, &OUTPUT_FIELDS),
+                })
+            }
             _ => None,
         })
-        .filter(|id| !id.is_empty())
+        .filter(|model| !model.id.is_empty())
         .collect();
-    ids.sort();
-    ids.dedup();
-    ids
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    models
+}
+
+/// The first of `fields` holding a positive whole number.
+fn first_count(map: &Map<String, Value>, fields: &[&str]) -> Option<u64> {
+    fields
+        .iter()
+        .find_map(|field| map.get(*field).and_then(Value::as_u64).filter(|n| *n > 0))
+}
+
+/// `models` with the limits provider `id` already declares in `current` for
+/// the models the endpoint states none for: a window set by hand for such a
+/// model survives adding the provider again.
+pub fn keep_declared_limits(current: &str, id: &str, models: Vec<Model>) -> Vec<Model> {
+    let declared: Vec<Value> = serde_json::from_str::<Value>(current)
+        .ok()
+        .and_then(|json| json["providers"][id]["models"].as_array().cloned())
+        .unwrap_or_default();
+    let limit = |model: &str, field: &str| {
+        declared
+            .iter()
+            .find(|entry| entry["id"].as_str() == Some(model))
+            .and_then(|entry| entry[field].as_u64())
+            .filter(|n| *n > 0)
+    };
+    models
+        .into_iter()
+        .map(|mut model| {
+            model.context_window = model
+                .context_window
+                .or_else(|| limit(&model.id, "contextWindow"));
+            model.max_tokens = model.max_tokens.or_else(|| limit(&model.id, "maxTokens"));
+            model
+        })
+        .collect()
 }
 
 /// The `models.json` entry for a custom provider: its visible name, its base
 /// URL, the OpenAI-compatible API and the models the endpoint lists.
-pub fn entry(name: &str, base_url: &str, model_ids: &[String]) -> Value {
+pub fn entry(name: &str, base_url: &str, models: &[Model]) -> Value {
     json!({
         "name": name.trim(),
         "baseUrl": normalized_url(base_url),
         "api": API,
-        "models": model_ids
-            .iter()
-            .map(|id| json!({"id": id}))
-            .collect::<Vec<_>>(),
+        "models": models.iter().map(model_entry).collect::<Vec<_>>(),
     })
+}
+
+fn model_entry(model: &Model) -> Value {
+    let mut entry = Map::new();
+    entry.insert("id".into(), json!(model.id));
+    if let Some(window) = model.context_window {
+        entry.insert("contextWindow".into(), json!(window));
+    }
+    if let Some(max) = model.max_tokens {
+        entry.insert("maxTokens".into(), json!(max));
+    }
+    Value::Object(entry)
 }
 
 /// `models.json` with provider `id` set to `entry`, keeping every other key
@@ -282,14 +354,77 @@ mod tests {
     #[test]
     fn the_model_list_comes_from_an_openai_answer() {
         let body = r#"{"object":"list","data":[{"id":"gpt-4o-mini"},{"id":" zeta "},{"id":"gpt-4o-mini"}]}"#;
-        assert_eq!(parse_model_ids(body), vec!["gpt-4o-mini", "zeta"]);
-        assert_eq!(parse_model_ids(r#"["b","a","b"]"#), vec!["a", "b"]);
+        let ids =
+            |body: &str| -> Vec<String> { parse_models(body).into_iter().map(|m| m.id).collect() };
+        assert_eq!(ids(body), vec!["gpt-4o-mini", "zeta"]);
+        assert_eq!(ids(r#"["b","a","b"]"#), vec!["a", "b"]);
+        assert_eq!(ids(r#"{"models":[{"name":"m"}]}"#), vec!["m".to_string()]);
+        assert_eq!(ids("not json"), Vec::<String>::new());
+        assert_eq!(ids(r#"{"data":[]}"#), Vec::<String>::new());
+    }
+
+    /// A vLLM-style answer, as 50x serves it: the context under
+    /// `context_length` (or `max_model_len`), the output cap under
+    /// `max_output_tokens`, and some models with neither.
+    #[test]
+    fn the_model_limits_come_from_the_answer_when_it_has_them() {
+        let body = r#"{"object":"list","data":[
+            {"id":"zai-org/GLM-5.3","max_model_len":1000000,"context_length":1000000,"max_output_tokens":131072},
+            {"id":"qwen3.8-27b","max_model_len":229376},
+            {"id":"deepseek-ai/DeepSeek-V4.1-Flash-1017","pricing":{"input":1}},
+            {"id":"bad","context_length":"big","max_output_tokens":0}
+        ]}"#;
+        let models = parse_models(body);
+        let limits: Vec<(&str, Option<u64>, Option<u64>)> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.context_window, m.max_tokens))
+            .collect();
         assert_eq!(
-            parse_model_ids(r#"{"models":[{"name":"m"}]}"#),
-            vec!["m".to_string()]
+            limits,
+            vec![
+                ("bad", None, None),
+                ("deepseek-ai/DeepSeek-V4.1-Flash-1017", None, None),
+                ("qwen3.8-27b", Some(229376), None),
+                ("zai-org/GLM-5.3", Some(1000000), Some(131072)),
+            ]
         );
-        assert_eq!(parse_model_ids("not json"), Vec::<String>::new());
-        assert_eq!(parse_model_ids(r#"{"data":[]}"#), Vec::<String>::new());
+
+        let entry = entry("50x Energy", "https://api.ai.50x.energy/v1", &models);
+        let declared = &entry["models"];
+        assert_eq!(declared[3]["contextWindow"], 1000000);
+        assert_eq!(declared[3]["maxTokens"], 131072);
+        assert_eq!(declared[2]["contextWindow"], 229376);
+        assert!(declared[2].get("maxTokens").is_none(), "{declared}");
+        assert_eq!(
+            declared[1],
+            json!({"id": "deepseek-ai/DeepSeek-V4.1-Flash-1017"})
+        );
+    }
+
+    #[test]
+    fn adding_a_provider_again_keeps_the_limits_set_by_hand() {
+        let current = r#"{"providers":{"50x-energy":{"models":[
+            {"id":"deepseek","contextWindow":1048576,"maxTokens":65536},
+            {"id":"glm","contextWindow":5}
+        ]}}}"#;
+        let listed = vec![
+            Model::named("deepseek"),
+            Model {
+                id: "glm".into(),
+                context_window: Some(1000000),
+                max_tokens: None,
+            },
+            Model::named("new"),
+        ];
+        let kept = keep_declared_limits(current, "50x-energy", listed.clone());
+        assert_eq!(kept[0].context_window, Some(1048576));
+        assert_eq!(kept[0].max_tokens, Some(65536));
+        assert_eq!(kept[1].context_window, Some(1000000), "the endpoint wins");
+        assert_eq!(kept[2], Model::named("new"));
+        assert_eq!(
+            keep_declared_limits(current, "other", listed.clone()),
+            listed
+        );
     }
 
     #[test]
@@ -298,7 +433,7 @@ mod tests {
         let entry = entry(
             "50x Energy",
             "https://api.ai.50x.energy/v1/",
-            &["m2".into()],
+            &[Model::named("m2")],
         );
         let next = upsert(current, "fiftyx", &entry).unwrap();
         let json: Value = serde_json::from_str(&next).unwrap();
