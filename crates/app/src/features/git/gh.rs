@@ -38,10 +38,11 @@ pub fn args(args: &[String]) -> Vec<&str> {
     args.iter().map(String::as_str).collect()
 }
 
-/// The pull request whose head is `branch` in `cwd`, when `gh` knows one:
-/// a branch with none, or a `gh` that can't answer, has none to show.
-pub fn pull_request(cwd: &Path, branch: &str) -> Option<PullRequest> {
-    let args = gentle_core::git::pull_request::view_args(branch);
+/// The pull request `target` names in `cwd` (its number, or the branch it
+/// heads), when `gh` knows one: a branch with none, or a `gh` that can't
+/// answer, has none to show.
+pub fn pull_request(cwd: &Path, target: &str) -> Option<PullRequest> {
+    let args = gentle_core::git::pull_request::view_args(target);
     let answer = run(cwd, &self::args(&args)).ok()?;
     gentle_core::git::pull_request::parse(&answer).ok()
 }

@@ -82,62 +82,91 @@ pub struct Issue {
     pub pull_requests: Vec<u64>,
 }
 
-/// The first GitHub issue `text` points at: `issue 208`, `issue #208`, a
-/// bare `#208` or an `/issues/208` link. A pull request (`PR #202`,
-/// `pull request #202`), a hex color (`#123abc`) or an anchor (`page#42`)
-/// is not one.
-pub fn mentioned_issue(text: &str) -> Option<u64> {
+/// A GitHub issue or pull request a message points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mention {
+    Issue(u64),
+    PullRequest(u64),
+}
+
+/// Every issue and pull request `text` points at, in order: `issue 208`,
+/// `issue #208`, a bare `#208` or an `/issues/208` link are issues; `PR 202`,
+/// `PR #202`, `pull request #202` or a `/pull/202` link are pull requests. A
+/// hex color (`#123abc`), an anchor (`page#42`) or a plain number is neither.
+pub fn mentions(text: &str) -> Vec<Mention> {
     let lower = text.to_lowercase();
     let bytes = lower.as_bytes();
+    let starts_word = |at: usize| at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
     let number_at = |from: usize| -> Option<(u64, usize)> {
-        let end = from
-            + bytes[from..]
-                .iter()
-                .take_while(|b| b.is_ascii_digit())
-                .count();
+        let digits = bytes[from..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let end = from + digits;
         let ends_word = bytes.get(end).is_none_or(|b| !b.is_ascii_alphanumeric());
-        (end > from && ends_word)
-            .then(|| lower[from..end].parse().ok().map(|n| (n, end)))
-            .flatten()
+        let number = lower[from..end].parse().ok()?;
+        (digits > 0 && ends_word).then_some((number, end))
     };
-    let word_before = |at: usize| -> &str {
-        let head = lower[..at].trim_end();
-        let start = head
-            .rfind(|c: char| !c.is_alphanumeric())
-            .map_or(0, |i| i + 1);
-        &head[start..]
+    // `word`, then spaces or a `#` (or both), then the number.
+    let after_word = |at: usize, word: &str| -> Option<(u64, usize)> {
+        if !starts_word(at) || !lower[at..].starts_with(word) {
+            return None;
+        }
+        let mut i = at + word.len();
+        while bytes.get(i) == Some(&b' ') {
+            i += 1;
+        }
+        if bytes.get(i) == Some(&b'#') {
+            i += 1;
+        }
+        if i == at + word.len() {
+            return None;
+        }
+        number_at(i)
     };
+    let mut found = Vec::new();
+    let mut from = 0;
     for (at, _) in lower.char_indices() {
+        if at < from {
+            continue;
+        }
         let rest = &lower[at..];
-        if rest.starts_with('#') {
-            let glued = at > 0 && bytes[at - 1].is_ascii_alphanumeric();
-            let before = word_before(at);
-            let pull_request = matches!(before, "pr" | "request" | "pull" | "prs");
-            if !glued
-                && !pull_request
-                && let Some((number, _)) = number_at(at + 1)
-            {
-                return Some(number);
-            }
-        } else if rest.starts_with("issue") || rest.starts_with("/issues/") {
-            let starts_word = at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
-            let skip = if rest.starts_with("/issues/") {
-                "/issues/".len()
-            } else if starts_word {
-                let after = &rest["issue".len()..];
-                let after = after.strip_prefix('s').unwrap_or(after);
-                let spaces = after.len() - after.trim_start().len();
-                let hash = usize::from(after.trim_start().starts_with('#'));
-                (rest.len() - after.len()) + spaces + hash
-            } else {
-                continue;
-            };
-            if let Some((number, _)) = number_at(at + skip) {
-                return Some(number);
-            }
+        let hit = if rest.starts_with("/issues/") {
+            number_at(at + "/issues/".len()).map(|(n, end)| (Mention::Issue(n), end))
+        } else if rest.starts_with("/pull/") {
+            number_at(at + "/pull/".len()).map(|(n, end)| (Mention::PullRequest(n), end))
+        } else if let Some((n, end)) = ["issues", "issue"]
+            .iter()
+            .find_map(|word| after_word(at, word))
+        {
+            Some((Mention::Issue(n), end))
+        } else if let Some((n, end)) = ["pull request", "prs", "pr"]
+            .iter()
+            .find_map(|word| after_word(at, word))
+        {
+            Some((Mention::PullRequest(n), end))
+        } else if bytes[at] == b'#' && starts_word(at) {
+            number_at(at + 1).map(|(n, end)| (Mention::Issue(n), end))
+        } else {
+            None
+        };
+        if let Some((mention, end)) = hit {
+            found.push(mention);
+            from = end;
         }
     }
-    None
+    found
+}
+
+/// What a message is about: the last pull request it names, else the last
+/// issue.
+pub fn subject(text: &str) -> Option<Mention> {
+    let found = mentions(text);
+    let last_pull_request = found
+        .iter()
+        .rev()
+        .find(|m| matches!(m, Mention::PullRequest(_)));
+    last_pull_request.or(found.last()).copied()
 }
 
 /// `gh` arguments viewing issue `number` of the current folder's repository.
@@ -399,24 +428,50 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_issue_a_message_mentions() {
-        assert_eq!(mentioned_issue("mirá el issue #208"), Some(208));
-        assert_eq!(mentioned_issue("Estado del issue 200"), Some(200));
-        assert_eq!(mentioned_issue("look at #12, then #13"), Some(12));
+    fn finds_the_issues_and_pull_requests_a_message_mentions() {
+        use Mention::*;
+        assert_eq!(mentions("mirá el issue #208"), vec![Issue(208)]);
+        assert_eq!(mentions("Estado del issue 200"), vec![Issue(200)]);
         assert_eq!(
-            mentioned_issue("see https://github.com/o/r/issues/199 please"),
-            Some(199)
+            mentions("look at #12, then #13"),
+            vec![Issue(12), Issue(13)]
         );
-        assert_eq!(mentioned_issue("Work on GitHub issue #4: title"), Some(4));
-        // A pull request, a color, a heading or an anchor is not an issue.
-        assert_eq!(mentioned_issue("review PR #202"), None);
-        assert_eq!(mentioned_issue("the pull request #202 is green"), None);
-        assert_eq!(mentioned_issue("use #123abc for the border"), None);
-        assert_eq!(mentioned_issue("## Plan"), None);
-        assert_eq!(mentioned_issue("page.html#42"), None);
-        assert_eq!(mentioned_issue("no numbers here"), None);
-        // The pull request is skipped, the issue after it is found.
-        assert_eq!(mentioned_issue("PR #202 closes #199"), Some(199));
+        assert_eq!(
+            mentions("see https://github.com/o/r/issues/199 please"),
+            vec![Issue(199)]
+        );
+        assert_eq!(mentions("Work on GitHub issue #4: title"), vec![Issue(4)]);
+        assert_eq!(mentions("review PR #202"), vec![PullRequest(202)]);
+        assert_eq!(mentions("Revisión del PR 1329"), vec![PullRequest(1329)]);
+        assert_eq!(
+            mentions("the pull request #202 is green"),
+            vec![PullRequest(202)]
+        );
+        assert_eq!(
+            mentions("https://github.com/o/r/pull/77/files"),
+            vec![PullRequest(77)]
+        );
+        assert_eq!(
+            mentions("PR #202 closes #199"),
+            vec![PullRequest(202), Issue(199)]
+        );
+        // A color, a heading, an anchor or a plain number is neither.
+        assert_eq!(mentions("use #123abc for the border"), vec![]);
+        assert_eq!(mentions("## Plan"), vec![]);
+        assert_eq!(mentions("page.html#42"), vec![]);
+        assert_eq!(mentions("wait 30 seconds, issues remain"), vec![]);
+        assert_eq!(mentions("no numbers here"), vec![]);
+    }
+
+    #[test]
+    fn a_message_is_about_its_pull_request_else_its_last_issue() {
+        use Mention::*;
+        assert_eq!(
+            subject("mirá el PR 1329 del issue 965"),
+            Some(PullRequest(1329))
+        );
+        assert_eq!(subject("first #12, now look at issue #13"), Some(Issue(13)));
+        assert_eq!(subject("hola"), None);
     }
 
     #[test]

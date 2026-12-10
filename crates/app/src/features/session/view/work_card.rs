@@ -1,10 +1,10 @@
 //! The floating issue and pull request card: it docks below the todo island
-//! and follows the tab's issue from its branch to the merge of its pull
-//! request. Folded, it is its header row alone.
+//! and follows the issue or pull request the conversation is about, from its
+//! branch to the merge. Folded, it is its header row alone.
 
 use std::time::Duration;
 
-use gentle_core::git::issues::{self, Issue};
+use gentle_core::git::issues::{self, Issue, Mention};
 use gentle_core::git::pull_request::{
     self, Check, CheckState, Checks, PullRequest, Review, Stage, Status, Track,
 };
@@ -38,49 +38,62 @@ impl SessionView {
         self.git.work.opened_from_issue = issue;
     }
 
-    /// The issue this tab follows: the one it was opened from, else the first
-    /// its branch names, else the first a message of the conversation names.
-    fn tab_issue(&self) -> Option<u64> {
-        pull_request::tab_issue(self.git.work.opened_from_issue, self.tab_branch()).or(self
-            .git
-            .work
-            .mention
-            .1)
+    /// What this tab follows: the latest issue or pull request the
+    /// conversation names, else the issue it was opened from, else the one
+    /// its branch names.
+    fn tab_subject(&self) -> Option<Mention> {
+        let work = &self.git.work;
+        pull_request::tab_subject(work.mention.1, work.opened_from_issue, self.tab_branch())
+    }
+
+    /// The issue the card shows: the one it follows, or the one its pull
+    /// request closes.
+    fn card_issue(&self) -> Option<u64> {
+        let work = &self.git.work;
+        match work.read_for.as_ref()?.1 {
+            Mention::Issue(number) => Some(number),
+            Mention::PullRequest(_) => work.pull_request.as_ref()?.closing_issues.first().copied(),
+        }
+    }
+
+    /// The tab's branch when it is the card's issue's branch: another branch
+    /// says nothing about this issue's work.
+    fn card_branch(&self, issue: Option<u64>) -> Option<&str> {
+        self.tab_branch()
+            .filter(|branch| issue.is_some_and(|n| pull_request::on_issue_branch(branch, n)))
     }
 
     fn tab_branch(&self) -> Option<&str> {
         self.git.snapshot.as_ref().and_then(|s| s.branch.as_deref())
     }
 
-    /// Search the messages added since the last search for an issue the user
-    /// names (`issue #208`); the first one found stays.
+    /// Search the messages added since the last search for an issue or pull
+    /// request the user names (`issue #208`, `PR 202`): the latest wins.
     fn scan_mentions(&mut self) {
         let items = &self.transcript.items;
         let (mut scanned, mut found) = self.git.work.mention;
-        // A new conversation starts over.
         if items.len() < scanned {
             (scanned, found) = (0, None);
         }
-        let found = found.or_else(|| {
-            items[scanned..].iter().find_map(|item| match item {
-                Item::User { text, .. } => issues::mentioned_issue(text),
-                _ => None,
-            })
+        let newer = items[scanned..].iter().rev().find_map(|item| match item {
+            Item::User { text, .. } => issues::subject(text),
+            _ => None,
         });
-        self.git.work.mention = (items.len(), found);
+        self.git.work.mention = (items.len(), newer.or(found));
     }
 
     /// Read the card's issue, pull request and commits once per branch and
-    /// issue: another branch (or issue) starts from nothing and reads again.
+    /// subject: another branch (or subject) starts from nothing and reads
+    /// again.
     fn ensure_work(&mut self, cx: &mut Context<Self>) {
         if self.is_remote() {
             return;
         }
         self.scan_mentions();
-        let (Some(issue), Some(branch)) = (self.tab_issue(), self.tab_branch()) else {
+        let (Some(subject), Some(branch)) = (self.tab_subject(), self.tab_branch()) else {
             return;
         };
-        let key = (branch.to_string(), issue);
+        let key = (branch.to_string(), subject);
         if self.git.work.read_for.as_ref() == Some(&key) {
             return;
         }
@@ -101,7 +114,7 @@ impl SessionView {
     }
 
     fn read_work(&mut self, cx: &mut Context<Self>) {
-        let Some((branch, number)) = self.git.work.read_for.clone() else {
+        let Some((branch, subject)) = self.git.work.read_for.clone() else {
             return;
         };
         self.git.work.seq += 1;
@@ -111,11 +124,12 @@ impl SessionView {
             let (issue, pull_request, ahead) = cx
                 .background_executor()
                 .spawn(async move {
-                    let issue = git::gh::issue(&cwd, number);
-                    let pull_request = git::gh::pull_request(&cwd, &branch);
-                    let ahead = match pull_request {
-                        Some(_) => 0,
-                        None => git::commits_ahead(&cwd),
+                    let (issue, pull_request) = read_subject(&cwd, &branch, subject);
+                    let ahead = match (&pull_request, subject) {
+                        (None, Mention::Issue(n)) if pull_request::on_issue_branch(&branch, n) => {
+                            git::commits_ahead(&cwd)
+                        }
+                        _ => 0,
                     };
                     (issue, pull_request, ahead)
                 })
@@ -178,9 +192,14 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.ensure_work(cx);
-        let number = self.tab_issue()?;
+        let subject = self.tab_subject()?;
         // A folder outside git, or not yet read, has no branch to follow.
         self.tab_branch()?;
+        // A pull request is shown once read: until then there is nothing to say.
+        if matches!(subject, Mention::PullRequest(_)) && self.git.work.pull_request.is_none() {
+            return None;
+        }
+        let number = self.card_issue();
         let pane = self.pane_width.get() / f32::from(rems(1. / 16.).to_pixels(rem_size));
         let w = (pane - 32.).clamp(240., CARD_W);
         let top = below_island
@@ -217,14 +236,14 @@ impl SessionView {
 
     /// "Issue #208 · title · Sin PR" or "PR #202 · title · Abierto": a click
     /// folds or unfolds the card.
-    fn render_work_header(&self, number: u64, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_work_header(&self, number: Option<u64>, cx: &mut Context<Self>) -> impl IntoElement {
         let work = &self.git.work;
         let pr = work.pull_request.as_ref();
         let (label, shown, title, tone) = match pr {
             Some(pr) => ("issues.card.pr", pr.number, pr.title.clone(), pr_tone(pr)),
             None => (
                 "issues.card.issue",
-                number,
+                number.unwrap_or_default(),
                 work.issue
                     .as_ref()
                     .map(|i| i.title.clone())
@@ -341,12 +360,12 @@ impl SessionView {
             )
     }
 
-    fn render_work_body(&self, number: u64, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_work_body(&self, number: Option<u64>, cx: &mut Context<Self>) -> impl IntoElement {
         let work = &self.git.work;
         let pr = work.pull_request.as_ref();
-        let branch = self.tab_branch().map(str::to_string);
+        let branch = self.card_branch(number).map(str::to_string);
         let track = Track {
-            issue: Some(number),
+            issue: number,
             branch: branch.as_deref(),
             commits_ahead: work.commits_ahead,
             pull_request: pr,
@@ -365,9 +384,10 @@ impl SessionView {
             body = body.child(self.render_work_links(number, pr));
         }
         body = body.child(render_stages(&stages, &self.stage_details(number, cx), cx));
-        body = match pr {
-            Some(pr) => body.child(render_checks(pr, cx)),
-            None => body.child(
+        body = match (pr, number) {
+            (Some(pr), _) => body.child(render_checks(pr, cx)),
+            (None, None) => body,
+            (None, Some(number)) => body.child(
                 h_flex()
                     .items_start()
                     .gap_2()
@@ -395,9 +415,9 @@ impl SessionView {
         };
 
         let mut actions = h_flex().gap_2();
-        match pr {
-            None => {
-                let prompt_branch = branch.unwrap_or_default();
+        match (pr, number) {
+            (None, None) => {}
+            (None, Some(number)) => {
                 actions = actions.child(
                     ActionButton::new("work-card-create-pr")
                         .debug_selector(|| "work-card-create-pr".into())
@@ -407,7 +427,7 @@ impl SessionView {
                         .icon(Icon::new(IconName::GitCompare))
                         .label(language::text(cx, "issues.card.create_pr"))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            let prompt = pull_request::create_pr_prompt(number, &prompt_branch);
+                            let prompt = pull_request::create_pr_prompt(number, branch.as_deref());
                             this.send_prompt(prompt, cx);
                         })),
                 );
@@ -420,7 +440,7 @@ impl SessionView {
                     ));
                 }
             }
-            Some(pr) => {
+            (Some(pr), _) => {
                 actions = actions
                     .child(link_button(
                         "work-card-open-pr",
@@ -449,43 +469,46 @@ impl SessionView {
         body.child(actions)
     }
 
-    /// The issue the pull request works on (a click opens it) and its branch.
-    fn render_work_links(&self, number: u64, pr: &PullRequest) -> impl IntoElement {
+    /// The issue the pull request closes, if any (a click opens it), and its
+    /// branch.
+    fn render_work_links(&self, number: Option<u64>, pr: &PullRequest) -> impl IntoElement {
         let issue = self.git.work.issue.as_ref();
         let title = issue.map(|i| i.title.clone()).unwrap_or_default();
         let url = issue.map(|i| i.url.clone());
         h_flex()
             .gap_1p5()
             .min_w_0()
-            .child(
-                link_chip()
-                    .id("work-card-issue-link")
-                    .flex_shrink(1.)
-                    .when_some(url, |d, url| {
-                        d.cursor_pointer()
-                            .hover(|d| d.bg(ui::surface_hover()))
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                    })
-                    .child(
-                        Icon::new(IconName::CircleDot)
-                            .xsmall()
-                            .text_color(issue_tone(issue)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(ui::mono())
-                            .text_size(ui::code_rems(12.))
-                            .text_color(ui::muted())
-                            .child(format!("#{number}")),
-                    )
-                    .child(div().min_w_0().truncate().child(title)),
-            )
-            .child(
-                Icon::new(IconName::ChevronRight)
-                    .xsmall()
-                    .text_color(ui::faint()),
-            )
+            .when_some(number, |d, number| {
+                d.child(
+                    link_chip()
+                        .id("work-card-issue-link")
+                        .flex_shrink(1.)
+                        .when_some(url, |d, url| {
+                            d.cursor_pointer()
+                                .hover(|d| d.bg(ui::surface_hover()))
+                                .on_click(move |_, _, cx| cx.open_url(&url))
+                        })
+                        .child(
+                            Icon::new(IconName::CircleDot)
+                                .xsmall()
+                                .text_color(issue_tone(issue)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_family(ui::mono())
+                                .text_size(ui::code_rems(12.))
+                                .text_color(ui::muted())
+                                .child(format!("#{number}")),
+                        )
+                        .child(div().min_w_0().truncate().child(title)),
+                )
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .xsmall()
+                        .text_color(ui::faint()),
+                )
+            })
             .child(
                 link_chip()
                     .flex_shrink(1.)
@@ -507,21 +530,22 @@ impl SessionView {
 
     /// The line under each stage's name: `#208`, the branch, `3 commits`,
     /// `6 · e68bc78`, `1 of 2`, the review's state, or a dash.
-    fn stage_details(&self, number: u64, cx: &App) -> Vec<String> {
+    fn stage_details(&self, number: Option<u64>, cx: &App) -> Vec<String> {
         let work = &self.git.work;
         let pr = work.pull_request.as_ref();
         let dash = || "—".to_string();
+        let branch = pr.map(|pr| pr.head.as_str()).or(self.card_branch(number));
         let stages = pull_request::stages(&Track {
-            issue: Some(number),
-            branch: self.tab_branch(),
+            issue: number,
+            branch,
             commits_ahead: work.commits_ahead,
             pull_request: pr,
         });
         stages
             .iter()
             .map(|&(stage, _)| match stage {
-                Stage::Issue => format!("#{number}"),
-                Stage::Branch => self.tab_branch().map_or_else(dash, str::to_string),
+                Stage::Issue => number.map_or_else(dash, |n| format!("#{n}")),
+                Stage::Branch => branch.map_or_else(dash, str::to_string),
                 Stage::Fix if work.commits_ahead > 0 => {
                     language::text(cx, "issues.card.detail.commits")
                         .replace("{n}", &work.commits_ahead.to_string())
@@ -727,6 +751,38 @@ fn render_checks(pr: &PullRequest, cx: &App) -> AnyElement {
 }
 
 /// A framed reference: the issue and the branch above the stages.
+/// The issue and pull request of `subject`: an issue's pull request is the
+/// latest one linked to close it, else the one of `branch` when it is the
+/// issue's branch; a pull request's issue is the first it closes.
+fn read_subject(
+    cwd: &std::path::Path,
+    branch: &str,
+    subject: Mention,
+) -> (Option<Issue>, Option<PullRequest>) {
+    match subject {
+        Mention::Issue(number) => {
+            let issue = git::gh::issue(cwd, number);
+            let linked = issue.as_ref().and_then(|i| i.pull_requests.last().copied());
+            let pull_request = match linked {
+                Some(pr) => git::gh::pull_request(cwd, &pr.to_string()),
+                None if pull_request::on_issue_branch(branch, number) => {
+                    git::gh::pull_request(cwd, branch)
+                }
+                None => None,
+            };
+            (issue, pull_request)
+        }
+        Mention::PullRequest(number) => {
+            let pull_request = git::gh::pull_request(cwd, &number.to_string());
+            let issue = pull_request
+                .as_ref()
+                .and_then(|pr| pr.closing_issues.first().copied())
+                .and_then(|n| git::gh::issue(cwd, n));
+            (issue, pull_request)
+        }
+    }
+}
+
 fn link_chip() -> Div {
     h_flex()
         .min_w_0()

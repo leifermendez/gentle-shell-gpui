@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gentle_core::commands::Screen;
+use gentle_core::git::issues::Mention;
 use gpui_kit::component::input::{BufferPoint, DisplayPoint, Position, RopeExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, FileDropEvent, InteractiveElement as _, IntoElement,
@@ -7414,13 +7415,13 @@ fn a_snapshot_of_another_conversation_resets_the_view(cx: &mut TestAppContext) {
     assert!(kept(cx));
 }
 
-/// The tab on `branch`, its card already read for `issue`, so no `gh` runs:
-/// `pr` is the pull request `gh` would have found, if any.
+/// The tab on `branch`, its card already read for `subject`, so no `gh`
+/// runs: `pr` is the pull request `gh` would have found, if any.
 fn card_on(
     view: &Entity<SessionView>,
     cx: &mut VisualTestContext,
     branch: &str,
-    issue: u64,
+    subject: Mention,
     pr: Option<&str>,
 ) {
     cx.run_until_parked();
@@ -7429,7 +7430,7 @@ fn card_on(
             branch: Some(branch.into()),
             files: Vec::new(),
         });
-        view.git.work.read_for = Some((branch.into(), issue));
+        view.git.work.read_for = Some((branch.into(), subject));
         view.git.work.pull_request =
             pr.map(|json| gentle_core::git::pull_request::parse(json).unwrap());
         cx.notify();
@@ -7446,7 +7447,7 @@ const CARD_PR: &str = r#"{"number": 202, "title": "feat: release automation", "s
 #[gpui::test]
 fn the_issue_card_unfolds_and_its_header_folds_it(cx: &mut TestAppContext) {
     let (view, cx) = tab(cx);
-    card_on(&view, cx, "feat/199-release", 199, None);
+    card_on(&view, cx, "feat/199-release", Mention::Issue(199), None);
     assert!(drawn(cx, "work-card"));
     // No pull request yet: the card offers to open one.
     assert!(drawn(cx, "work-card-create-pr"));
@@ -7461,7 +7462,13 @@ fn the_issue_card_unfolds_and_its_header_folds_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_issue_card_follows_the_pull_request(cx: &mut TestAppContext) {
     let (view, cx) = tab(cx);
-    card_on(&view, cx, "feat/199-release", 199, Some(CARD_PR));
+    card_on(
+        &view,
+        cx,
+        "feat/199-release",
+        Mention::Issue(199),
+        Some(CARD_PR),
+    );
     assert!(drawn(cx, "work-card-open-pr"));
     assert!(drawn(cx, "work-card-view-ci"));
     assert!(!drawn(cx, "work-card-create-pr"));
@@ -7470,23 +7477,80 @@ fn the_issue_card_follows_the_pull_request(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_issue_named_in_the_conversation_gets_a_card(cx: &mut TestAppContext) {
     let (view, cx) = tab(cx);
-    card_on(&view, cx, "main", 208, None);
+    card_on(&view, cx, "main", Mention::Issue(208), None);
     assert!(!drawn(cx, "work-card"));
+    say(
+        &view,
+        cx,
+        "El contexto revienta en sesiones largas, mirá el issue #208.",
+    );
+    assert!(drawn(cx, "work-card"));
+}
+
+fn say(view: &Entity<SessionView>, cx: &mut VisualTestContext, text: &str) {
     view.update(cx, |view, cx| {
         view.transcript
             .items
             .push(gentle_core::transcript::Item::User {
-                text: "El contexto revienta en sesiones largas, mirá el issue #208.".into(),
+                text: text.into(),
                 images: Vec::new(),
             });
         cx.notify();
     });
+}
+
+#[gpui::test]
+fn another_conversation_follows_its_own_issue_or_pull_request(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    card_on(&view, cx, "main", Mention::Issue(208), None);
+    view.update(cx, |view, _| view.set_opened_from_issue(Some(208)));
+    say(&view, cx, "Work on GitHub issue #208: context overflow");
     assert!(drawn(cx, "work-card"));
+    // Another conversation, its messages loaded at once, names nothing: the
+    // issue the tab was opened from does not stay.
+    view.update(cx, |view, cx| {
+        view.reset_conversation();
+        for text in ["hola", "arreglá el login"] {
+            view.transcript
+                .items
+                .push(gentle_core::transcript::Item::User {
+                    text: text.into(),
+                    images: Vec::new(),
+                });
+        }
+        cx.notify();
+    });
+    assert!(!drawn(cx, "work-card"));
+    // It names a pull request: the card follows it, not the issue it closes.
+    card_on(&view, cx, "main", Mention::PullRequest(202), Some(CARD_PR));
+    say(&view, cx, "revisá el PR 202, cierra el issue 199");
+    assert!(drawn(cx, "work-card-open-pr"));
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.git.work.read_for,
+            Some(("main".into(), Mention::PullRequest(202)))
+        );
+    });
+}
+
+#[gpui::test]
+fn the_latest_issue_named_beats_the_branch_and_older_ones(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    card_on(&view, cx, "feat/199-release", Mention::Issue(208), None);
+    say(&view, cx, "primero el issue #12");
+    say(&view, cx, "mejor mirá el issue #208");
+    assert!(drawn(cx, "work-card"));
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.git.work.read_for,
+            Some(("feat/199-release".into(), Mention::Issue(208)))
+        );
+    });
 }
 
 #[gpui::test]
 fn a_tab_without_an_issue_has_no_card(cx: &mut TestAppContext) {
     let (view, cx) = tab(cx);
-    card_on(&view, cx, "main", 1, None);
+    card_on(&view, cx, "main", Mention::Issue(1), None);
     assert!(!drawn(cx, "work-card"));
 }

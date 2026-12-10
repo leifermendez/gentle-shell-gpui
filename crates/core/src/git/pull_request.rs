@@ -6,6 +6,7 @@
 
 use serde::Deserialize;
 
+use super::issues::{Mention, branch_issue_numbers};
 use crate::usage::time::parse_iso_ms;
 
 /// The fields `gh pr view --json` is asked for.
@@ -220,11 +221,20 @@ impl Checks {
     }
 }
 
-/// What "Create PR now" asks the agent: open the branch's pull request so
-/// that merging it closes `issue`.
-pub fn create_pr_prompt(issue: u64, branch: &str) -> String {
+/// What "Create PR now" asks the agent: open a pull request whose merge
+/// closes `issue`, from `branch` (the issue's branch the tab is on) or, off
+/// it, from a new branch for the issue.
+pub fn create_pr_prompt(issue: u64, branch: Option<&str>) -> String {
+    let from = match branch {
+        Some(branch) => format!(
+            "Open a pull request for the branch `{branch}` that closes GitHub issue #{issue}: commit what is pending, push the branch"
+        ),
+        None => format!(
+            "Open a pull request that closes GitHub issue #{issue}: create a new branch for issue #{issue} from the default branch, commit the changes for it, push the branch"
+        ),
+    };
     format!(
-        "Open a pull request for the branch `{branch}` that closes GitHub issue #{issue}: commit what is pending, push the branch, then run `gh pr create` with a title and a body that summarize the changes and include `Closes #{issue}`."
+        "{from}, then run `gh pr create` with a title and a body that summarize the changes and include `Closes #{issue}`."
     )
 }
 
@@ -355,12 +365,24 @@ pub fn stages(track: &Track) -> Vec<(Stage, Status)> {
     stages
 }
 
-/// The issue an agent tab follows: the one it was opened from, else the
-/// first one its branch name points at.
-pub fn tab_issue(opened_from: Option<u64>, branch: Option<&str>) -> Option<u64> {
-    opened_from.or_else(|| {
-        branch.and_then(|branch| super::issues::branch_issue_numbers(branch).first().copied())
+/// What an agent tab follows: the latest issue or pull request its
+/// conversation names, else the issue it was opened from, else the first one
+/// its branch name points at.
+pub fn tab_subject(
+    mentioned: Option<Mention>,
+    opened_from: Option<u64>,
+    branch: Option<&str>,
+) -> Option<Mention> {
+    mentioned.or_else(|| {
+        opened_from
+            .or_else(|| branch.and_then(|branch| branch_issue_numbers(branch).first().copied()))
+            .map(Mention::Issue)
     })
+}
+
+/// Whether `branch` is the branch of `issue`: its name points at it.
+pub fn on_issue_branch(branch: &str, issue: u64) -> bool {
+    branch_issue_numbers(branch).contains(&issue)
 }
 
 #[cfg(test)]
@@ -427,9 +449,14 @@ mod tests {
 
     #[test]
     fn create_pr_prompt_closes_the_issue() {
-        let prompt = create_pr_prompt(199, "feat/199-release");
+        let prompt = create_pr_prompt(199, Some("feat/199-release"));
         assert!(prompt.contains("`feat/199-release`"));
         assert!(prompt.contains("`Closes #199`"));
+        assert!(prompt.contains("gh pr create"));
+        // Off the issue's branch, the agent starts one for it.
+        let prompt = create_pr_prompt(208, None);
+        assert!(prompt.contains("new branch for issue #208"));
+        assert!(prompt.contains("`Closes #208`"));
         assert!(prompt.contains("gh pr create"));
     }
 
@@ -664,10 +691,22 @@ mod tests {
     }
 
     #[test]
-    fn tab_issue_prefers_where_it_was_opened_from() {
-        assert_eq!(tab_issue(Some(7), Some("feat/199-x")), Some(7));
-        assert_eq!(tab_issue(None, Some("feat/199-x")), Some(199));
-        assert_eq!(tab_issue(None, Some("main")), None);
-        assert_eq!(tab_issue(None, None), None);
+    fn the_conversation_decides_what_the_tab_follows() {
+        use Mention::*;
+        let branch = Some("feat/199-x");
+        assert_eq!(
+            tab_subject(Some(PullRequest(5)), Some(7), branch),
+            Some(PullRequest(5))
+        );
+        assert_eq!(
+            tab_subject(Some(Issue(208)), Some(7), branch),
+            Some(Issue(208))
+        );
+        assert_eq!(tab_subject(None, Some(7), branch), Some(Issue(7)));
+        assert_eq!(tab_subject(None, None, branch), Some(Issue(199)));
+        assert_eq!(tab_subject(None, None, Some("main")), None);
+        assert_eq!(tab_subject(None, None, None), None);
+        assert!(on_issue_branch("feat/199-x", 199));
+        assert!(!on_issue_branch("feat/199-x", 208));
     }
 }

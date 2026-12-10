@@ -519,10 +519,12 @@ pub(super) struct GitStatus {
 #[derive(Default)]
 pub(super) struct WorkCard {
     /// The GitHub issue an agent prompt opened this tab from: the card
-    /// follows it before the issue its branch names.
+    /// follows it unless the conversation names another issue or pull
+    /// request.
     pub(super) opened_from_issue: Option<u64>,
-    /// The branch and issue last read: another pair reads again.
-    pub(super) read_for: Option<(String, u64)>,
+    /// The branch and the issue or pull request last read: another pair
+    /// reads again.
+    pub(super) read_for: Option<(String, gentle_core::git::issues::Mention)>,
     /// Bumped per read; an answer from an older read is dropped.
     pub(super) seq: u64,
     pub(super) issue: Option<gentle_core::git::issues::Issue>,
@@ -532,9 +534,9 @@ pub(super) struct WorkCard {
     pub(super) commits_ahead: usize,
     /// The card shows only its header row.
     pub(super) folded: bool,
-    /// How many transcript items were searched for an issue mention, and
-    /// the first one found: only new items are searched again.
-    pub(super) mention: (usize, Option<u64>),
+    /// How many transcript items were searched for an issue or pull request
+    /// mention, and the latest one found: only new items are searched again.
+    pub(super) mention: (usize, Option<gentle_core::git::issues::Mention>),
     /// A timed read is waiting for pending checks.
     pub(super) polling: bool,
 }
