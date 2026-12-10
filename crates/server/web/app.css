@@ -1,4 +1,4 @@
-/* Gentle Shell on the phone. Tokens: design/system.md (Gentleman-Cute).
+/* BBC Shell on the phone. Tokens: design/system.md (the Gentleman-Cute theme).
    --error is the theme's own `error` color (crates/app/themes/Gentleman-Cute.json),
    which system.md doesn't list; it marks a session that stopped with an error. */
 :root {
@@ -195,7 +195,7 @@ button.shead:hover .eyebrow { color: var(--fg) }
 .srow:disabled { cursor: not-allowed; color: var(--muted) }
 .srow:disabled b { color: var(--muted) }
 
-/* Conversation, in Gentle Shell's transcript style */
+/* Conversation, in BBC Shell's transcript style */
 .convhead { flex: none; display: flex; align-items: center; gap: var(--gutter); padding: var(--gutter) var(--gap) var(--gap) }
 .convhead .tw { flex: 1; min-width: 0; padding-right: var(--gap) }
 .convhead h1 { font-size: var(--title-size); font-weight: 650; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }

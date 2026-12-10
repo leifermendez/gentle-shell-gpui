@@ -1,4 +1,4 @@
-// Gentle Shell on the phone: the host's sessions across every machine, by
+// BBC Shell on the phone: the host's sessions across every machine, by
 // state; a session's conversation; and new sessions. It speaks the host
 // server's HTTP API: Server-Sent Events in (api/events, api/session) and JSON
 // POSTs out (api/command, api/answer, api/open), plus api/browse.
@@ -243,7 +243,7 @@ async function request(url, body) {
   return data;
 }
 
-// A Desktop request (`method`, `params`) to Gentle Shell's extension in a
+// A Desktop request (`method`, `params`) to the engine's extension in a
 // session: its `data`, or the extension's refusal as the error.
 async function desktop(machine, session, method, params = {}) {
   const answer = await request('api/desktop', { machine, session, method, params });
@@ -1219,7 +1219,7 @@ function conversation(machineId, sessionId) {
   });
   const expanded = new Set(); // the tool calls the reader opened, by id
   // The composer bar: what the agent runs with, and what the session's
-  // Gentle Shell extension reports (null: not asked yet; `desktop` false:
+  // the engine extension reports (null: not asked yet; `desktop` false:
   // the session has no extension that answers).
   const bar = { model: null, thinking: null, levels: null, percent: null, stats: null, agents: null, jobs: null, changes: null, profiles: null, profile: null };
   const images = []; // {type, mimeType, data, url} waiting to be sent

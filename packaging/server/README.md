@@ -1,13 +1,13 @@
 # gentle-shell-server
 
-The headless Gentle Shell server: agent sessions on a machine without a desktop (a build box, a cloud VM, a home server) that keep running while no Gentle Shell Desktop is connected. Desktop reaches it over SSH or Tailscale, opens sessions there, and finds them again after you disconnect.
+The headless BBC Shell server: agent sessions on a machine without a desktop (a build box, a cloud VM, a home server) that keep running while no BBC Shell window is connected. The app reaches it over SSH or Tailscale, opens sessions there, and finds them again after you disconnect.
 
 ## Install
 
 Linux (any distribution, x86-64 or ARM64) and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Gentleman-Programming/gentle-shell-gpui/main/packaging/server/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/leifermendez/gentle-shell-gpui/main/packaging/server/install.sh | sh
 ```
 
 It downloads the latest release, checks its SHA-256 and installs `gentle-shell-server` into `~/.local/bin` (`--system` for `/usr/local/bin`, `--prefix DIR` elsewhere, `--version X.Y.Z` for another release, `--dry-run` to see what it would do). Pass options after `sh -s --`:
@@ -20,14 +20,14 @@ curl -fsSL …/install.sh | sh -s -- --service -- --tailnet # … listening on T
 Windows 10 or 11 (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/Gentleman-Programming/gentle-shell-gpui/main/packaging/server/install.ps1 | iex
+irm https://raw.githubusercontent.com/leifermendez/gentle-shell-gpui/main/packaging/server/install.ps1 | iex
 ```
 
 It installs into `%LOCALAPPDATA%\Programs\gentle-shell-server` and adds it to your user PATH. For options: `& ([scriptblock]::Create((irm …/install.ps1))) -Service -ServiceArgs '--tailnet'`.
 
 Or download the archive for your system from the [releases](https://github.com/Gentleman-Programming/gentle-shell-gpui/releases) and put `gentle-shell-server` on your PATH.
 
-The machine also needs Gentle Shell itself (`gentle-shell`), signed in to a provider: the server starts it for each session.
+The machine also needs the agent engine (`gentle-shell`), signed in to a provider: the server starts it for each session.
 
 ## Run
 
@@ -45,7 +45,7 @@ How it all works, with diagrams: [`docs/remote.md`](../../docs/remote.md).
 
 ## Connect
 
-In Gentle Shell Desktop: Configuration → Remote access → Machines → Server address:
+In BBC Shell: Configuration → Remote access → Machines → Server address:
 
 - `ssh://user@host`: your own `ssh`, keys and `known_hosts`. Nothing listens on the network but sshd. On Windows the machine needs OpenSSH Server.
 - `tailscale://host`: when the server runs with `--tailnet` and both machines are on your tailnet. Only the Tailscale user who owns the server machine gets in, unless it runs with `--tailnet-allow-identified`.
