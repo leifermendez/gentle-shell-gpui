@@ -7581,7 +7581,10 @@ fn the_card_remembers_its_conversation_across_runs(cx: &mut TestAppContext) {
     click(vcx, "work-chip-remove-issue-303");
     let record = dir.join("work-cards/2026-12-10T10-00-00_01a2.json");
     let text = std::fs::read_to_string(&record).expect("the record is written");
-    assert!(text.contains(r#""removed":[{"mention":{"kind":"issue","number":303}"#), "{text}");
+    assert!(
+        text.contains(r#""removed":[{"mention":{"kind":"issue","number":303}"#),
+        "{text}"
+    );
     // The same conversation in another run: the issue stays removed.
     let (view, vcx) = tab(cx);
     open(&view, vcx);
@@ -7655,7 +7658,10 @@ fn reopening_the_shown_conversation_keeps_its_record(cx: &mut TestAppContext) {
     ran(&view, cx, "gh issue view 303", "{}");
     ran(&view, cx, "gh pr view 304", "{}");
     assert!(drawn(cx, "work-chip-pr-304"));
-    assert!(!drawn(cx, "work-chip-issue-303"), "the removed issue stays out");
+    assert!(
+        !drawn(cx, "work-chip-issue-303"),
+        "the removed issue stays out"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

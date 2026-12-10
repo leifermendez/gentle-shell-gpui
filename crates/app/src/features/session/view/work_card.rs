@@ -161,7 +161,9 @@ impl SessionView {
             }
             None => None,
         };
-        let repo = repo.as_ref().map(|(owner, name)| (owner.as_str(), name.as_str()));
+        let repo = repo
+            .as_ref()
+            .map(|(owner, name)| (owner.as_str(), name.as_str()));
         seen.retain(|s| s.in_repo(repo));
         if work.record.absorb(&seen) {
             self.save_work(cx);
@@ -404,7 +406,9 @@ impl SessionView {
                 }])
                 .child(self.render_work_chips(subject, ready, cx))
                 .when(ready, |d| d.child(self.render_work_header(number, cx)))
-                .when(ready && !folded, |d| d.child(self.render_work_body(number, cx)))
+                .when(ready && !folded, |d| {
+                    d.child(self.render_work_body(number, cx))
+                })
                 .into_any_element(),
         )
     }

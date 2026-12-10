@@ -157,8 +157,7 @@ fn links(text: &str) -> Vec<Link> {
     const HOST: &str = "github.com/";
     let part = |s: &str| {
         !s.is_empty()
-            && s
-                .bytes()
+            && s.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     };
     let mut found = Vec::new();
@@ -232,10 +231,44 @@ fn command_seen(command: &str, output: &str) -> Vec<Seen> {
 
 /// `gh` flags whose value is the next word.
 const GH_VALUE_FLAGS: &[&str] = &[
-    "-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "--title", "-b", "--body", "-F",
-    "--body-file", "-B", "--base", "-H", "--head", "-l", "--label", "-a", "--assignee", "-m",
-    "--milestone", "-L", "--limit", "-i", "--interval", "-s", "--state", "-A", "--author",
-    "-p", "--project", "-r", "--reviewer", "--add-label", "--remove-label", "--name", "-n",
+    "-R",
+    "--repo",
+    "--json",
+    "-q",
+    "--jq",
+    "-t",
+    "--template",
+    "--title",
+    "-b",
+    "--body",
+    "-F",
+    "--body-file",
+    "-B",
+    "--base",
+    "-H",
+    "--head",
+    "-l",
+    "--label",
+    "-a",
+    "--assignee",
+    "-m",
+    "--milestone",
+    "-L",
+    "--limit",
+    "-i",
+    "--interval",
+    "-s",
+    "--state",
+    "-A",
+    "--author",
+    "-p",
+    "--project",
+    "-r",
+    "--reviewer",
+    "--add-label",
+    "--remove-label",
+    "--name",
+    "-n",
 ];
 
 fn gh_seen(words: &[&str], output: &str) -> Vec<Seen> {
@@ -451,8 +484,8 @@ pub fn save(path: &Path, record: &Record) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use Mention::*;
+    use serde_json::json;
 
     fn user(text: &str) -> Item {
         Item::User {
@@ -518,9 +551,8 @@ mod tests {
 
     #[test]
     fn a_link_in_a_user_message_carries_its_repository() {
-        let seen = Scanner::default().scan(&[user(
-            "como https://github.com/x/y/issues/5 pero el #208",
-        )]);
+        let seen =
+            Scanner::default().scan(&[user("como https://github.com/x/y/issues/5 pero el #208")]);
         assert_eq!(
             seen,
             vec![
@@ -540,9 +572,8 @@ mod tests {
 
     #[test]
     fn agent_gh_commands_point_at_their_issue_or_pull_request() {
-        let seen = Scanner::default().scan(&[ran(
-            "gh issue view 303 --repo o/r --json number,url,title",
-        )]);
+        let seen =
+            Scanner::default().scan(&[ran("gh issue view 303 --repo o/r --json number,url,title")]);
         assert_eq!(
             seen,
             vec![Seen {
@@ -558,7 +589,12 @@ mod tests {
                 ran("gh pr view https://github.com/o/r/pull/9"),
                 ran("gh issue comment #41 --body 'fixed in #77'"),
             ]),
-            vec![PullRequest(150), PullRequest(174), PullRequest(9), Issue(41)]
+            vec![
+                PullRequest(150),
+                PullRequest(174),
+                PullRequest(9),
+                Issue(41)
+            ]
         );
     }
 
@@ -652,7 +688,11 @@ mod tests {
             "https://github.com/o/r/issues/6",
             ToolStatus::Done,
         );
-        let found: Vec<_> = scanner.scan(&items).into_iter().map(|s| s.mention).collect();
+        let found: Vec<_> = scanner
+            .scan(&items)
+            .into_iter()
+            .map(|s| s.mention)
+            .collect();
         assert_eq!(found, vec![Issue(6), Issue(7)]);
         assert_eq!(scanner.users(), 1);
         assert!(scanner.scan(&items).is_empty(), "nothing new");
@@ -765,7 +805,10 @@ mod tests {
         save(&path, &record).unwrap();
         assert_eq!(load(&path), record);
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains(r#"{"kind":"pull_request","number":304}"#), "{text}");
+        assert!(
+            text.contains(r#"{"kind":"pull_request","number":304}"#),
+            "{text}"
+        );
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(load(&path), Record::default(), "unreadable reads as empty");
         std::fs::remove_dir_all(&dir).unwrap();
