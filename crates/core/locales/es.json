@@ -3705,6 +3705,11 @@
   "bit.panel.cap": "Tope por día",
   "bit.panel.cap_error": "Escribe un tope diario mayor que $0 y de hasta $100.",
   "bit.panel.model_error": "Elige un modelo, o elige Auto.",
+  "bit.panel.behavior": "Comportamiento",
+  "bit.panel.behavior_reset": "Restablecer el predeterminado",
+  "bit.panel.behavior_placeholder": "Vacío usa el comportamiento predeterminado de Bit.",
+  "bit.panel.behavior_hint": "Cambia el tono y el enfoque de Bit; sus tres líneas se mantienen. Un prompt más largo cuesta más por resumen.",
+  "bit.panel.behavior_error": "Deja el comportamiento en {max} caracteres o menos.",
   "bit.panel.privacy": "Solo envía las tareas, la última respuesta y el estado del PR.",
   "bit.panel.cancel": "Cancelar",
   "bit.panel.save": "Guardar"

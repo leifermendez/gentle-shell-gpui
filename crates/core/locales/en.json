@@ -3705,6 +3705,11 @@
   "bit.panel.cap": "Daily cap",
   "bit.panel.cap_error": "Enter a daily cap above $0 and up to $100.",
   "bit.panel.model_error": "Pick a model, or choose Auto.",
+  "bit.panel.behavior": "Behavior",
+  "bit.panel.behavior_reset": "Reset to default",
+  "bit.panel.behavior_placeholder": "Empty uses Bit's default behavior.",
+  "bit.panel.behavior_hint": "Changes Bit's tone and focus; its three lines stay. A longer prompt costs more per summary.",
+  "bit.panel.behavior_error": "Keep the behavior to {max} characters or fewer.",
   "bit.panel.privacy": "Only sends the todos, the last reply and the PR state.",
   "bit.panel.cancel": "Cancel",
   "bit.panel.save": "Save"

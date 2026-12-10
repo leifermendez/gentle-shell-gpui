@@ -279,6 +279,45 @@ export function recordBitSummaryUsage(sample: { modelId: string; costUsd: number
 	return usageView(next, today);
 }
 
+// ---- Behavior prompt (BBC Shell only) ----
+// Its own file: Herdr's Bit reads bit-summary.json as exactly three keys, so
+// a fourth would make it discard the person's settings.
+
+export const BIT_PROMPT_SCHEMA = "gentle-pi.bit-summary-prompt/v1";
+export const BIT_PROMPT_MAX_CHARS = 2000;
+/** 2000 characters escaped as JSON (`\uXXXX` at worst) and the schema. */
+const PROMPT_BYTES = 16 * 1024;
+const PROMPT_FILE = "bit-summary-prompt.json";
+
+/** Characters as people count them (code points), not UTF-16 units. */
+const promptChars = (text: string) => [...text].length;
+
+/** The custom behavior prompt, or null for Bit's own (missing, empty, oversized or unreadable file). */
+export function readBitSummaryPrompt(options: BitSummaryStoreOptions = {}): string | null {
+	try {
+		const read = readBounded(storeFile(options, PROMPT_FILE), PROMPT_BYTES);
+		if ("missing" in read) return null;
+		const data = object(JSON.parse(read.text));
+		if (data?.schema !== BIT_PROMPT_SCHEMA || typeof data.prompt !== "string") return null;
+		const prompt = data.prompt.trim();
+		return prompt && promptChars(prompt) <= BIT_PROMPT_MAX_CHARS ? prompt : null;
+	} catch { return null; }
+}
+
+/** Stores `prompt` trimmed (empty removes the file: Bit's own again) and returns what is now in use. */
+export function writeBitSummaryPrompt(prompt: string, options: BitSummaryStoreOptions = {}): string | null {
+	if (typeof prompt !== "string") throw new TypeError("Invalid Bit prompt");
+	const trimmed = prompt.trim();
+	if (promptChars(trimmed) > BIT_PROMPT_MAX_CHARS) throw new RangeError(`The Bit prompt is longer than ${BIT_PROMPT_MAX_CHARS} characters`);
+	const file = storeFile(options, PROMPT_FILE);
+	if (!trimmed) {
+		rmSync(file, { force: true });
+		return null;
+	}
+	writeAtomic(file, { schema: BIT_PROMPT_SCHEMA, prompt: trimmed });
+	return trimmed;
+}
+
 // ---- Providers, state, prompt (gentle-pi lib/bit-summary.ts) ----
 
 export const BIT_STATES = ["green", "working", "waiting", "failed", "idle"] as const;
@@ -303,7 +342,15 @@ export interface BitProvider {
 	auto: boolean;
 }
 
-/** What the app reads from `gentle-bit.state`: the Herdr snapshot's `bit` field, unchanged. */
+/** The behavior prompt the settings panel edits. */
+export interface BitBehavior {
+	/** The custom prompt, or null when Bit uses its own. */
+	prompt: string | null;
+	defaultPrompt: string;
+	maxLength: number;
+}
+
+/** What the app reads from `gentle-bit.state`: the Herdr snapshot's `bit` field, plus `behavior`. */
 export interface DesktopFeedBit {
 	state: BitState;
 	summary: BitSummaryText | null;
@@ -318,6 +365,7 @@ export interface DesktopFeedBit {
 	spentTodayUsd: number;
 	settings: BitSummarySettings;
 	providers: BitProvider[];
+	behavior: BitBehavior;
 }
 
 /** A connected model as pi's registry lists it (`ctx.modelRegistry.getAvailable()`). */
@@ -395,17 +443,29 @@ export interface BitSummaryInput {
 
 export const BIT_INPUT_LIMITS = { todos: 30, todoTitle: 120, reply: 1500, field: 160 } as const;
 
-export const BIT_SYSTEM_PROMPT = [
+/** Who Bit is and how it talks: the part a person may replace. */
+export const BIT_BEHAVIOR_PROMPT = [
 	"You are Bit, a small mascot assistant that sits next to a coding chat.",
 	"Your owner is very distracted and needs to know what is going on at a glance, so you are terse.",
+	"Write in the language of the agent's last reply (the conversation's language); without a reply, in the language of the todos.",
+].join("\n");
+
+/** What Bit reads and the reply the bubble needs: always sent, after any behavior. */
+export const BIT_FORMAT_CONTRACT = [
 	"You receive JSON with the session's todo list and its progress, the agent's last reply, and the state of the pull request and its CI checks (null when there is none). That is all you know; never invent more.",
 	"Answer with exactly one JSON object and nothing else: {\"progress\": \"...\", \"task\": \"...\", \"next\": \"...\"}",
 	"- progress: how it is going, in one short sentence: todo progress, CI and PR state.",
 	"- task: the issue, PR or feature being worked on, by its short name.",
 	"- next: what is left, at most three verbs.",
 	"Each value under 80 characters. No markdown.",
-	"Write in the language of the agent's last reply (the conversation's language); without a reply, in the language of the todos.",
 ].join("\n");
+
+/** The behavior (a custom one, else Bit's) followed by the format contract. */
+export function bitSystemPrompt(custom: string | null | undefined): string {
+	return `${custom || BIT_BEHAVIOR_PROMPT}\n${BIT_FORMAT_CONTRACT}`;
+}
+
+export const BIT_SYSTEM_PROMPT = bitSystemPrompt(null);
 
 /** The user message: only the todos, the last reply and the PR state, bounded. */
 export function bitSummaryPrompt(input: BitSummaryInput): string {
@@ -558,6 +618,8 @@ export interface BitEngine {
 	view(signals: BitViewSignals): DesktopFeedBit;
 	/** Writes the settings store (throws when it cannot) and applies them. */
 	saveSettings(settings: BitSummarySettings): void;
+	/** Writes the behavior prompt (empty: Bit's own; throws when invalid) and applies it. */
+	savePrompt(prompt: string): void;
 	close(): void;
 }
 
@@ -567,6 +629,7 @@ const firstLine = (value: unknown) => String(value ?? "").split("\n", 1)[0]!.sli
 export function createBitSummaryEngine(options: BitEngineOptions): BitEngine {
 	const store = { configHome: options.configHome };
 	let settings = resolveBitSummarySettings(store).settings;
+	let behavior = readBitSummaryPrompt(store);
 	let usage: BitSummaryUsage = readBitSummaryUsage(options.now(), store);
 	let lastActivity = options.now();
 	let idleTimer: unknown;
@@ -594,10 +657,11 @@ export function createBitSummaryEngine(options: BitEngineOptions): BitEngine {
 	};
 	const spent = () => (usage.day === localDayKey(options.now()) ? usage.spentUsd : 0);
 	const capReached = () => spent() >= settings.dailyCapUsd;
-	// Other sessions share both files: read them again before deciding to call.
+	// Other sessions share these files: read them again before deciding to call.
 	const reload = () => {
 		try { settings = resolveBitSummarySettings(store).settings; } catch { /* keep the last */ }
 		try { usage = readBitSummaryUsage(options.now(), store); } catch { /* keep the last */ }
+		behavior = readBitSummaryPrompt(store);
 	};
 	const providers = () => {
 		let models: readonly BitModelInput[] = [];
@@ -616,9 +680,10 @@ export function createBitSummaryEngine(options: BitEngineOptions): BitEngine {
 			const pr = options.pr ? await options.pr.refresh(true) : null;
 			if (closed) return;
 			const prompt = bitSummaryPrompt({ ...options.input(), pr });
+			behavior = readBitSummaryPrompt(store);
 			timeout = options.timers.set(() => controller.abort(), BIT_CALL_TIMEOUT_MS);
 			const started = options.now();
-			const result = await options.call(choice, { systemPrompt: BIT_SYSTEM_PROMPT, prompt }, controller.signal);
+			const result = await options.call(choice, { systemPrompt: bitSystemPrompt(behavior), prompt }, controller.signal);
 			if (closed) return;
 			const elapsed = Math.max(0, options.now() - started);
 			const cost = typeof result?.costUsd === "number" && Number.isFinite(result.costUsd) && result.costUsd > 0 ? result.costUsd : 0;
@@ -702,11 +767,16 @@ export function createBitSummaryEngine(options: BitEngineOptions): BitEngine {
 				spentTodayUsd: spent(),
 				settings: { ...settings },
 				providers: providers(),
+				behavior: { prompt: behavior, defaultPrompt: BIT_BEHAVIOR_PROMPT, maxLength: BIT_PROMPT_MAX_CHARS },
 			};
 		},
 		saveSettings(next) {
 			writeBitSummarySettings(next, store);
 			settings = { model: next.model, dailyCapUsd: next.dailyCapUsd, refresh: next.refresh };
+			changed();
+		},
+		savePrompt(next) {
+			behavior = writeBitSummaryPrompt(next, store);
 			changed();
 		},
 		close() {
@@ -943,7 +1013,7 @@ export function createGentleBitExtension(options: GentleBitOptions = {}) {
 		// `/gentle-bit:event {json}` from the app: Pi runs it as a command (never a
 		// prompt) and reports it handled. A payload it cannot use is dropped quietly.
 		pi.registerCommand(BIT_EVENT_COMMAND, {
-			description: "BBC Shell app: Bit's refresh and settings (sent by the app)",
+			description: "BBC Shell app: Bit's refresh, settings and behavior prompt (sent by the app)",
 			handler: async (args, ctx) => {
 				const session = own(ctx);
 				if (!session) return;
@@ -955,8 +1025,8 @@ export function createGentleBitExtension(options: GentleBitOptions = {}) {
 					else if (event.op === "settings") {
 						const settings = settingsFrom(event);
 						if (settings) session.engine.saveSettings(settings);
-					}
-				} catch { /* an unwritable store keeps the last settings */ }
+					} else if (event.op === "prompt" && typeof event.prompt === "string") session.engine.savePrompt(event.prompt);
+				} catch { /* an unwritable store or an oversized prompt keeps the last */ }
 				schedule(session);
 			},
 		});

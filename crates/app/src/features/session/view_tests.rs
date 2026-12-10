@@ -5831,6 +5831,11 @@ const FAKE_BACKEND: &str = r#"while IFS= read -r line; do
         continue
       fi
       data='{}' ;;
+    *'"type":"prompt"'*) if [ -e "${1%/*}/prompts-handled" ]; then
+        data='{"disposition":"handled"}'
+      else
+        data='{}'
+      fi ;;
     *) data='{}' ;;
   esac
   printf '{"type":"response","id":"%s","success":true,"data":%s}\n' "$id" "$data"
@@ -7847,5 +7852,88 @@ fn bit_opens_once_per_wait_and_its_refresh_reaches_the_backend(cx: &mut TestAppC
         prompts(&backend)[1],
         gentle_core::bit::settings_command(&gentle_core::bit::Settings::default())
     );
+    backend.stop(&view, cx);
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn bits_behavior_prompt_is_edited_in_its_panel_and_sent_only_when_changed(cx: &mut TestAppContext) {
+    use gentle_core::bit::{Settings, prompt_command, settings_command};
+    let (view, cx) = tab(cx);
+    let backend = Backend::start(&view, cx);
+    // Pi reports its extension commands as handled.
+    std::fs::write(backend.dir.join("prompts-handled"), "").unwrap();
+    let behavior = |prompt: Value| {
+        json!({
+            "state": "waiting",
+            "behavior": {"prompt": prompt, "defaultPrompt": "You are Bit.", "maxLength": 2000},
+        })
+    };
+    let text = |view: &Entity<SessionView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| view.bit.read(cx).behavior_text(cx))
+    };
+    let type_in = |view: &Entity<SessionView>, cx: &mut VisualTestContext, text: &str| {
+        view.update_in(cx, |view, window, cx| {
+            view.bit
+                .update(cx, |bit, cx| bit.set_behavior_text(text, window, cx))
+        });
+        cx.run_until_parked();
+    };
+    let prompts = |backend: &Backend| -> Vec<String> {
+        std::fs::read_to_string(&backend.log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|command| command["type"] == "prompt")
+            .map(|command| command["message"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    feed_bit(&view, cx, Some(behavior(Value::Null)));
+    assert!(drawn(cx, "bit-bubble"));
+    click(cx, "bit-gear");
+    assert!(drawn(cx, "bit-behavior"));
+    assert_eq!(text(&view, cx).as_deref(), Some("You are Bit."));
+    // Over the limit: Save sends nothing and the panel stays open.
+    type_in(&view, cx, &"x".repeat(2001));
+    click(cx, "bit-save");
+    view.read_with(cx, |view, cx| assert!(view.bit.read(cx).panel_open()));
+    // A new behavior goes after the settings.
+    type_in(&view, cx, "Talk like a pirate.");
+    click(cx, "bit-save");
+    backend.settle(&view, cx, |read| {
+        read.iter().filter(|c| c.as_str() == "prompt").count() == 2
+    });
+    assert_eq!(
+        prompts(&backend),
+        [
+            settings_command(&Settings::default()),
+            prompt_command("Talk like a pirate.")
+        ]
+    );
+    // Reset to default refills Bit's own prompt, saved as the empty one.
+    feed_bit(&view, cx, Some(behavior(json!("Talk like a pirate."))));
+    click(cx, "bit-avatar");
+    click(cx, "bit-gear");
+    assert_eq!(text(&view, cx).as_deref(), Some("Talk like a pirate."));
+    click(cx, "bit-behavior-reset");
+    assert_eq!(text(&view, cx).as_deref(), Some("You are Bit."));
+    click(cx, "bit-save");
+    backend.settle(&view, cx, |read| {
+        read.iter().filter(|c| c.as_str() == "prompt").count() == 4
+    });
+    assert_eq!(prompts(&backend)[3], prompt_command(""));
+    // Unchanged, only the settings go.
+    feed_bit(&view, cx, Some(behavior(Value::Null)));
+    click(cx, "bit-avatar");
+    click(cx, "bit-gear");
+    click(cx, "bit-save");
+    backend.settle(&view, cx, |read| {
+        read.iter().filter(|c| c.as_str() == "prompt").count() == 5
+    });
+    // A second marker: what the settings' answer sent is read by now too.
+    backend.settle(&view, cx, |_| true);
+    view.read_with(cx, |view, cx| assert!(!view.bit.read(cx).panel_open()));
+    assert_eq!(prompts(&backend).len(), 5);
+    assert_eq!(prompts(&backend)[4], settings_command(&Settings::default()));
     backend.stop(&view, cx);
 }

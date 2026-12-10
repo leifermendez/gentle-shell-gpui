@@ -7,8 +7,9 @@
 //! extension publishes on its [`STATE_WIDGET`] widget (one JSON line, the
 //! Herdr `DesktopFeedBit` shape), read defensively ([`parse_state`]); the
 //! `/gentle-bit:event` commands the app sends back ([`refresh_command`],
-//! [`settings_command`]); the settings form's rules ([`parse_cap`],
-//! [`settings_from_form`]); and the view's numbers and placement
+//! [`settings_command`], [`prompt_command`]); the settings form's rules
+//! ([`parse_cap`], [`settings_from_form`], [`behavior_change`]); and the
+//! view's numbers and placement
 //! ([`usd`], [`latency`], [`per_million`], [`clamp_position`],
 //! [`place_bubble`], [`place_panel`]).
 
@@ -22,6 +23,8 @@ pub const EVENT_COMMAND: &str = "gentle-bit:event";
 pub const DEFAULT_CAP_USD: f64 = 2.;
 /// The highest daily cap a person may set, in dollars.
 pub const MAX_CAP_USD: f64 = 100.;
+/// The longest behavior prompt the extension keeps, in characters.
+pub const BEHAVIOR_MAX_CHARS: usize = 2000;
 /// Room kept between Bit's pieces and the conversation's edges, px.
 pub const MARGIN: f32 = 8.;
 /// Space between the avatar and the bubble or panel next to it, px.
@@ -144,6 +147,23 @@ impl Provider {
     }
 }
 
+/// Bit's behavior prompt, the part of its system prompt a person may
+/// replace (the answer format always follows it).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Behavior {
+    /// The custom prompt; `None` while Bit uses its own.
+    pub prompt: Option<String>,
+    pub default_prompt: String,
+    pub max_chars: usize,
+}
+
+impl Behavior {
+    /// The prompt in use: the custom one, else Bit's own.
+    pub fn current(&self) -> &str {
+        self.prompt.as_deref().unwrap_or(&self.default_prompt)
+    }
+}
+
 /// One published state of Bit.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
@@ -159,6 +179,8 @@ pub struct Snapshot {
     pub spent_today_usd: f64,
     pub settings: Settings,
     pub providers: Vec<Provider>,
+    /// `None` from an extension that predates the behavior prompt.
+    pub behavior: Option<Behavior>,
 }
 
 impl Snapshot {
@@ -219,6 +241,20 @@ pub fn parse_state(line: &str) -> Option<Snapshot> {
             .and_then(Value::as_array)
             .map(|rows| rows.iter().filter_map(provider).collect())
             .unwrap_or_default(),
+        behavior: bit
+            .get("behavior")
+            .and_then(Value::as_object)
+            .map(|b| Behavior {
+                prompt: Some(text(b, "prompt").trim())
+                    .filter(|p| !p.is_empty())
+                    .map(String::from),
+                default_prompt: text(b, "defaultPrompt").into(),
+                max_chars: b
+                    .get("maxLength")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(BEHAVIOR_MAX_CHARS),
+            }),
     })
 }
 
@@ -266,6 +302,12 @@ pub fn settings_command(settings: &Settings) -> String {
     }))
 }
 
+/// `/gentle-bit:event {"op":"prompt","prompt":…}`: use `prompt` as Bit's
+/// behavior; empty goes back to Bit's own.
+pub fn prompt_command(prompt: &str) -> String {
+    event(json!({"op": "prompt", "prompt": prompt}))
+}
+
 fn event(payload: Value) -> String {
     format!("/{EVENT_COMMAND} {payload}")
 }
@@ -297,6 +339,36 @@ pub enum FormError {
     Cap,
     /// Auto is off and no model is picked.
     NoModel,
+    /// The behavior prompt is longer than [`BEHAVIOR_MAX_CHARS`].
+    Behavior,
+}
+
+/// The behavior field's length as the extension counts it: characters of
+/// the trimmed text, not bytes.
+pub fn behavior_chars(text: &str) -> usize {
+    text.trim().chars().count()
+}
+
+/// Whether the extension takes `text` as a behavior prompt.
+pub fn valid_behavior(text: &str) -> bool {
+    behavior_chars(text) <= BEHAVIOR_MAX_CHARS
+}
+
+/// The prompt to send for the behavior field's `text`, `None` when it
+/// matches what the extension keeps. Bit's own text (or none) sends the
+/// empty prompt, so the default stays the default.
+pub fn behavior_change(text: &str, behavior: &Behavior) -> Result<Option<String>, FormError> {
+    if !valid_behavior(text) {
+        return Err(FormError::Behavior);
+    }
+    let text = text.trim();
+    let wanted = if text == behavior.default_prompt.trim() {
+        ""
+    } else {
+        text
+    };
+    let kept = behavior.prompt.as_deref().unwrap_or_default();
+    Ok((wanted != kept).then(|| wanted.to_string()))
 }
 
 /// The settings the form describes: Auto, or the picked `model`.
@@ -592,6 +664,90 @@ mod tests {
             json!({"op": "settings", "model": "auto", "dailyCapUsd": 2.5, "refresh": "manual"})
         );
         assert!(crate::commands::hidden(&text));
+    }
+
+    #[test]
+    fn parses_the_behavior_when_the_extension_sends_it() {
+        let mut state = full();
+        state["behavior"] = json!({"prompt": "Talk like a pirate.", "defaultPrompt": "You are Bit.", "maxLength": 2000});
+        let bit = parse_state(&state.to_string()).unwrap();
+        assert_eq!(
+            bit.behavior,
+            Some(Behavior {
+                prompt: Some("Talk like a pirate.".into()),
+                default_prompt: "You are Bit.".into(),
+                max_chars: 2000,
+            })
+        );
+        // Bit's own prompt: null, or blank.
+        for prompt in [Value::Null, json!("  ")] {
+            state["behavior"] = json!({"prompt": prompt, "defaultPrompt": "You are Bit."});
+            let behavior = parse_state(&state.to_string()).unwrap().behavior.unwrap();
+            assert_eq!(behavior.prompt, None);
+            assert_eq!(behavior.max_chars, BEHAVIOR_MAX_CHARS);
+        }
+        // An older extension sends none.
+        assert_eq!(parse_state(&full().to_string()).unwrap().behavior, None);
+        assert_eq!(parse_state(r#"{"behavior":"x"}"#).unwrap().behavior, None);
+    }
+
+    #[test]
+    fn the_prompt_command_escapes_its_text() {
+        let prompt = "Say \"hi\"\nthen \\ stop";
+        let text = prompt_command(prompt);
+        assert!(!text.contains('\n'), "one line");
+        let json = text.strip_prefix("/gentle-bit:event ").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(json).unwrap(),
+            json!({"op": "prompt", "prompt": prompt})
+        );
+        assert_eq!(
+            prompt_command(""),
+            r#"/gentle-bit:event {"op":"prompt","prompt":""}"#
+        );
+        assert!(crate::commands::hidden(&text));
+    }
+
+    #[test]
+    fn the_behavior_limit_counts_characters_not_bytes() {
+        assert_eq!(BEHAVIOR_MAX_CHARS, 2000);
+        assert_eq!(behavior_chars("  ñandú  "), 5);
+        assert!(valid_behavior(&"ñ".repeat(2000)));
+        assert!(valid_behavior(&format!("  {}\n", "🦀".repeat(2000))));
+        assert!(!valid_behavior(&"🦀".repeat(2001)));
+        assert!(!valid_behavior(&"x".repeat(2001)));
+        assert!(valid_behavior(""));
+    }
+
+    #[test]
+    fn the_behavior_field_sends_only_a_change() {
+        let own = Behavior {
+            prompt: None,
+            default_prompt: "You are Bit.".into(),
+            max_chars: BEHAVIOR_MAX_CHARS,
+        };
+        // Bit's own text, untouched or reset to: nothing to send.
+        assert_eq!(behavior_change(" You are Bit.\n", &own), Ok(None));
+        assert_eq!(behavior_change("", &own), Ok(None));
+        assert_eq!(
+            behavior_change(" Talk like a pirate. ", &own),
+            Ok(Some("Talk like a pirate.".into()))
+        );
+        let custom = Behavior {
+            prompt: Some("Talk like a pirate.".into()),
+            ..own.clone()
+        };
+        assert_eq!(behavior_change("Talk like a pirate.", &custom), Ok(None));
+        // Back to Bit's own: the empty prompt, so it stays the default.
+        assert_eq!(
+            behavior_change("You are Bit.", &custom),
+            Ok(Some(String::new()))
+        );
+        assert_eq!(behavior_change("   ", &custom), Ok(Some(String::new())));
+        assert_eq!(
+            behavior_change(&"x".repeat(2001), &custom),
+            Err(FormError::Behavior)
+        );
     }
 
     #[test]

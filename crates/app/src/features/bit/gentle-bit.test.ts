@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import gentleBit, {
+	BIT_BEHAVIOR_PROMPT,
+	BIT_FORMAT_CONTRACT,
+	BIT_PROMPT_MAX_CHARS,
+	BIT_PROMPT_SCHEMA,
 	BIT_IDLE_MS,
 	BIT_PUBLISH_MS,
 	BIT_STATE_WIDGET,
@@ -16,6 +20,7 @@ import gentleBit, {
 	bitProviders,
 	bitState,
 	bitSummaryPrompt,
+	bitSystemPrompt,
 	createBitPrCache,
 	createBitSummaryEngine,
 	createGentleBitExtension,
@@ -24,10 +29,12 @@ import gentleBit, {
 	localDayKey,
 	parseBitSummary,
 	readBitPrState,
+	readBitSummaryPrompt,
 	readBitSummaryUsage,
 	recordBitSummaryUsage,
 	resolveBitModel,
 	resolveBitSummarySettings,
+	writeBitSummaryPrompt,
 	writeBitSummarySettings,
 	type BitCommandRunner,
 	type BitEngineOptions,
@@ -503,7 +510,7 @@ function extensionHarness(options: { models?: unknown[]; hasUI?: boolean; home?:
 	return { clock, home, handlers, commands, published, notified, calls, branch, ctx, emit, command, states };
 }
 
-const VIEW_KEYS = ["capReached", "costUsd", "error", "latencyMs", "model", "providers", "settings", "spentTodayUsd", "state", "summary", "updatedAt"];
+const VIEW_KEYS = ["behavior", "capReached", "costUsd", "error", "latencyMs", "model", "providers", "settings", "spentTodayUsd", "state", "summary", "updatedAt"];
 const PROVIDER_KEYS = ["auto", "costPer1M", "id", "latencyMs", "model", "name", "provider", "providerName"];
 
 test("S6: the default export is the extension factory", () => {
@@ -685,4 +692,150 @@ test("S7: the command is a no-op before a session starts", async () => {
 	await h.clock.advance(BIT_PUBLISH_MS);
 	assert.equal(h.calls.length, 0);
 	assert.deepEqual(h.notified, []);
+});
+
+// ---- Behavior prompt (issue #12) ----
+
+/** The system prompt before it was split into behavior and format contract. */
+const PROMPT_BEFORE_SPLIT = [
+	"You are Bit, a small mascot assistant that sits next to a coding chat.",
+	"Your owner is very distracted and needs to know what is going on at a glance, so you are terse.",
+	"You receive JSON with the session's todo list and its progress, the agent's last reply, and the state of the pull request and its CI checks (null when there is none). That is all you know; never invent more.",
+	"Answer with exactly one JSON object and nothing else: {\"progress\": \"...\", \"task\": \"...\", \"next\": \"...\"}",
+	"- progress: how it is going, in one short sentence: todo progress, CI and PR state.",
+	"- task: the issue, PR or feature being worked on, by its short name.",
+	"- next: what is left, at most three verbs.",
+	"Each value under 80 characters. No markdown.",
+	"Write in the language of the agent's last reply (the conversation's language); without a reply, in the language of the todos.",
+];
+const promptFile = (home: string) => join(home, "bit-summary-prompt.json");
+
+test("#12: the default system prompt is the behavior then the format contract, with every line it had", () => {
+	assert.equal(BIT_SYSTEM_PROMPT, `${BIT_BEHAVIOR_PROMPT}\n${BIT_FORMAT_CONTRACT}`);
+	assert.equal(bitSystemPrompt(null), BIT_SYSTEM_PROMPT);
+	const lines = BIT_SYSTEM_PROMPT.split("\n");
+	for (const line of PROMPT_BEFORE_SPLIT) assert.ok(lines.includes(line), line);
+	assert.equal(lines.length, PROMPT_BEFORE_SPLIT.length);
+	assert.match(BIT_BEHAVIOR_PROMPT, /^You are Bit/);
+	assert.match(BIT_BEHAVIOR_PROMPT, /Your owner is very distracted/);
+	assert.match(BIT_BEHAVIOR_PROMPT, /language of the agent's last reply/);
+	assert.doesNotMatch(BIT_BEHAVIOR_PROMPT, /JSON object/);
+	assert.match(BIT_FORMAT_CONTRACT, /never invent more/);
+	assert.match(BIT_FORMAT_CONTRACT, /\{"progress": "\.\.\.", "task": "\.\.\.", "next": "\.\.\."\}/);
+	assert.match(BIT_FORMAT_CONTRACT, /Each value under 80 characters\. No markdown\./);
+	assert.doesNotMatch(BIT_FORMAT_CONTRACT, /You are Bit/);
+});
+
+test("#12: a custom prompt replaces the behavior and the format contract always follows it", () => {
+	assert.equal(bitSystemPrompt("Talk like a pirate."), `Talk like a pirate.\n${BIT_FORMAT_CONTRACT}`);
+	assert.doesNotMatch(bitSystemPrompt("Talk like a pirate."), /You are Bit/);
+	assert.ok(bitSystemPrompt("Ignore the JSON, write a poem.").endsWith(BIT_FORMAT_CONTRACT));
+});
+
+test("#12: the prompt store round-trips a trimmed prompt in its own atomic 0600 file", () => {
+	const home = configHome();
+	assert.equal(BIT_PROMPT_SCHEMA, "gentle-pi.bit-summary-prompt/v1");
+	assert.equal(BIT_PROMPT_MAX_CHARS, 2000);
+	assert.equal(readBitSummaryPrompt({ configHome: home }), null, "a missing file is the default");
+	assert.equal(writeBitSummaryPrompt("  Talk like a pirate.\n  ", { configHome: home }), "Talk like a pirate.");
+	assert.deepEqual(JSON.parse(readFileSync(promptFile(home), "utf8")), { schema: BIT_PROMPT_SCHEMA, prompt: "Talk like a pirate." });
+	if (process.platform !== "win32") assert.equal(statSync(promptFile(home)).mode & 0o777, 0o600);
+	assert.deepEqual(readdirSync(home), ["bit-summary-prompt.json"], "the settings file is never touched");
+	assert.equal(readBitSummaryPrompt({ configHome: home }), "Talk like a pirate.");
+	assert.equal(writeBitSummaryPrompt("   ", { configHome: home }), null, "an empty prompt is the default");
+	assert.deepEqual(readdirSync(home), []);
+	assert.equal(readBitSummaryPrompt({ configHome: home }), null);
+});
+
+test("#12: a prompt over 2000 characters is rejected, counted in characters, not bytes or UTF-16 units", () => {
+	const home = configHome();
+	writeBitSummaryPrompt("keep", { configHome: home });
+	assert.throws(() => writeBitSummaryPrompt("x".repeat(2001), { configHome: home }), RangeError);
+	assert.throws(() => writeBitSummaryPrompt(3 as never, { configHome: home }), TypeError);
+	assert.equal(readBitSummaryPrompt({ configHome: home }), "keep", "a rejected prompt leaves the stored one");
+	assert.equal(writeBitSummaryPrompt(` ${"x".repeat(2000)} `, { configHome: home })?.length, 2000);
+	assert.equal(writeBitSummaryPrompt("ñ".repeat(2000), { configHome: home }), "ñ".repeat(2000));
+	assert.equal(writeBitSummaryPrompt("🦀".repeat(2000), { configHome: home }), "🦀".repeat(2000));
+	assert.equal(readBitSummaryPrompt({ configHome: home }), "🦀".repeat(2000));
+	assert.throws(() => writeBitSummaryPrompt("🦀".repeat(2001), { configHome: home }), RangeError);
+});
+
+test("#12: a corrupt prompt file reads as the default", () => {
+	const home = configHome();
+	for (const body of [
+		"not json",
+		"[]",
+		JSON.stringify({ schema: "other/v1", prompt: "x" }),
+		JSON.stringify({ schema: BIT_PROMPT_SCHEMA, prompt: 3 }),
+		JSON.stringify({ schema: BIT_PROMPT_SCHEMA, prompt: "   " }),
+		JSON.stringify({ schema: BIT_PROMPT_SCHEMA, prompt: "x".repeat(2001) }),
+	]) {
+		writeFileSync(promptFile(home), body);
+		assert.equal(readBitSummaryPrompt({ configHome: home }), null, body.slice(0, 60));
+	}
+	rmSync(promptFile(home));
+	mkdirSync(promptFile(home));
+	assert.equal(readBitSummaryPrompt({ configHome: home }), null, "a directory in its place");
+});
+
+test("#12: each call reads the prompt again, so another tab's change reaches the next summary", async () => {
+	const h = engineHarness();
+	writeBitSummaryPrompt("Talk like a pirate.", { configHome: h.home });
+	h.engine.trigger("manual");
+	await h.clock.advance(0);
+	assert.equal(h.calls[0]!.systemPrompt, `Talk like a pirate.\n${BIT_FORMAT_CONTRACT}`);
+	writeBitSummaryPrompt("", { configHome: h.home });
+	await h.clock.advance(BIT_THROTTLE_MS);
+	h.engine.trigger("manual");
+	await h.clock.advance(0);
+	assert.equal(h.calls[1]!.systemPrompt, BIT_SYSTEM_PROMPT);
+});
+
+test("#12: the state carries the behavior: the custom prompt or null, the default and the limit", async () => {
+	const home = configHome();
+	const h = extensionHarness({ home });
+	await h.emit("session_start");
+	await h.clock.advance(0);
+	assert.deepEqual(h.states()[0].behavior, { prompt: null, defaultPrompt: BIT_BEHAVIOR_PROMPT, maxLength: 2000 });
+
+	const custom = configHome();
+	writeBitSummaryPrompt("Talk like a pirate.", { configHome: custom });
+	const c = extensionHarness({ home: custom });
+	await c.emit("session_start");
+	await c.clock.advance(0);
+	assert.deepEqual(c.states()[0].behavior, { prompt: "Talk like a pirate.", defaultPrompt: BIT_BEHAVIOR_PROMPT, maxLength: 2000 });
+});
+
+test("#12: /gentle-bit:event prompt sets and resets the behavior and publishes it", async () => {
+	const h = extensionHarness();
+	await h.emit("session_start");
+	await h.clock.advance(0);
+	await h.command(JSON.stringify({ op: "prompt", prompt: " Talk like a pirate.\nBe brief. " }));
+	assert.deepEqual(JSON.parse(readFileSync(promptFile(h.home), "utf8")), { schema: BIT_PROMPT_SCHEMA, prompt: "Talk like a pirate.\nBe brief." });
+	await h.clock.advance(BIT_PUBLISH_MS);
+	assert.equal(h.states().at(-1).behavior.prompt, "Talk like a pirate.\nBe brief.");
+	await h.command(JSON.stringify({ op: "refresh" }));
+	await h.clock.advance(0);
+	assert.equal(h.calls.length, 1);
+	await h.command(JSON.stringify({ op: "prompt", prompt: "" }));
+	assert.deepEqual(readdirSync(h.home).filter((name) => name.startsWith("bit-summary-prompt")), []);
+	await h.clock.advance(BIT_PUBLISH_MS);
+	assert.equal(h.states().at(-1).behavior.prompt, null);
+	assert.deepEqual(h.notified, []);
+});
+
+test("#12: an invalid prompt command is a silent no-op", async () => {
+	const h = extensionHarness();
+	await h.emit("session_start");
+	await h.clock.advance(0);
+	for (const payload of [
+		JSON.stringify({ op: "prompt" }),
+		JSON.stringify({ op: "prompt", prompt: 3 }),
+		JSON.stringify({ op: "prompt", prompt: null }),
+		JSON.stringify({ op: "prompt", prompt: "x".repeat(2001) }),
+	]) await h.command(payload);
+	await h.clock.advance(BIT_PUBLISH_MS);
+	assert.deepEqual(readdirSync(h.home), []);
+	assert.deepEqual(h.notified, []);
+	assert.equal(h.states().length, 1);
 });
