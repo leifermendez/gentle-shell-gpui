@@ -345,6 +345,34 @@ provider_icons! {
     Ling => "ling-color", true;
 }
 
+/// Bit's art (`assets/bit`, from Herdr's gentle-chat mod): its faces, one
+/// per state, drawn as pictures in their own colors (`features::bit`).
+macro_rules! bit_art {
+    ($($file:literal),* $(,)?) => {
+        const BIT_FILES: &[(&str, &[u8])] = &[$((
+            concat!("bit/", $file, ".svg"),
+            include_bytes!(concat!("../../assets/bit/", $file, ".svg")),
+        ),)*];
+    };
+}
+
+bit_art!(
+    "bit-bolt",
+    "bit-eye",
+    "bit-failed",
+    "bit-gear",
+    "bit-green",
+    "bit-idle",
+    "bit-progress",
+    "bit-refresh",
+    "bit-task",
+    "bit-tip",
+    "bit-tip-down",
+    "bit-waiting",
+    "bit-working",
+    "bit-working-blink",
+);
+
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
@@ -355,7 +383,11 @@ impl AssetSource for AppAssets {
         if let Some(bytes) = DiagramIcons.load(path)? {
             return Ok(Some(bytes));
         }
-        if let Some((_, bytes)) = PROVIDER_FILES.iter().find(|(file, _)| *file == path) {
+        if let Some((_, bytes)) = PROVIDER_FILES
+            .iter()
+            .chain(BIT_FILES)
+            .find(|(file, _)| *file == path)
+        {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         gpui_kit::assets::Assets.load(path)
@@ -368,6 +400,7 @@ impl AssetSource for AppAssets {
         paths.extend(
             PROVIDER_FILES
                 .iter()
+                .chain(BIT_FILES)
                 .filter(|(file, _)| file.starts_with(path))
                 .map(|(file, _)| SharedString::from(*file)),
         );

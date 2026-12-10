@@ -317,6 +317,9 @@ impl SessionView {
                         let note = language::text(cx, "session.events.template_not_inserted");
                         self.toast(Notification::warning(format!("{note} {error}")), cx);
                     }
+                } else if key == gentle_core::bit::STATE_WIDGET {
+                    let line = lines.as_ref().and_then(|l| l.first()).map(String::as_str);
+                    self.bit.update(cx, |bit, cx| bit.receive(line, cx));
                 } else if key == "gentle-agents" {
                     let next = lines.and_then(|l| gentle_core::activity::parse(&l));
                     self.activity.agents = Some(gentle_core::activity::retain_finished(
