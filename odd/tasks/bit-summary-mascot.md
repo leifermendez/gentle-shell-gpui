@@ -18,9 +18,9 @@ Objective: bring Bit (built for Herdr in `bbc-gentle-shell` branch `feat/bit-sum
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S3 S4 S5 S6 S7 | delegated (parallel unit A, disjoint surface: `features/bit/gentle-bit.ts` + its node test) | pending | |
-| T2 | S1 S2 S6 S7 S8 | delegated (parallel unit B: gentle-core `bit.rs`, app `features/bit/*.rs`, assets, locales, wiring) | pending | |
-| T3 | S9 + seam check | inline (parent) | pending | |
+| T1 | S3 S4 S5 S6 S7 | delegated (parallel unit A, disjoint surface: `features/bit/gentle-bit.ts` + its node test) | done (39/39) | `feat(bit): add the summary engine as a bundled extension` |
+| T2 | S1 S2 S6 S7 S8 | delegated (parallel unit B: gentle-core `bit.rs`, app `features/bit/*.rs`, assets, locales, wiring) | done, visual check pending (user) | `feat(bit): draw the summary mascot over the agent tab` |
+| T3 | S9 + seam check | inline (parent) | done | `docs(bit): record the extension contract and its files` |
 
 Route evidence: T1 and T2 are independent units of behavior with disjoint edit surfaces and several hundred lines each, launched together (Writer trigger a).
 
@@ -29,4 +29,5 @@ Route evidence: T1 and T2 are independent units of behavior with disjoint edit s
 - **L1** (2026-12-10) User: "quiero aplicar estoo pero hazme todas las preguntas natee" (3 mockups). Answers: "1: SOlo Herdr 2 Todos los  3 3:A aprate: usar un system promtp algo como ... 5: Si sale de lo que ya tenemos.. reutilizar esto ... 7: mas barato 8: tope mucho mas 2usd (confiugrable) ... 10: esto busca porque ya tenemo sistema internos que hacen 4esto ... 13: crear issue". Herdr version built in `bbc-gentle-shell-wt-bit`.
 - **L2** (2026-12-10) User: "ok pero eso lo quiero probar en BBC shell" / "yo tengo n app en mi pac corriendo que se llama BBC Sheel" / "A". BBC Shell = `~/Applications/BBC Shell.app` from this repo; it loads only gentle-ui, gentle-browser, gentle-screen, gentle-canvas, so Bit needs its own bundled extension plus a GPUI view.
 - **L4** (13:44) Parent verification while both writers had not reported: extension tests 39/39 (`node --experimental-strip-types --test crates/app/src/features/bit/gentle-bit.test.ts`; the folder form needs Node 24), clippy clean, `cargo test -p gentle-core bit` 13/13, app `bit` 3/3, release build OK. `cargo fmt --check` and `check-locales` fail only in files untouched here (app_update, banner.rs, explorer, settings/app.rs), already failing on origin/main. Pending: user's visual test, docs (T3), commits.
+- **L5** (13:46) User: "pero yo en la que tengo abierto quiero tenero todo lso cambios.. cusotm provider 50x... issues, y el bit se puede ?" then "A" (prepare everything; the user quits the app when their agents finish, then the parent swaps `~/Applications/BBC Shell.app` keeping a backup). Branch rebased onto origin/main f502b41 (custom provider #6, issues #2/#9, CI fix #8) with no conflicts. Seam check: `cargo test --workspace --locked` 2649 passed / 0 failed, clippy clean, check-locales OK, extension 39/39; `cargo fmt --check` fails only in app_update/mod.rs, app_update/network.rs, shared/banner.rs (origin/main, untouched; CI does not run fmt). "50x" not found in any branch or doc.
 - **L3** Risk noted: once the Herdr Bit merges into Gentle Shell's `gentle-desktop-feed`, a BBC Shell tab would run two engines (shared cap file keeps spend bounded). Revisit at merge time.
