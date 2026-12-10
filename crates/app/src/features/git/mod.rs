@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 mod changes;
+pub mod gh;
 mod log;
 pub mod ops;
 mod refs;
@@ -49,6 +50,22 @@ pub fn toplevel(cwd: &Path) -> Option<PathBuf> {
     let top = git(cwd, &["rev-parse", "--show-toplevel"])?;
     let top = top.trim();
     (!top.is_empty()).then(|| crate::features::backend::host_path(cwd, top))
+}
+
+/// Commits on HEAD that the default branch lacks: the work a branch holds
+/// before it has a pull request. 0 when no default branch is found.
+pub fn commits_ahead(cwd: &Path) -> usize {
+    [
+        "origin/HEAD",
+        "origin/main",
+        "origin/master",
+        "main",
+        "master",
+    ]
+    .iter()
+    .find_map(|base| git(cwd, &["rev-list", "--count", &format!("{base}..HEAD")]))
+    .and_then(|raw| raw.trim().parse().ok())
+    .unwrap_or(0)
 }
 
 /// The last year's commit times (Unix seconds) on every ref, merges aside,

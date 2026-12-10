@@ -112,6 +112,13 @@ impl Workspace {
         Ok(Output::Message(message))
     }
 
+    /// The Issues pane of the repository the active tab works in, in a tab of
+    /// its own: the palette's Issues row.
+    pub(crate) fn open_issues(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cwd = self.active_cwd(cx);
+        self.open_tab(PaneKind::Issues, cwd, None, None, window, cx);
+    }
+
     fn workspace_infos(&self) -> Vec<WorkspaceInfo> {
         self.spaces
             .iter()

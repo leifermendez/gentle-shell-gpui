@@ -152,7 +152,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PaneId {
-        let session = cx.new(|cx| SessionView::new(cwd.clone(), prompt, window, cx, start_now));
+        let session =
+            cx.new(|cx| SessionView::new(cwd.clone(), prompt.clone(), window, cx, start_now));
+        // A prompt about a GitHub issue (the Issues pane's) marks the tab.
+        let opened_from = prompt
+            .as_deref()
+            .and_then(crate::features::issues::model::issue_from_prompt);
+        if opened_from.is_some() {
+            session.update(cx, |session, _| session.set_opened_from_issue(opened_from));
+        }
         if let Some(path) = resume.clone() {
             session.update(cx, |s, cx| s.resume_when_ready(path, cx));
         }
@@ -419,6 +427,7 @@ impl Workspace {
             PaneKind::History => factories.history,
             PaneKind::Canvas => factories.canvas,
             PaneKind::Tower => factories.tower,
+            PaneKind::Issues => factories.issues,
             PaneKind::Agent | PaneKind::Browser => None,
         };
         let Some(factory) = factory else {
@@ -599,7 +608,8 @@ impl Workspace {
             | PaneKind::File
             | PaneKind::History
             | PaneKind::Canvas
-            | PaneKind::Tower => self.new_factory_pane(kind, target, window, cx),
+            | PaneKind::Tower
+            | PaneKind::Issues => self.new_factory_pane(kind, target, window, cx),
         }
     }
 
@@ -636,6 +646,7 @@ impl Workspace {
                         match saved.kind {
                             PaneKind::History => "workspace.restore.missing.git",
                             PaneKind::Tower => "workspace.restore.missing.tower",
+                            PaneKind::Issues => "workspace.restore.missing.issues",
                             _ => "workspace.restore.missing.terminal",
                         }
                     ),
@@ -690,6 +701,11 @@ impl Workspace {
                 PaneFactories::get(cx).history.as_ref()?;
                 let cwd = opened_in(cx, window);
                 self.new_factory_pane_at(PaneKind::History, cwd, &root, window, cx)?
+            }
+            PaneKind::Issues => {
+                PaneFactories::get(cx).issues.as_ref()?;
+                let cwd = opened_in(cx, window);
+                self.new_factory_pane_at(PaneKind::Issues, cwd, &root, window, cx)?
             }
             PaneKind::Canvas => {
                 let path = saved.path.clone()?;

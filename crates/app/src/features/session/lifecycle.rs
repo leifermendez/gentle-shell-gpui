@@ -15,7 +15,7 @@ use pi_rpc::desktop_rpc::DesktopMethod;
 
 use super::SessionView;
 use super::state::desktop::permission::Report;
-use super::state::{BackendStatus, Link, Preload, Preloaded, Provisional};
+use super::state::{BackendStatus, Link, Preload, Preloaded, Provisional, WorkCard};
 use super::view;
 use super::{ReadFailure, ReadOutcome, ReadRequest, ReadSupport};
 use crate::shared::language;
@@ -787,6 +787,14 @@ impl SessionView {
         self.capture = None;
         self.usage.reset_session_stats();
         self.usage.context_latch.rearm();
+        // A read still running for the old conversation's card is dropped:
+        // its sequence number no longer matches.
+        let work = &self.git.work;
+        self.git.work = WorkCard {
+            folded: work.folded,
+            seq: work.seq + 1,
+            ..Default::default()
+        };
     }
 }
 
