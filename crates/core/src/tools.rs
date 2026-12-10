@@ -10,8 +10,69 @@ pub struct ToolSummary {
     pub removed: Option<usize>,
 }
 
+/// The BBC Software Factory CLI's package; a command that mentions it is a
+/// BBC card (`BBC triage-question`), also inside `cd … &&`, loops and pipes.
+pub const BBC_CLI: &str = "@bbcsoftwarefactory";
+
+/// The BBC CLI subcommand a command runs: the word after the package, empty
+/// for a flag (`--help`); `None` when the command does not mention it.
+pub fn bbc_subcommand(command: &str) -> Option<String> {
+    let at = command.find(BBC_CLI)?;
+    let next = command[at..]
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .trim_end_matches([';', '&', '|', ')', '"', '\'']);
+    let word = next.starts_with(|c: char| c.is_ascii_lowercase())
+        && next
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    Some(if word {
+        next.to_string()
+    } else {
+        String::new()
+    })
+}
+
+/// What a BBC CLI call answered, in one line: its JSON's verdict, lane or
+/// version, else its output's first line (its HUD). The output is often cut
+/// by `tail`/`head`, so JSON that does not parse falls back to the line.
+pub fn bbc_headline(output: &str) -> Option<String> {
+    let text = output.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text.starts_with('{')
+        && let Ok(json) = serde_json::from_str::<Value>(text)
+        && let Some(field) = [
+            ("verdict", "verdict"),
+            ("lane", "lane"),
+            ("running", "version"),
+        ]
+        .into_iter()
+        .find_map(|(key, label)| json[key].as_str().map(|v| format!("{label}: {v}")))
+    {
+        return Some(field);
+    }
+    let line = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default();
+    Some(crate::text::first_line(line.trim(), 120))
+}
+
 pub fn summarize(name: &str, args: &Value, details: &Value) -> ToolSummary {
     let arg = |key: &str| args[key].as_str().unwrap_or_default().to_string();
+    if matches!(name, "bash" | "bash_background" | "monitor")
+        && let Some(sub) = bbc_subcommand(&arg("command"))
+    {
+        return ToolSummary {
+            title: "BBC".into(),
+            subject: if sub.is_empty() { "cli".into() } else { sub },
+            added: None,
+            removed: None,
+        };
+    }
     let (title, subject) = match name {
         "bash" => ("Bash", crate::text::first_line(&arg("command"), 120)),
         "edit" => ("Edit", arg("path")),
@@ -202,6 +263,67 @@ mod tests {
             &Value::Null,
         );
         assert_eq!(s.subject, "launch · npm run app");
+    }
+
+    #[test]
+    fn a_command_that_mentions_bbcsoftwarefactory_is_a_bbc_card() {
+        let bbc = |command: &str| summarize("bash", &json!({ "command": command }), &Value::Null);
+        let s = bbc("npx -y @bbcsoftwarefactory/cli triage-question --question \"x\"");
+        assert_eq!(
+            (s.title.as_str(), s.subject.as_str()),
+            ("BBC", "triage-question")
+        );
+        let s = bbc(
+            "cd /w/builderbot-cloud && npx -y @bbcsoftwarefactory/cli classify-change-lane --format hud 2>&1 | tail -30",
+        );
+        assert_eq!(s.subject, "classify-change-lane");
+        let s =
+            bbc("for n in 1 2; do npx -y @bbcsoftwarefactory/cli@3.1.0 check-issue-claim; done");
+        assert_eq!(s.subject, "check-issue-claim");
+        assert_eq!(bbc("npx -y @bbcsoftwarefactory/cli --help").subject, "cli");
+        let s = summarize(
+            "bash_background",
+            &json!({ "command": "npx -y @bbcsoftwarefactory/cli recap" }),
+            &Value::Null,
+        );
+        assert_eq!((s.title.as_str(), s.subject.as_str()), ("BBC", "recap"));
+    }
+
+    #[test]
+    fn any_other_command_keeps_its_bash_card() {
+        let s = summarize(
+            "bash",
+            &json!({"command": "cd /w && cargo test"}),
+            &Value::Null,
+        );
+        assert_eq!(
+            (s.title.as_str(), s.subject.as_str()),
+            ("Bash", "cd /w && cargo test")
+        );
+        assert_eq!(bbc_subcommand("cd /w && cargo test"), None);
+    }
+
+    #[test]
+    fn the_bbc_headline_is_the_json_verdict_lane_or_version_else_the_first_line() {
+        assert_eq!(
+            bbc_headline("{\n  \"verdict\": \"allow_question\",\n  \"clauses\": []\n}").as_deref(),
+            Some("verdict: allow_question")
+        );
+        assert_eq!(
+            bbc_headline("{ \"lane\": \"standard\", \"files_changed\": 1 }").as_deref(),
+            Some("lane: standard")
+        );
+        assert_eq!(
+            bbc_headline("{ \"running\": \"3.1.0\", \"latest\": \"3.1.0\" }").as_deref(),
+            Some("version: 3.1.0")
+        );
+        assert_eq!(
+            bbc_headline("\n🛣️ Lane: 🟡 standard (1 files, 3 lines)\nmore").as_deref(),
+            Some("🛣️ Lane: 🟡 standard (1 files, 3 lines)")
+        );
+        // Cut by `tail`/`head`: its first line, never a parse error.
+        assert_eq!(bbc_headline("{\n  \"verdict\":").as_deref(), Some("{"));
+        assert_eq!(bbc_headline("  \n "), None);
     }
 
     #[test]
