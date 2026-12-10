@@ -524,6 +524,8 @@ Configuration → General → **Where agents run** keeps the app as the native f
 
 Sign in with a subscription (Claude Pro/Max, ChatGPT, Copilot, …) or an API key (DeepSeek, OpenAI, Gemini, …), or sign out. It runs Pi's own `ModelRuntime.login` through a small Node helper, and Pi writes `auth.json` as `/login` does.
 
+**Custom** adds any OpenAI-compatible endpoint: a name, its base URL (for example `https://api.ai.50x.energy/v1`) and its API key. The key reads the endpoint's `GET <base URL>/models` as a bearer token (10 s at most); an endpoint that refuses the key, does not answer or lists no models stops the form before anything is written. Otherwise the provider goes to the agent dir's `models.json` (`providers.<id>` with `name`, `baseUrl`, `api: "openai-completions"` and the listed models; every other key in the file is kept, and a name already taken gets `-2`, `-3`, …), and the key goes through Pi's own API-key sign-in for that provider, which stores it in `auth.json`. The app never writes a credential file itself. On a remote backend, add it there with `/login` instead.
+
 <details>
 <summary><kbd>More</kbd> <strong>How sign-in works</strong></summary>
 
