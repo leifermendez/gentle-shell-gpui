@@ -186,6 +186,26 @@ pub fn ids(current: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The id of the entry already declaring `name` at `base_url`, so adding the
+/// same provider again updates it instead of adding a copy.
+pub fn existing_id(current: &str, name: &str, base_url: &str) -> Option<String> {
+    let json = serde_json::from_str::<Value>(current).ok()?;
+    let url = normalized_url(base_url);
+    json.get("providers")?
+        .as_object()?
+        .iter()
+        .find(|(_, entry)| {
+            entry.get("name").and_then(Value::as_str) == Some(name.trim())
+                && entry
+                    .get("baseUrl")
+                    .and_then(Value::as_str)
+                    .map(normalized_url)
+                    .as_deref()
+                    == Some(url.as_str())
+        })
+        .map(|(id, _)| id.clone())
+}
+
 /// The visible name a provider entry declares, when it declares one.
 pub fn declared_name(current: &str, id: &str) -> Option<String> {
     serde_json::from_str::<Value>(current)

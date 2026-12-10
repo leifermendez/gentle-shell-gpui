@@ -92,8 +92,22 @@ impl Drop for Scratch {
 /// Pi's runtime as far as the helper uses it: one OAuth provider, a login
 /// that asks for one secret, and — when the test wants it — Pi's
 /// `registerNativeProvider`, which only accepts the published NaN config and
-/// then serves it back from `getProviders()`.
-const FAKE_PI: &str = r#"const registered = [];
+/// then serves it back from `getProviders()`. Like Pi, it reads the agent
+/// dir's `models.json` only when created or asked to `refresh()`, so a
+/// provider written there afterwards is unknown until then.
+const FAKE_PI: &str = r#"import { readFileSync } from "node:fs";
+const registered = [];
+const fromFile = [];
+function readModelsFile() {
+	fromFile.length = 0;
+	let file = {};
+	try {
+		file = JSON.parse(readFileSync(`${process.env.PI_CODING_AGENT_DIR}/models.json`, "utf8"));
+	} catch {}
+	for (const [id, provider] of Object.entries(file.providers ?? {})) {
+		fromFile.push({ id, name: provider.name ?? id, auth: { apiKey: { login: async () => ({}) } } });
+	}
+}
 const base = [
 	{ id: "anthropic", name: "Anthropic", auth: { oauth: { name: "Anthropic", loginLabel: "Sign in with an account", isSubscription: true } } },
 ];
@@ -102,16 +116,25 @@ export const getAgentDir = () => process.env.PI_CODING_AGENT_DIR;
 
 export class ModelRuntime {
 	static async create() {
+		readModelsFile();
 		return new ModelRuntime();
 	}
 	getProviders() {
-		return [...base, ...registered];
+		return [...base, ...registered, ...fromFile];
+	}
+	getProvider(id) {
+		return this.getProviders().find((provider) => provider.id === id);
+	}
+	async refresh() {
+		readModelsFile();
 	}
 	getProviderAuthStatus() {
 		return { configured: false, source: null };
 	}
 	async login(providerId, type, interaction) {
-		if (providerId !== "nan") throw new Error(`unexpected provider ${providerId}`);
+		if (providerId !== "nan" && !fromFile.some((provider) => provider.id === providerId)) {
+			throw new Error(`Unknown provider: ${providerId}`);
+		}
 		const entered = await interaction.prompt({ type: "secret", message: "Enter API key", signal: interaction.signal });
 		const key = String(entered ?? "").trim();
 		if (!key) throw new Error("NaN requires a non-empty API key");
@@ -586,4 +609,51 @@ fn a_login_error_surfaces_without_the_key() {
         "{:?}",
         helper.output()
     );
+}
+
+/// A custom provider the app writes to `models.json` while the helper runs
+/// takes its key right away: the helper reads the file again before signing
+/// in to a provider it does not know yet.
+#[test]
+fn a_provider_added_to_models_json_after_start_takes_its_key() {
+    let Some(scratch) = Scratch::new("custom-provider") else {
+        return;
+    };
+    let pi = write_pi(&scratch, None);
+    let mut helper = Helper::spawn(&scratch, &pi, None);
+    helper.ready();
+
+    scratch.file(
+        "agent/models.json",
+        r#"{"providers":{"50x-energy":{"name":"50x Energy","baseUrl":"https://api.ai.50x.energy/v1","api":"openai-completions","models":[{"id":"m"}]}}}"#,
+    );
+    helper.send(json!({"type": "login", "provider": "50x-energy", "authType": "api_key"}));
+    let prompt = helper.record("prompt");
+    assert_eq!(prompt["prompt"]["type"], "secret", "{prompt}");
+    let next = helper.answer(&prompt, "sk-custom-key");
+    assert_eq!(next["type"], "done", "{next}");
+    assert_eq!(next["provider"], "50x-energy");
+    assert!(
+        helper
+            .output()
+            .iter()
+            .all(|line| !line.contains("sk-custom-key")),
+        "{:?}",
+        helper.output()
+    );
+}
+
+/// A provider that is in no file and no extension still fails as before.
+#[test]
+fn an_unknown_provider_still_fails() {
+    let Some(scratch) = Scratch::new("unknown-provider") else {
+        return;
+    };
+    let pi = write_pi(&scratch, None);
+    let mut helper = Helper::spawn(&scratch, &pi, None);
+    helper.ready();
+
+    helper.send(json!({"type": "login", "provider": "nobody", "authType": "api_key"}));
+    let next = helper.record("error");
+    assert_eq!(next["message"], "Unknown provider: nobody");
 }

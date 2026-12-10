@@ -76,6 +76,9 @@ pub(super) fn plan(
     if key.trim().is_empty() {
         return Err("providers.custom.error.key_empty");
     }
+    if let Some(id) = custom_provider::existing_id(current, name, url) {
+        return Ok((id, name.to_string()));
+    }
     let taken = custom_provider::ids(current);
     let id = custom_provider::free_id(name, taken.iter().map(String::as_str))
         .ok_or("providers.custom.error.name_empty")?;
@@ -422,5 +425,24 @@ mod tests {
             Some("50x Energy")
         );
         assert_eq!(custom_provider::API, "openai-completions");
+    }
+
+    #[test]
+    fn adding_the_same_provider_again_updates_its_entry() {
+        let entry = custom_provider::entry("50x Energy", "https://api.ai.50x.energy/v1", &[]);
+        let current = custom_provider::upsert(CURRENT, "50x-energy", &entry).unwrap();
+        assert_eq!(
+            plan(
+                " 50x Energy ",
+                "https://api.ai.50x.energy/v1/",
+                "sk-1",
+                &current
+            ),
+            Ok(("50x-energy".to_string(), "50x Energy".to_string()))
+        );
+        assert_eq!(
+            plan("50x Energy", "https://other.example/v1", "sk-1", &current),
+            Ok(("50x-energy-2".to_string(), "50x Energy".to_string()))
+        );
     }
 }
