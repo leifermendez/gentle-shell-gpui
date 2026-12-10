@@ -28,6 +28,7 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::features::backend::Folder;
 use crate::features::git::{self, gh};
 use crate::shared::button::ActionButton;
 use crate::shared::language;
@@ -67,7 +68,7 @@ struct Read {
 
 /// The pane's read: the repository, its local branches, then `gh`.
 fn read(cwd: PathBuf, filter: Filter) -> Read {
-    let Some(toplevel) = git::toplevel(&cwd) else {
+    let Some(repo) = git::toplevel(&Folder::here(cwd.clone())) else {
         return Read {
             toplevel: cwd,
             github: None,
@@ -75,7 +76,8 @@ fn read(cwd: PathBuf, filter: Filter) -> Read {
             stage: Stage::NotARepository,
         };
     };
-    let remote_v = git::run(&toplevel, &["remote", "-v"]).unwrap_or_default();
+    let toplevel = repo.path().to_path_buf();
+    let remote_v = git::run(&repo, &["remote", "-v"]).unwrap_or_default();
     let remote = model::main_remote(&remote_v);
     let Some(github) = remote.as_deref().and_then(github_repo) else {
         return Read {
@@ -85,7 +87,7 @@ fn read(cwd: PathBuf, filter: Filter) -> Read {
             stage: Stage::NotOnGitHub(remote),
         };
     };
-    let branches = git::refs_snapshot(&toplevel)
+    let branches = git::refs_snapshot(&repo)
         .map(|refs| refs.branches.into_iter().map(|entry| entry.name).collect())
         .unwrap_or_default();
     let stage = match gh::run(&toplevel, &gh::args(&enabled_args())) {
@@ -727,6 +729,7 @@ impl Render for IssuesView {
 #[cfg(test)]
 mod tests {
     use super::{Filter, Stage, read, title_for};
+    use crate::features::backend::Folder;
     use crate::features::git;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -756,7 +759,7 @@ mod tests {
             &["config", "user.name", "T"][..],
             &["config", "commit.gpgsign", "false"][..],
         ] {
-            git::run(&dir, args).unwrap();
+            git::run(&Folder::here(&dir), args).unwrap();
         }
         Some(dir)
     }
@@ -793,7 +796,7 @@ mod tests {
             return;
         };
         git::run(
-            &dir,
+            &Folder::here(&dir),
             &["remote", "add", "origin", "https://gitlab.com/o/r.git"],
         )
         .unwrap();
@@ -817,7 +820,7 @@ mod tests {
         let Some(dir) = repository("github") else {
             return;
         };
-        git::run(&dir, &["remote", "add", "origin", "git@github.com:o/r.git"]).unwrap();
+        git::run(&Folder::here(&dir), &["remote", "add", "origin", "git@github.com:o/r.git"]).unwrap();
         let read = read(dir.clone(), Filter::Open);
         assert_eq!(
             read.github,

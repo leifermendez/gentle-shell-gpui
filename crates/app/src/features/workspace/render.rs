@@ -217,6 +217,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::shared::diagnostics::render("Workspace");
+        self.follow_bot_launches(window, cx);
         // Tabs opened since the last frame get their opening stamp.
         self.sync_tab_stamps();
         self.expire_tab_anchor();
@@ -241,6 +242,7 @@ impl Render for Workspace {
             tab.state.set_focused(inside);
         }
         self.sync_sidebar_cwd(cx);
+        self.sync_docked(window, cx);
         let has_files_sidebar = self.sidebar.is_some();
         let has_right_panel = self.right_sidebar_view().is_some();
         let profile = self.layout_profiles.current();
@@ -419,8 +421,11 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_show_in_pane))
             .on_action(cx.listener(Self::on_close_viewer))
             .on_action(cx.listener(Self::on_open_commit_diff))
+            .on_action(cx.listener(Self::on_open_machine_diff))
+            .on_action(cx.listener(Self::on_open_machine_file))
             .on_action(cx.listener(Self::on_ask_agent))
             .on_action(cx.listener(Self::on_open_terminal_at))
+            .on_action(cx.listener(Self::on_open_machine_terminal))
             .on_action(cx.listener(Self::on_new_terminal_tab))
             .on_action(cx.listener(Self::on_new_canvas_tab))
             .on_action(cx.listener(Self::on_close_tab))
@@ -593,7 +598,7 @@ impl Render for Workspace {
                                             this.open_empty_area_menu(event.position, window, cx);
                                         }),
                                     )
-                                    .children(self.render_workspace_chip(cx))
+                                    .child(self.render_workspace_chip(cx))
                                     // New tabs sit at the sidebar's foot (Agent,
                                     // Terminal) and on each rail workspace's +.
                                     .when(vertical_tabs, |row| {
@@ -1166,19 +1171,22 @@ pub(super) mod tests {
     use crate::features::workspaces::{SavedPane, SavedTab};
     use crate::shared::pane::{PaneKind, PaneTree};
 
-    /// A workspace drawn as its window's root, `width` px wide at `scale`
-    /// times the interface size.
+    /// The workspace view drawn as its window's root, `width` px wide at
+    /// `scale` times the interface size, with one saved workspace or none.
     pub(in crate::features::workspace) fn drawn_workspace(
         cx: &mut TestAppContext,
-        space: Space,
+        space: impl Into<Option<Space>>,
         width: f32,
         scale: f32,
     ) -> (Entity<Workspace>, VisualTestContext) {
         let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::default();
         let found = slot.clone();
-        with_workspace(cx, vec![space], 0, move |_, _, cx| {
-            *found.borrow_mut() = Some(cx.entity())
-        });
+        with_workspace(
+            cx,
+            space.into().into_iter().collect(),
+            0,
+            move |_, _, cx| *found.borrow_mut() = Some(cx.entity()),
+        );
         let workspace = slot.borrow_mut().take().unwrap();
         cx.update(|cx| {
             crate::shared::themes::init(cx);
