@@ -536,11 +536,17 @@ pub(super) struct WorkCard {
     pub(super) reading_repo: bool,
     /// The record's file, once the conversation has a session file.
     pub(super) record_path: Option<std::path::PathBuf>,
+    /// The session file of the conversation shown before the last reset:
+    /// until the backend names the new one, it is not this conversation's.
+    pub(super) stale_file: Option<std::path::PathBuf>,
     /// The record's file is being read: the search waits for it.
     pub(super) loading: bool,
     /// The record changed since it was last written; a write is running.
     pub(super) dirty: bool,
     pub(super) saving: bool,
+    /// Bumped when the record belongs to another file: an older writer
+    /// stops.
+    pub(super) save_gen: u64,
     /// Where tests keep records; the app keeps them in its data folder.
     pub(super) records_dir: Option<std::path::PathBuf>,
     /// The branch and the issue or pull request last read: another pair

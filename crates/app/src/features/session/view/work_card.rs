@@ -19,6 +19,7 @@ use gpui_kit::*;
 
 use super::todo_island::{TODO_TOP, todo_left};
 use crate::features::git;
+use crate::features::issues::model::main_remote;
 use crate::features::session::SessionView;
 use crate::shared::button::ActionButton;
 use crate::shared::{data_dir, language, ui};
@@ -81,20 +82,35 @@ impl SessionView {
     }
 
     /// Once the conversation has a session file, read the record an earlier
-    /// run kept for it, and keep what was gathered meanwhile.
+    /// run kept for it, and keep what was gathered meanwhile. After a reset
+    /// the previous conversation's file is not this one's: it waits for the
+    /// backend to name the new one.
     fn prepare_record(&mut self, cx: &mut Context<Self>) {
+        let work = &self.git.work;
         let path = self
             .session_file()
+            .filter(|file| {
+                self.backend.pending_session.is_some() || work.stale_file.as_ref() != Some(file)
+            })
             .and_then(|file| work_subjects::record_name(&file))
             .and_then(|name| Some(self.records_dir()?.join(name)));
-        if path == self.git.work.record_path {
+        if path == work.record_path {
             return;
         }
-        self.git.work.record_path = path.clone();
+        let work = &mut self.git.work;
+        // Another file is another conversation's record: start it afresh.
+        if std::mem::replace(&mut work.record_path, path.clone()).is_some() {
+            work.record = Record::default();
+            work.scanner = Default::default();
+            work.pending.clear();
+        }
+        work.save_gen += 1;
+        work.saving = false;
+        work.loading = path.is_some();
         let Some(path) = path else {
             return;
         };
-        self.git.work.loading = true;
+        work.stale_file = None;
         cx.spawn(async move |this, cx| {
             let read = path.clone();
             let stored = cx
@@ -152,7 +168,8 @@ impl SessionView {
         }
     }
 
-    /// Read the folder's GitHub repository from its `origin` remote.
+    /// Read the folder's GitHub repository from its main remote (`origin`,
+    /// else the first), as the Issues pane does.
     fn read_repo(&mut self, cx: &mut Context<Self>) {
         if self.git.work.reading_repo {
             return;
@@ -163,7 +180,8 @@ impl SessionView {
             let repo = cx
                 .background_executor()
                 .spawn(async move {
-                    git::config(&cwd, "remote.origin.url").and_then(|url| github_repo(&url))
+                    let remote_v = git::run(&cwd, &["remote", "-v"]).unwrap_or_default();
+                    main_remote(&remote_v).as_deref().and_then(github_repo)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -186,12 +204,13 @@ impl SessionView {
             return;
         }
         self.git.work.saving = true;
+        let generation = self.git.work.save_gen;
         cx.spawn(async move |this, cx| {
             loop {
                 let next = this.update(cx, |this, _| {
                     let work = &mut this.git.work;
                     // Another conversation's record: its own writer saves it.
-                    if work.record_path.as_ref() != Some(&path) {
+                    if work.save_gen != generation {
                         return None;
                     }
                     if !work.dirty {

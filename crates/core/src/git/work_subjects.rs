@@ -433,14 +433,17 @@ pub fn load(path: &Path) -> Record {
         .unwrap_or_default()
 }
 
-/// Write `record` to `path`, creating its folder; through a temporary file,
-/// so a reader never finds half of it.
+/// Write `record` to `path`, creating its folder; through a temporary file
+/// of its own, so a reader never finds half of it and two writers never
+/// share one.
 pub fn save(path: &Path, record: &Record) -> std::io::Result<()> {
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let text = serde_json::to_string(record).map_err(std::io::Error::other)?;
-    let partial = path.with_extension("json.partial");
+    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let partial = path.with_extension(format!("json.{}-{write}.partial", std::process::id()));
     std::fs::write(&partial, text)?;
     std::fs::rename(&partial, path)
 }
