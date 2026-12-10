@@ -2716,7 +2716,10 @@ impl Render for SessionView {
                                 },
                             ))
                             .children(self.render_todo_corner(cx))
-                        }),
+                        })
+                        // Bit floats over the conversation once its
+                        // extension published a state.
+                        .when(self.bit.read(cx).shown(), |d| d.child(self.bit.clone())),
                 ),
             })
             .map(|main| {

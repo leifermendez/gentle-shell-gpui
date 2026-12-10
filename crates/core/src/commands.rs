@@ -106,7 +106,7 @@ pub fn hidden(name: &str) -> bool {
     let name = name.split_whitespace().next().unwrap_or_default();
     matches!(
         name,
-        "gentle:desktop" | "gentle-ui:event" | "gentle:guide" | "gentle:panel"
+        "gentle:desktop" | "gentle-ui:event" | "gentle-bit:event" | "gentle:guide" | "gentle:panel"
     )
 }
 
@@ -565,6 +565,8 @@ mod tests {
             "gentle:panel",
             "gentle-ui:event",
             "/gentle-ui:event {\"id\":\"ui-1\"}",
+            "gentle-bit:event",
+            "/gentle-bit:event {\"op\":\"refresh\"}",
         ] {
             assert!(hidden(name), "{name}");
         }

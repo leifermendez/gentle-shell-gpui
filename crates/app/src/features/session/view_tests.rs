@@ -7741,3 +7741,111 @@ fn a_tab_without_an_issue_has_no_card(cx: &mut TestAppContext) {
     card_on(&view, cx, "main", Mention::Issue(1), None);
     assert!(!drawn(cx, "work-card"));
 }
+
+/// A `gentle-bit.state` record, or its clearing (no lines).
+fn bit_state(state: Option<Value>) -> UiRequest {
+    UiRequest {
+        id: "ui-1".into(),
+        timeout: None,
+        method: UiMethod::SetWidget {
+            key: gentle_core::bit::STATE_WIDGET.into(),
+            lines: state.map(|s| vec![s.to_string()]),
+            placement: None,
+        },
+    }
+}
+
+fn feed_bit(view: &Entity<SessionView>, cx: &mut VisualTestContext, state: Option<Value>) {
+    view.update_in(cx, |view, window, cx| {
+        view.handle_batch(vec![pi_rpc::Incoming::Ui(bit_state(state))], window, cx);
+    });
+}
+
+#[gpui::test]
+fn the_tab_keeps_bits_state_and_draws_it(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    assert!(!drawn(cx, "bit-avatar"));
+    feed_bit(
+        &view,
+        cx,
+        Some(json!({
+            "state": "waiting",
+            "summary": {"progress": "4 of 5 done", "task": "#962 model picker", "next": "Open the PR"},
+            "settings": {"model": "auto", "dailyCapUsd": 3, "refresh": "manual"},
+        })),
+    );
+    view.read_with(cx, |view, cx| {
+        let bit = view.bit.read(cx);
+        let state = bit.snapshot().expect("the tab keeps Bit's state");
+        assert_eq!(state.state, gentle_core::bit::State::Waiting);
+        assert_eq!(state.summary.as_ref().unwrap().task, "#962 model picker");
+        assert_eq!(state.settings.daily_cap_usd, 3.);
+        assert_eq!(state.settings.refresh, gentle_core::bit::Refresh::Manual);
+        // Not a status chip like other extensions' widgets.
+        assert!(
+            !view
+                .extension
+                .widgets
+                .contains_key(gentle_core::bit::STATE_WIDGET)
+        );
+    });
+    assert!(drawn(cx, "bit-avatar"));
+}
+
+#[gpui::test]
+fn a_cleared_bit_widget_hides_bit(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    feed_bit(&view, cx, Some(json!({"state": "green"})));
+    assert!(drawn(cx, "bit-avatar"));
+    feed_bit(&view, cx, None);
+    view.read_with(cx, |view, cx| {
+        assert!(view.bit.read(cx).snapshot().is_none())
+    });
+    assert!(!drawn(cx, "bit-avatar"));
+    // A line that isn't a state hides it too.
+    feed_bit(&view, cx, Some(json!({"state": "green"})));
+    feed_bit(&view, cx, Some(json!("not an object")));
+    view.read_with(cx, |view, cx| assert!(!view.bit.read(cx).shown()));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn bit_opens_once_per_wait_and_its_refresh_reaches_the_backend(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    let backend = Backend::start(&view, cx);
+    feed_bit(&view, cx, Some(json!({"state": "working"})));
+    assert!(!drawn(cx, "bit-bubble"));
+    feed_bit(&view, cx, Some(json!({"state": "waiting"})));
+    assert!(drawn(cx, "bit-bubble"), "waiting opens the bubble");
+    click(cx, "bit-refresh");
+    backend.settle(&view, cx, |read| read.iter().any(|c| c == "prompt"));
+    let prompts = |backend: &Backend| -> Vec<String> {
+        std::fs::read_to_string(&backend.log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|command| command["type"] == "prompt")
+            .map(|command| command["message"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    assert_eq!(prompts(&backend), [gentle_core::bit::refresh_command()]);
+    // Closed while waiting, a new record of the same wait keeps it closed.
+    click(cx, "bit-avatar");
+    assert!(!drawn(cx, "bit-bubble"));
+    feed_bit(&view, cx, Some(json!({"state": "waiting"})));
+    assert!(!drawn(cx, "bit-bubble"));
+    feed_bit(&view, cx, Some(json!({"state": "green"})));
+    feed_bit(&view, cx, Some(json!({"state": "waiting"})));
+    assert!(drawn(cx, "bit-bubble"), "a new wait opens it again");
+    // The gear's panel saves the settings it was opened on.
+    click(cx, "bit-gear");
+    click(cx, "bit-save");
+    backend.settle(&view, cx, |read| {
+        read.iter().filter(|c| c.as_str() == "prompt").count() == 2
+    });
+    assert_eq!(
+        prompts(&backend)[1],
+        gentle_core::bit::settings_command(&gentle_core::bit::Settings::default())
+    );
+    backend.stop(&view, cx);
+}

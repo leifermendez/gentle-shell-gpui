@@ -269,6 +269,9 @@ pub struct SessionView {
     /// The background job output on screen and its poll.
     job_output: agents::JobOutputView,
     todo: state::TodoIsland,
+    /// Bit, the summary mascot over the conversation: what its extension
+    /// last published and where it was dragged, for as long as the tab runs.
+    bit: Entity<crate::features::bit::BitMascot>,
     git: state::GitStatus,
     models: state::Models,
     usage: state::Usage,
@@ -508,6 +511,8 @@ impl SessionView {
         let live_slots = crate::shared::overlay::LiveSlots::default();
         let live_layer = cx.new(|_| crate::shared::overlay::LiveLayer::new(live_slots.clone()));
         let paths = std::sync::Arc::new(view::PathLookup::new(cwd.clone()));
+        let session = cx.entity().downgrade();
+        let bit = cx.new(|_| crate::features::bit::BitMascot::new(session));
         let mut this = Self {
             cwd,
             backend: state::Backend::new(prompt),
@@ -557,6 +562,7 @@ impl SessionView {
             _agents_ticker: Task::ready(()),
             job_output: agents::JobOutputView::default(),
             todo: state::TodoIsland::default(),
+            bit,
             git: state::GitStatus::default(),
             models: state::Models::default(),
             usage: state::Usage::default(),
