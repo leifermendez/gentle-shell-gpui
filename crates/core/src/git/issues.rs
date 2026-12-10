@@ -4,7 +4,7 @@
 //! agent tab was opened from them). The app runs `gh`; this module only
 //! reads its output.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The fields `gh issue list --json` is asked for. `comments` is left out:
 /// it carries every comment's whole body.
@@ -83,7 +83,8 @@ pub struct Issue {
 }
 
 /// A GitHub issue or pull request a message points at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "number", rename_all = "snake_case")]
 pub enum Mention {
     Issue(u64),
     PullRequest(u64),

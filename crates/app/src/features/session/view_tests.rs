@@ -7489,6 +7489,182 @@ fn an_issue_named_in_the_conversation_gets_a_card(cx: &mut TestAppContext) {
     assert!(drawn(cx, "work-card"));
 }
 
+/// The agent ran `command` in bash, and it printed `output`.
+fn ran(view: &Entity<SessionView>, cx: &mut VisualTestContext, command: &str, output: &str) {
+    view.update(cx, |view, cx| {
+        view.transcript
+            .items
+            .push(gentle_core::transcript::Item::Tool {
+                call_id: format!("call-{}", view.transcript.items.len()),
+                name: "bash".into(),
+                args: serde_json::json!({ "command": command }),
+                status: gentle_core::transcript::ToolStatus::Done,
+                output: output.into(),
+                images: Vec::new(),
+                details: Value::Null,
+                duration_ms: None,
+            });
+        cx.notify();
+    });
+}
+
+#[gpui::test]
+fn an_issue_the_agent_works_on_gets_a_card(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    card_on(&view, cx, "main", Mention::Issue(303), None);
+    say(&view, cx, "arreglá el preview de templates en mobile");
+    assert!(!drawn(cx, "work-card"));
+    ran(&view, cx, "gh issue view 303 --json number,url,title", "{}");
+    assert!(drawn(cx, "work-card"));
+}
+
+#[gpui::test]
+fn the_card_keeps_each_issue_and_pull_request_and_removes_them(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    say(&view, cx, "trabajá el issue #199");
+    ran(&view, cx, "gh pr view 202 --json number", "{}");
+    card_on(
+        &view,
+        cx,
+        "feat/199-release",
+        Mention::PullRequest(202),
+        Some(CARD_PR),
+    );
+    assert!(drawn(cx, "work-chip-issue-199"));
+    assert!(drawn(cx, "work-chip-pr-202"));
+    assert!(drawn(cx, "work-card-open-pr"), "the newest one is shown");
+    let shown = |view: &Entity<SessionView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.git.work.record.current())
+    };
+    // Its `×` removes the pull request: the card turns to the issue.
+    click(cx, "work-chip-remove-pr-202");
+    assert!(!drawn(cx, "work-chip-pr-202"));
+    assert_eq!(shown(&view, cx), Some(Mention::Issue(199)));
+    // The agent touching it again keeps it out; a new message naming it
+    // brings it back, shown.
+    ran(&view, cx, "gh pr checks 202", "");
+    assert!(!drawn(cx, "work-chip-pr-202"));
+    say(&view, cx, "volvé al PR 202");
+    assert!(drawn(cx, "work-chip-pr-202"));
+    assert_eq!(shown(&view, cx), Some(Mention::PullRequest(202)));
+    // A click on a chip shows it; the card's own `×` removes it.
+    click(cx, "work-chip-issue-199");
+    assert_eq!(shown(&view, cx), Some(Mention::Issue(199)));
+    click(cx, "work-card-remove");
+    assert!(!drawn(cx, "work-chip-issue-199"));
+    assert_eq!(shown(&view, cx), Some(Mention::PullRequest(202)));
+}
+
+#[gpui::test]
+fn the_card_remembers_its_conversation_across_runs(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!(
+        "work-cards-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let session = dir.join("2026-12-10T10-00-00_01a2.jsonl");
+    let open = |view: &Entity<SessionView>, cx: &mut VisualTestContext| {
+        view.update(cx, |view, _| {
+            view.git.work.records_dir = Some(dir.join("work-cards"));
+            view.session_file = Some(session.clone());
+        });
+        card_on(view, cx, "main", Mention::Issue(303), None);
+        ran(view, cx, "gh issue view 303", "{}");
+        ran(view, cx, "gh pr view 304", "{}");
+    };
+    let (view, vcx) = tab(cx);
+    open(&view, vcx);
+    assert!(drawn(vcx, "work-chip-issue-303"));
+    click(vcx, "work-chip-remove-issue-303");
+    let record = dir.join("work-cards/2026-12-10T10-00-00_01a2.json");
+    let text = std::fs::read_to_string(&record).expect("the record is written");
+    assert!(
+        text.contains(r#""removed":[{"mention":{"kind":"issue","number":303}"#),
+        "{text}"
+    );
+    // The same conversation in another run: the issue stays removed.
+    let (view, vcx) = tab(cx);
+    open(&view, vcx);
+    assert!(drawn(vcx, "work-chip-pr-304"));
+    assert!(!drawn(vcx, "work-chip-issue-303"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn a_new_conversation_does_not_take_the_previous_record(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!(
+        "work-cards-new-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let (view, cx) = tab(cx);
+    view.update(cx, |view, _| {
+        view.git.work.records_dir = Some(dir.join("work-cards"));
+        view.session_file = Some(dir.join("a.jsonl"));
+    });
+    card_on(&view, cx, "main", Mention::Issue(303), None);
+    ran(&view, cx, "gh issue view 303", "{}");
+    assert!(drawn(cx, "work-chip-issue-303"));
+    // `/new` answered: the conversation resets, and its session file comes
+    // later, with `get_state`.
+    view.update(cx, |view, cx| {
+        view.reset_conversation();
+        cx.notify();
+    });
+    assert!(!drawn(cx, "work-chip-issue-303"));
+    view.update(cx, |view, cx| {
+        view.session_file = Some(dir.join("b.jsonl"));
+        cx.notify();
+    });
+    assert!(!drawn(cx, "work-chip-issue-303"));
+    assert!(!dir.join("work-cards/b.json").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn reopening_the_shown_conversation_keeps_its_record(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!(
+        "work-cards-reopen-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let a = dir.join("a.jsonl");
+    let (view, cx) = tab(cx);
+    view.update(cx, |view, _| {
+        view.git.work.records_dir = Some(dir.join("work-cards"));
+        view.session_file = Some(a.clone());
+    });
+    card_on(&view, cx, "main", Mention::Issue(303), None);
+    ran(&view, cx, "gh issue view 303", "{}");
+    ran(&view, cx, "gh pr view 304", "{}");
+    assert!(drawn(cx, "work-chip-issue-303"));
+    click(cx, "work-chip-remove-issue-303");
+    // `switch_session` to the conversation already shown answered.
+    view.update(cx, |view, cx| {
+        view.reset_conversation();
+        view.session_file = Some(a.clone());
+        view.git.work.stale_file = None;
+        cx.notify();
+    });
+    ran(&view, cx, "gh issue view 303", "{}");
+    ran(&view, cx, "gh pr view 304", "{}");
+    assert!(drawn(cx, "work-chip-pr-304"));
+    assert!(
+        !drawn(cx, "work-chip-issue-303"),
+        "the removed issue stays out"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn say(view: &Entity<SessionView>, cx: &mut VisualTestContext, text: &str) {
     view.update(cx, |view, cx| {
         view.transcript

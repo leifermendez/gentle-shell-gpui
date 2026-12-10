@@ -2473,6 +2473,7 @@
   "issues.tab.pull_request": "PR #",
   "issues.card.show": "Desplegar la tarjeta",
   "issues.card.hide": "Contraer la tarjeta",
+  "issues.card.remove": "Quitar de esta conversación",
   "issues.card.issue": "Issue",
   "issues.card.pr": "PR",
   "issues.card.badge.no_pr": "Sin PR",

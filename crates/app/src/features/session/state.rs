@@ -514,14 +514,41 @@ pub(super) struct GitStatus {
     pub(super) work: WorkCard,
 }
 
-/// What the floating card knows about the issue the tab follows and its
-/// branch, as `gh` and `git` last answered.
+/// What the floating card knows about the issues and pull requests the
+/// conversation works on, and about the one it shows, as `gh` and `git` last
+/// answered.
 #[derive(Default)]
 pub(super) struct WorkCard {
-    /// The GitHub issue an agent prompt opened this tab from: the card
-    /// follows it unless the conversation names another issue or pull
-    /// request.
+    /// The GitHub issue an agent prompt opened this tab from: it joins the
+    /// conversation's record once.
     pub(super) opened_from_issue: Option<u64>,
+    /// The conversation's issues and pull requests, the removed ones and the
+    /// one shown.
+    pub(super) record: gentle_core::git::work_subjects::Record,
+    /// Where the search of the conversation's items stopped.
+    pub(super) scanner: gentle_core::git::work_subjects::Scanner,
+    /// What the search found that names a repository (a link, a `--repo`),
+    /// waiting for the folder's own to be read.
+    pub(super) pending: Vec<gentle_core::git::work_subjects::Seen>,
+    /// The folder's GitHub `(owner, repository)` once read; `Some(None)`
+    /// when it has none.
+    pub(super) repo: Option<Option<(String, String)>>,
+    pub(super) reading_repo: bool,
+    /// The record's file, once the conversation has a session file.
+    pub(super) record_path: Option<std::path::PathBuf>,
+    /// The session file of the conversation shown before the last reset:
+    /// until the backend names the new one, it is not this conversation's.
+    pub(super) stale_file: Option<std::path::PathBuf>,
+    /// The record's file is being read: the search waits for it.
+    pub(super) loading: bool,
+    /// The record changed since it was last written; a write is running.
+    pub(super) dirty: bool,
+    pub(super) saving: bool,
+    /// Bumped when the record belongs to another file: an older writer
+    /// stops.
+    pub(super) save_gen: u64,
+    /// Where tests keep records; the app keeps them in its data folder.
+    pub(super) records_dir: Option<std::path::PathBuf>,
     /// The branch and the issue or pull request last read: another pair
     /// reads again.
     pub(super) read_for: Option<(String, gentle_core::git::issues::Mention)>,
@@ -532,11 +559,8 @@ pub(super) struct WorkCard {
     /// Commits the branch holds over the default branch, while it has no
     /// pull request.
     pub(super) commits_ahead: usize,
-    /// The card shows only its header row.
+    /// The card shows only its chips and header row.
     pub(super) folded: bool,
-    /// How many transcript items were searched for an issue or pull request
-    /// mention, and the latest one found: only new items are searched again.
-    pub(super) mention: (usize, Option<gentle_core::git::issues::Mention>),
     /// A timed read is waiting for pending checks.
     pub(super) polling: bool,
 }

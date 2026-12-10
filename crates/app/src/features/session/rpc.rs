@@ -934,6 +934,9 @@ impl SessionView {
                 this.backend.startup.state_answered(first_record);
                 this.apply_state(&state);
                 this.session_file = state["sessionFile"].as_str().map(PathBuf::from);
+                // The backend named this conversation's file, even if it is
+                // the one shown before the last reset.
+                this.git.work.stale_file = None;
             }
         });
         self.refresh_models(cx);
@@ -1321,6 +1324,7 @@ impl SessionView {
             if switched {
                 this.reset_conversation();
                 this.session_file = Some(path);
+                this.git.work.stale_file = None;
                 this.reset_desktop_channel();
                 this.refresh_state(cx);
             } else {
