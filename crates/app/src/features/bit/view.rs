@@ -10,7 +10,7 @@
 
 use gentle_core::bit::{self, Age, Area, FormError, Position, Refresh, Snapshot, State};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -30,7 +30,8 @@ const BUBBLE_H: f32 = 240.;
 /// Below this the bubble doesn't open: only the avatar and its dot show.
 const BUBBLE_MIN: f32 = 200.;
 const PANEL_W: f32 = 440.;
-const PANEL_H: f32 = 470.;
+/// With the behavior field; a shorter conversation scrolls the panel's body.
+const PANEL_H: f32 = 620.;
 
 /// What a drag of the avatar carries.
 #[derive(Clone)]
@@ -607,6 +608,79 @@ impl BitMascot {
         let error = form.error.map(|error| match error {
             FormError::Cap => language::text(cx, "bit.panel.cap_error"),
             FormError::NoModel => language::text(cx, "bit.panel.model_error"),
+            FormError::Behavior => language::text(cx, "bit.panel.behavior_error")
+                .replace("{max}", &bit::BEHAVIOR_MAX_CHARS.to_string()),
+        });
+        let too_long = self.behavior_too_long(cx);
+        let behavior = form.behavior.as_ref().map(|field| {
+            let counter = format!(
+                "{} / {}",
+                bit::behavior_chars(&field.read(cx).value()),
+                bit::BEHAVIOR_MAX_CHARS
+            );
+            let tone = if too_long { ui::danger() } else { ui::muted() };
+            v_flex()
+                .w_full()
+                .gap_1p5()
+                .child(div().h(rems(4. / 16.)))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(ui::section_label(language::text(cx, "bit.panel.behavior"))),
+                        )
+                        .child(
+                            ActionButton::new("bit-behavior-reset")
+                                .ghost()
+                                .xsmall()
+                                .label(language::text(cx, "bit.panel.behavior_reset"))
+                                .debug_selector(|| "bit-behavior-reset".into())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.reset_behavior(window, cx)
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("bit-behavior")
+                        .debug_selector(|| "bit-behavior".into())
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(ui::well())
+                        .border_1()
+                        .border_color(if too_long { ui::danger() } else { ui::input() })
+                        .text_size(rems(12.5 / 16.))
+                        .child(Textarea::new(field).appearance(false).small()),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(ui::muted())
+                                .child(language::text(cx, "bit.panel.behavior_hint")),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_family(ui::mono())
+                                .text_xs()
+                                .text_color(tone)
+                                .child(counter),
+                        ),
+                )
         });
         let settings = v_flex()
             .w_full()
@@ -628,6 +702,7 @@ impl BitMascot {
                             .child(Input::new(&form.cap).appearance(false).small()),
                     ),
             )
+            .children(behavior)
             .children(
                 error
                     .or_else(|| self.note.clone())
@@ -677,6 +752,7 @@ impl BitMascot {
                             .small()
                             .label(language::text(cx, "bit.panel.save"))
                             .loading(self.saving)
+                            .disabled(too_long)
                             .debug_selector(|| "bit-save".into())
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     ),

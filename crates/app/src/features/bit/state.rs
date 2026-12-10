@@ -1,7 +1,7 @@
 //! LAYER: Application
 //! BigO: O(n) score:3
 //! keywords: [BitMascot, Form, RunExtensionCommand]
-//! GOAL: Hold one tab's Bit state and send its refresh and settings commands.
+//! GOAL: Hold one tab's Bit state and send its refresh, settings and behavior commands.
 //! What one tab's Bit holds while the app runs: the last state its
 //! extension published, where the avatar was dragged, whether the bubble or
 //! the settings panel is open, and the panel's form. Actions go to the tab's
@@ -12,10 +12,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gentle_core::bit::{self, FormError, Position, Refresh, Snapshot, State};
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::*;
 
 use crate::features::session::SessionView;
+use crate::shared::language;
 
 /// Where the avatar starts, px from the conversation's top-left corner.
 pub(super) const DEFAULT_POS: Position = Position {
@@ -54,8 +55,10 @@ pub(super) struct Form {
     pub model: Option<String>,
     pub refresh: Refresh,
     pub cap: Entity<InputState>,
+    /// The behavior prompt; `None` when the extension predates it.
+    pub behavior: Option<Entity<TextareaState>>,
     pub error: Option<FormError>,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl BitMascot {
@@ -84,6 +87,38 @@ impl BitMascot {
     /// Whether Bit shows at all: its extension published a state.
     pub fn shown(&self) -> bool {
         self.snapshot.is_some()
+    }
+
+    /// Whether the settings panel is open.
+    #[cfg(all(test, unix))]
+    pub fn panel_open(&self) -> bool {
+        self.panel.is_some()
+    }
+
+    /// The panel's behavior field, if it shows one.
+    #[cfg(all(test, unix))]
+    pub fn behavior_text(&self, cx: &App) -> Option<String> {
+        let field = self.panel.as_ref()?.behavior.as_ref()?;
+        Some(field.read(cx).value().to_string())
+    }
+
+    /// Replaces the behavior field's text, as typing would.
+    #[cfg(all(test, unix))]
+    pub fn set_behavior_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(field) = self.panel.as_ref().and_then(|f| f.behavior.clone()) {
+            field.update(cx, |field, cx| {
+                field.set_value(text.to_string(), window, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    /// The behavior field holds more than the extension takes.
+    pub(super) fn behavior_too_long(&self, cx: &App) -> bool {
+        self.panel
+            .as_ref()
+            .and_then(|f| f.behavior.as_ref())
+            .is_some_and(|field| !bit::valid_behavior(&field.read(cx).value()))
     }
 
     /// A record of the `gentle-bit.state` widget: its first line, or none
@@ -186,15 +221,53 @@ impl BitMascot {
             }
             _ => {}
         });
+        let mut subscriptions = vec![subscription];
+        let behavior = snapshot.behavior.as_ref().map(|behavior| {
+            let field = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(4, 8)
+                    .placeholder(language::text(cx, "bit.panel.behavior_placeholder"))
+                    .default_value(behavior.current().to_string())
+            });
+            subscriptions.push(cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    if let Some(form) = &mut this.panel {
+                        form.error = None;
+                    }
+                    cx.notify();
+                }
+            }));
+            field
+        });
         self.panel = Some(Form {
             auto,
             model,
             refresh: settings.refresh,
             cap,
+            behavior,
             error: None,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         });
         self.open = false;
+        cx.notify();
+    }
+
+    /// Refills the behavior field with Bit's own prompt.
+    pub(super) fn reset_behavior(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(default) = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.behavior.as_ref())
+            .map(|b| b.default_prompt.clone())
+        else {
+            return;
+        };
+        if let Some(form) = &mut self.panel {
+            if let Some(field) = &form.behavior {
+                field.update(cx, |field, cx| field.set_value(default, window, cx));
+            }
+            form.error = None;
+        }
         cx.notify();
     }
 
@@ -227,7 +300,8 @@ impl BitMascot {
         cx.notify();
     }
 
-    /// Sends the form's settings, or says why it can't.
+    /// Sends the form's settings, then its behavior prompt when it changed,
+    /// or says why it can't.
     pub(super) fn save(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             return;
@@ -236,25 +310,55 @@ impl BitMascot {
             return;
         };
         let cap = form.cap.read(cx).value();
-        let settings =
-            match bit::settings_from_form(form.auto, form.model.as_deref(), form.refresh, &cap) {
-                Ok(settings) => settings,
-                Err(error) => {
-                    form.error = Some(error);
-                    cx.notify();
-                    return;
-                }
-            };
+        let stored = self.snapshot.as_ref().and_then(|s| s.behavior.as_ref());
+        let checked = bit::settings_from_form(form.auto, form.model.as_deref(), form.refresh, &cap)
+            .and_then(|settings| {
+                let prompt = match (&form.behavior, stored) {
+                    (Some(field), Some(stored)) => {
+                        bit::behavior_change(&field.read(cx).value(), stored)?
+                    }
+                    _ => None,
+                };
+                Ok((settings, prompt))
+            });
+        let (settings, prompt) = match checked {
+            Ok(checked) => checked,
+            Err(error) => {
+                form.error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
         self.saving = true;
         self.note = None;
-        self.send(bit::settings_command(&settings), cx, |this, result, _| {
-            this.saving = false;
-            match result {
-                Ok(()) => this.panel = None,
-                Err(error) => this.note = Some(error),
-            }
-        });
+        self.send(
+            bit::settings_command(&settings),
+            cx,
+            |this, result, cx| match (result, prompt) {
+                (Ok(()), Some(prompt)) => {
+                    // The session is still handling the settings' answer.
+                    let this = cx.entity().downgrade();
+                    cx.defer(move |cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.send(bit::prompt_command(&prompt), cx, |this, result, _| {
+                                this.saved(result)
+                            });
+                        });
+                    });
+                }
+                (result, _) => this.saved(result),
+            },
+        );
         cx.notify();
+    }
+
+    /// The save's last command came back: close the panel, or say why not.
+    fn saved(&mut self, result: Result<(), String>) {
+        self.saving = false;
+        match result {
+            Ok(()) => self.panel = None,
+            Err(error) => self.note = Some(error),
+        }
     }
 
     /// Runs `text` on the tab's backend; `after` gets its outcome.
