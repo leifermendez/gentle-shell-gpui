@@ -39,11 +39,10 @@ impl SessionView {
     }
 
     /// What this tab follows: the latest issue or pull request the
-    /// conversation names, else the issue it was opened from, else the one
-    /// its branch names.
+    /// conversation names, else the issue it was opened from.
     fn tab_subject(&self) -> Option<Mention> {
         let work = &self.git.work;
-        pull_request::tab_subject(work.mention.1, work.opened_from_issue, self.tab_branch())
+        pull_request::tab_subject(work.mention.1, work.opened_from_issue)
     }
 
     /// The issue the card shows: the one it follows, or the one its pull

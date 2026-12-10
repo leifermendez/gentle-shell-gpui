@@ -366,18 +366,10 @@ pub fn stages(track: &Track) -> Vec<(Stage, Status)> {
 }
 
 /// What an agent tab follows: the latest issue or pull request its
-/// conversation names, else the issue it was opened from, else the first one
-/// its branch name points at.
-pub fn tab_subject(
-    mentioned: Option<Mention>,
-    opened_from: Option<u64>,
-    branch: Option<&str>,
-) -> Option<Mention> {
-    mentioned.or_else(|| {
-        opened_from
-            .or_else(|| branch.and_then(|branch| branch_issue_numbers(branch).first().copied()))
-            .map(Mention::Issue)
-    })
+/// conversation names, else the issue it was opened from. The branch alone
+/// follows nothing: a new conversation on an issue's branch has no card.
+pub fn tab_subject(mentioned: Option<Mention>, opened_from: Option<u64>) -> Option<Mention> {
+    mentioned.or(opened_from.map(Mention::Issue))
 }
 
 /// Whether `branch` is the branch of `issue`: its name points at it.
@@ -693,19 +685,14 @@ mod tests {
     #[test]
     fn the_conversation_decides_what_the_tab_follows() {
         use Mention::*;
-        let branch = Some("feat/199-x");
         assert_eq!(
-            tab_subject(Some(PullRequest(5)), Some(7), branch),
+            tab_subject(Some(PullRequest(5)), Some(7)),
             Some(PullRequest(5))
         );
-        assert_eq!(
-            tab_subject(Some(Issue(208)), Some(7), branch),
-            Some(Issue(208))
-        );
-        assert_eq!(tab_subject(None, Some(7), branch), Some(Issue(7)));
-        assert_eq!(tab_subject(None, None, branch), Some(Issue(199)));
-        assert_eq!(tab_subject(None, None, Some("main")), None);
-        assert_eq!(tab_subject(None, None, None), None);
+        assert_eq!(tab_subject(Some(Issue(208)), Some(7)), Some(Issue(208)));
+        assert_eq!(tab_subject(None, Some(7)), Some(Issue(7)));
+        // A new conversation names nothing: the branch alone follows nothing.
+        assert_eq!(tab_subject(None, None), None);
         assert!(on_issue_branch("feat/199-x", 199));
         assert!(!on_issue_branch("feat/199-x", 208));
     }

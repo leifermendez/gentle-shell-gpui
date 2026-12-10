@@ -7448,6 +7448,7 @@ const CARD_PR: &str = r#"{"number": 202, "title": "feat: release automation", "s
 fn the_issue_card_unfolds_and_its_header_folds_it(cx: &mut TestAppContext) {
     let (view, cx) = tab(cx);
     card_on(&view, cx, "feat/199-release", Mention::Issue(199), None);
+    say(&view, cx, "trabajá el issue #199");
     assert!(drawn(cx, "work-card"));
     // No pull request yet: the card offers to open one.
     assert!(drawn(cx, "work-card-create-pr"));
@@ -7469,6 +7470,7 @@ fn the_issue_card_follows_the_pull_request(cx: &mut TestAppContext) {
         Mention::Issue(199),
         Some(CARD_PR),
     );
+    say(&view, cx, "trabajá el issue #199");
     assert!(drawn(cx, "work-card-open-pr"));
     assert!(drawn(cx, "work-card-view-ci"));
     assert!(!drawn(cx, "work-card-create-pr"));
@@ -7546,6 +7548,15 @@ fn the_latest_issue_named_beats_the_branch_and_older_ones(cx: &mut TestAppContex
             Some(("feat/199-release".into(), Mention::Issue(208)))
         );
     });
+}
+
+#[gpui::test]
+fn a_new_conversation_on_an_issue_branch_has_no_card(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    card_on(&view, cx, "feat/199-release", Mention::Issue(199), None);
+    assert!(!drawn(cx, "work-card"));
+    say(&view, cx, "hola, arreglá el login");
+    assert!(!drawn(cx, "work-card"));
 }
 
 #[gpui::test]
