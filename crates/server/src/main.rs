@@ -28,10 +28,17 @@
 //! gentle-shell-server version
 //! ```
 
+mod activations;
+mod assignments;
+mod bots;
 mod bridge;
+mod engram;
+mod exec;
+mod files;
 mod host;
 mod hub;
 mod local;
+mod login;
 mod notify;
 mod pairing;
 mod paths;
@@ -41,6 +48,8 @@ mod rpc;
 mod saved;
 mod service;
 mod tailnet;
+#[cfg(unix)]
+mod terminal;
 mod web;
 
 use std::process::ExitCode;

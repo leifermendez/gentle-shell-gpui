@@ -18,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::todo_island::{TODO_TOP, todo_left};
+use crate::features::backend::Folder;
 use crate::features::git;
 use crate::features::issues::model::main_remote;
 use crate::features::session::SessionView;
@@ -182,7 +183,8 @@ impl SessionView {
             let repo = cx
                 .background_executor()
                 .spawn(async move {
-                    let remote_v = git::run(&cwd, &["remote", "-v"]).unwrap_or_default();
+                    let folder = Folder::here(cwd);
+                    let remote_v = git::run(&folder, &["remote", "-v"]).unwrap_or_default();
                     main_remote(&remote_v).as_deref().and_then(github_repo)
                 })
                 .await;
@@ -304,7 +306,7 @@ impl SessionView {
                     let (issue, pull_request) = read_subject(&cwd, &branch, subject);
                     let ahead = match (&pull_request, subject) {
                         (None, Mention::Issue(n)) if pull_request::on_issue_branch(&branch, n) => {
-                            git::commits_ahead(&cwd)
+                            git::commits_ahead(&Folder::here(cwd.clone()))
                         }
                         _ => 0,
                     };

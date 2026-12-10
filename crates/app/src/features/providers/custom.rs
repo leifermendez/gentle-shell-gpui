@@ -212,7 +212,10 @@ impl ProvidersView {
             cx.notify();
             return;
         };
-        if let Err(error) = helper.login(&id, false) {
+        if let Err(error) = helper.request(&pi_rpc::LoginRequest::Login {
+            provider: id.clone(),
+            oauth: false,
+        }) {
             if let Some(custom) = &mut self.custom {
                 custom.problem = Some(error.to_string());
             }
@@ -240,7 +243,9 @@ impl ProvidersView {
         let (Some(key), Some(helper)) = (self.custom_key.take(), &self.helper) else {
             return false;
         };
-        helper.answer(id, &key).is_ok()
+        helper
+            .request(&pi_rpc::LoginRequest::Answer { id, value: key })
+            .is_ok()
     }
 
     pub(super) fn render_custom(&mut self, cx: &mut Context<Self>) -> AnyElement {
