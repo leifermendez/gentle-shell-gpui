@@ -46,7 +46,7 @@ User request, verbatim:
 - [x] T10 — S6.1, S6.3, S6.4 core: `gentle_core::git::work_subjects` (signals from the transcript, repo filter, the persisted record and its merge) — inline — 15 unit tests written with the code (no RED at this level); a throwaway run over the 15 local sessions with `gh` commands found subjects in all 15 (before: 5); core 879 passed, clippy clean
 - [x] T11 — S6.1, S6.2 app: the card keeps the array, chips with `×`, the selected one's card, the record read and written under `<data>/bbc-shell/work-cards/` — inline — view test RED (agent's `gh issue view 303` drew no card) / GREEN; 3 new view tests; app 1325 passed, 1 failed (`platform::desktop_entry::tests::edited_launcher_refuses_install_and_remove_without_touching_icon`, outside this change), clippy clean. Risk: item 4 (the record's async single-writer save loop) — commit `34e6046`
 - [x] T12 — S6.1 verifier corrections: a new conversation no longer takes the previous record, the reopened shown conversation keeps its record, one save per generation, unique temp files, repo from `main_remote` — inline — 2 view tests RED / GREEN (`a_new_conversation_does_not_take_the_previous_record`, `reopening_the_shown_conversation_keeps_its_record`); app 1327 passed, 1 failed (the same `desktop_entry` test, outside this change); clippy clean — commit `1914108`
-- [ ] T5 — full tests, rebuild and reinstall BBC Shell — inline
+- [x] T5 — full tests, rebuild and reinstall BBC Shell — inline — app 1327 passed, 1 failed (`desktop_entry`, outside this change), core 879, clippy clean; `packaging/macos/bundle.sh aarch64-apple-darwin 0.1.35` from `1914108`, installed to `~/Applications/BBC Shell.app`, `codesign --verify --deep` ok
 
 ## Log
 
