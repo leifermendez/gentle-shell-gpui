@@ -90,20 +90,20 @@ impl BitMascot {
     }
 
     /// Whether the settings panel is open.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn panel_open(&self) -> bool {
         self.panel.is_some()
     }
 
     /// The panel's behavior field, if it shows one.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn behavior_text(&self, cx: &App) -> Option<String> {
         let field = self.panel.as_ref()?.behavior.as_ref()?;
         Some(field.read(cx).value().to_string())
     }
 
     /// Replaces the behavior field's text, as typing would.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn set_behavior_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(field) = self.panel.as_ref().and_then(|f| f.behavior.clone()) {
             field.update(cx, |field, cx| {
