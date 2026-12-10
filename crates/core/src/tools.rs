@@ -14,24 +14,42 @@ pub struct ToolSummary {
 /// BBC card (`BBC triage-question`), also inside `cd … &&`, loops and pipes.
 pub const BBC_CLI: &str = "@bbcsoftwarefactory";
 
-/// The BBC CLI subcommand a command runs: the word after the package, empty
-/// for a flag (`--help`); `None` when the command does not mention it.
+/// The BBC CLI subcommand a command runs: the word after the package or the
+/// `bbc` binary, empty for a flag (`--help`); `None` when the command runs
+/// neither. `bbc` counts only as a whole word, so paths like `bbc-gentle-shell`
+/// stay plain Bash.
 pub fn bbc_subcommand(command: &str) -> Option<String> {
-    let at = command.find(BBC_CLI)?;
-    let next = command[at..]
-        .split_whitespace()
-        .nth(1)
-        .unwrap_or_default()
-        .trim_end_matches([';', '&', '|', ')', '"', '\'']);
-    let word = next.starts_with(|c: char| c.is_ascii_lowercase())
-        && next
+    if let Some(at) = command.find(BBC_CLI) {
+        let next = command[at..].split_whitespace().nth(1);
+        return Some(cli_word(next.unwrap_or_default()).unwrap_or_default());
+    }
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let runs = |w: &&str| {
+        w.trim_start_matches('(')
+            .trim_end_matches(SHELL_PUNCTUATION)
+            .rsplit('/')
+            .next()
+            == Some("bbc")
+    };
+    let mut found = false;
+    for (i, _) in words.iter().enumerate().filter(|(_, w)| runs(w)) {
+        found = true;
+        if let Some(sub) = words.get(i + 1).and_then(|w| cli_word(w)) {
+            return Some(sub);
+        }
+    }
+    found.then(String::new)
+}
+
+const SHELL_PUNCTUATION: [char; 6] = [';', '&', '|', ')', '"', '\''];
+
+fn cli_word(token: &str) -> Option<String> {
+    let token = token.trim_end_matches(SHELL_PUNCTUATION);
+    let word = token.starts_with(|c: char| c.is_ascii_lowercase())
+        && token
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    Some(if word {
-        next.to_string()
-    } else {
-        String::new()
-    })
+    word.then(|| token.to_string())
 }
 
 /// What a BBC CLI call answered, in one line: its JSON's verdict, lane or
@@ -287,6 +305,31 @@ mod tests {
             &Value::Null,
         );
         assert_eq!((s.title.as_str(), s.subject.as_str()), ("BBC", "recap"));
+    }
+
+    #[test]
+    fn a_command_that_runs_bbc_is_a_bbc_card() {
+        let bbc = |command: &str| summarize("bash", &json!({ "command": command }), &Value::Null);
+        let s = bbc("cd /w/builderbot-cloud && bbc recap --lang es 2>&1 | tail -120");
+        assert_eq!((s.title.as_str(), s.subject.as_str()), ("BBC", "recap"));
+        assert_eq!(bbc("bbc pipeline trace --pr 991").subject, "pipeline");
+        assert_eq!(bbc("(which bbc && bbc version) ; echo").subject, "version");
+        assert_eq!(bbc("~/.npm/bin/bbc daily --json").subject, "daily");
+        assert_eq!(bbc("bbc --help").subject, "cli");
+    }
+
+    #[test]
+    fn a_path_or_word_that_only_contains_bbc_keeps_its_bash_card() {
+        for command in [
+            "cd ~/Project/bbc-gentle-shell && npm test",
+            "cd /tmp/bbcchunks && ls",
+            "echo bbc-cli",
+            "rg -n bbcsoftware src",
+        ] {
+            assert_eq!(bbc_subcommand(command), None, "{command}");
+            let s = summarize("bash", &json!({ "command": command }), &Value::Null);
+            assert_eq!(s.title, "Bash", "{command}");
+        }
     }
 
     #[test]
