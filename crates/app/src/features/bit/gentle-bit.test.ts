@@ -9,6 +9,7 @@ import gentleBit, {
 	BIT_PROMPT_MAX_CHARS,
 	BIT_PROMPT_SCHEMA,
 	BIT_IDLE_MS,
+	BIT_MAX_TOKENS,
 	BIT_PUBLISH_MS,
 	BIT_STATE_WIDGET,
 	BIT_EVENT_COMMAND,
@@ -18,6 +19,7 @@ import gentleBit, {
 	BIT_THROTTLE_MS,
 	DEFAULT_BIT_SUMMARY_SETTINGS,
 	bitProviders,
+	bitRegistryCall,
 	bitState,
 	bitSummaryPrompt,
 	bitSystemPrompt,
@@ -860,4 +862,29 @@ test("#12: an invalid prompt command is a silent no-op", async () => {
 	assert.deepEqual(readdirSync(h.home), []);
 	assert.deepEqual(h.notified, []);
 	assert.equal(h.states().length, 1);
+});
+
+test("#20: BIT_MAX_TOKENS leaves room for reasoning models to think before emitting JSON", () => {
+	assert.ok(BIT_MAX_TOKENS >= 2048, `expected >= 2048, got ${BIT_MAX_TOKENS}`);
+});
+
+test("#20: bitRegistryCall explains when a model hits maxTokens before emitting text", async () => {
+	const call = bitRegistryCall(() => ({
+		getAvailable: () => [{ provider: "50x-energy", id: "zai-org/GLM-5.3", name: "GLM-5.3" } as never],
+		streamSimple: () => ({
+			result: async () => ({
+				stopReason: "length",
+				content: [{ type: "thinking", thinking: "pondering..." }],
+				usage: { cost: { total: 0 } },
+			}),
+		}) as never,
+	}));
+	await assert.rejects(
+		() => call(
+			{ id: "50x-energy/zai-org/GLM-5.3", provider: "50x-energy", providerName: "50x-energy", model: "zai-org/GLM-5.3", name: "GLM-5.3", costPerMillion: null, latencyMs: null },
+			{ systemPrompt: "s", prompt: "p" },
+			new AbortController().signal,
+		),
+		/maxTokens before emitting text/,
+	);
 });

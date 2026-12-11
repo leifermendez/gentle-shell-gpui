@@ -22,8 +22,8 @@ export const BIT_PUBLISH_MS = 250;
 export const BIT_THROTTLE_MS = 30_000;
 export const BIT_IDLE_MS = 15 * 60_000;
 export const BIT_CALL_TIMEOUT_MS = 20_000;
-/** About 900 tokens per summary, its bounded input included. */
-export const BIT_MAX_TOKENS = 300;
+/** Leaves room for reasoning models to think before emitting the short JSON reply. */
+export const BIT_MAX_TOKENS = 2048;
 /** The tail of the last reply Bit reads. */
 const BIT_REPLY_TEXT = 1500;
 /** Bash commands remembered between a call's start and end, for the error line. */
@@ -824,6 +824,9 @@ export function bitRegistryCall(registry: () => Pick<ModelRegistry, "getAvailabl
 		const message: AssistantMessage = await target.streamSimple(model, request, { maxTokens: BIT_MAX_TOKENS, reasoning: "minimal", maxRetries: 0, signal }).result();
 		if (message.stopReason === "error" || message.stopReason === "aborted") throw new Error(message.errorMessage || message.stopReason);
 		const text = message.content.filter((part) => part.type === "text").map((part) => (part as { text: string }).text).join("");
+		if (text.trim().length === 0 && message.stopReason === "length") {
+			throw new Error("The model hit maxTokens before emitting text");
+		}
 		const cost = message.usage?.cost?.total;
 		return { text, costUsd: typeof cost === "number" && Number.isFinite(cost) ? cost : 0 };
 	};
