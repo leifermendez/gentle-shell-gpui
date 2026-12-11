@@ -8,7 +8,7 @@
 //! (model · latency · cost); and the "Configure Bit" panel. Sizes are the
 //! mockups' at 100 % interface size; the dragged position stays in pixels.
 
-use gentle_core::bit::{self, Age, Area, FormError, Position, Refresh, Snapshot, State};
+use gentle_core::bit::{self, Age, Area, FormError, Position, Reasoning, Refresh, Snapshot, State};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -126,6 +126,15 @@ fn refresh_text(refresh: Refresh, cx: &App) -> String {
         Refresh::Todos => language::text(cx, "bit.panel.refresh.todos"),
         Refresh::TodosAndCommands => language::text(cx, "bit.panel.refresh.todos_and_commands"),
         Refresh::Manual => language::text(cx, "bit.panel.refresh.manual"),
+    }
+}
+
+fn reasoning_text(reasoning: Reasoning, cx: &App) -> String {
+    match reasoning {
+        Reasoning::Minimal => language::text(cx, "bit.panel.reasoning.minimal"),
+        Reasoning::Low => language::text(cx, "bit.panel.reasoning.low"),
+        Reasoning::Medium => language::text(cx, "bit.panel.reasoning.medium"),
+        Reasoning::High => language::text(cx, "bit.panel.reasoning.high"),
     }
 }
 
@@ -654,6 +663,22 @@ impl BitMascot {
         let refresh = ui::segmented("bit-refresh-mode", &labels, current, move |index, _, cx| {
             let _ = weak.update(cx, |this, cx| this.pick_refresh(Refresh::ALL[*index], cx));
         });
+        let reasoning_labels: Vec<String> = Reasoning::ALL
+            .iter()
+            .map(|r| reasoning_text(*r, cx))
+            .collect();
+        let reasoning_current = Reasoning::ALL.iter().position(|r| *r == form.reasoning);
+        let weak = cx.entity().downgrade();
+        let reasoning = ui::segmented(
+            "bit-reasoning-level",
+            &reasoning_labels,
+            reasoning_current,
+            move |index, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.pick_reasoning(Reasoning::ALL[*index], cx)
+                });
+            },
+        );
         let error = form.error.map(|error| match error {
             FormError::Cap => language::text(cx, "bit.panel.cap_error"),
             FormError::NoModel => language::text(cx, "bit.panel.model_error"),
@@ -739,6 +764,9 @@ impl BitMascot {
             .pb_3()
             .child(ui::section_label(language::text(cx, "bit.panel.refresh")))
             .child(refresh)
+            .child(div().h(rems(4. / 16.)))
+            .child(ui::section_label(language::text(cx, "bit.panel.reasoning")))
+            .child(reasoning)
             .child(div().h(rems(4. / 16.)))
             .child(ui::section_label(language::text(cx, "bit.panel.cap")))
             .child(

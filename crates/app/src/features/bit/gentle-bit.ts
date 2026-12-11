@@ -120,6 +120,8 @@ export const BIT_SUMMARY_SCHEMA = "gentle-pi.bit-summary/v1";
 export const BIT_SUMMARY_USAGE_SCHEMA = "gentle-pi.bit-summary-usage/v1";
 export const BIT_REFRESH_MODES = ["todos", "todos_and_commands", "manual"] as const;
 export type BitRefreshMode = (typeof BIT_REFRESH_MODES)[number];
+export const BIT_REASONING_LEVELS = ["minimal", "low", "medium", "high"] as const;
+export type BitReasoningLevel = (typeof BIT_REASONING_LEVELS)[number];
 export const BIT_MAX_DAILY_CAP_USD = 100;
 /** Calls averaged into a model's latency, and models remembered. */
 export const BIT_LATENCY_SAMPLES = 5;
@@ -132,8 +134,9 @@ export interface BitSummarySettings {
 	model: string;
 	dailyCapUsd: number;
 	refresh: BitRefreshMode;
+	reasoning?: BitReasoningLevel;
 }
-export const DEFAULT_BIT_SUMMARY_SETTINGS: BitSummarySettings = { model: "auto", dailyCapUsd: 2, refresh: "todos" };
+export const DEFAULT_BIT_SUMMARY_SETTINGS: BitSummarySettings = { model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "minimal" };
 export interface BitSummaryStoreOptions { configHome?: string }
 
 export interface BitSummaryResolution {
@@ -158,10 +161,21 @@ export function isBitDailyCap(value: unknown): value is number {
 export function isBitSummarySettings(value: unknown): value is BitSummarySettings {
 	const settings = object(value);
 	if (!settings) return false;
-	return Object.keys(settings).length === 3 && Object.hasOwn(settings, "model") && Object.hasOwn(settings, "dailyCapUsd") && Object.hasOwn(settings, "refresh")
+	const keys = Object.keys(settings);
+	const hasReasoning = Object.hasOwn(settings, "reasoning");
+	if (keys.length !== (hasReasoning ? 4 : 3)) return false;
+	return Object.hasOwn(settings, "model") && Object.hasOwn(settings, "dailyCapUsd") && Object.hasOwn(settings, "refresh")
 		&& isBitModelChoice(settings.model) && isBitDailyCap(settings.dailyCapUsd)
-		&& BIT_REFRESH_MODES.includes(settings.refresh as BitRefreshMode);
+		&& BIT_REFRESH_MODES.includes(settings.refresh as BitRefreshMode)
+		&& (!hasReasoning || BIT_REASONING_LEVELS.includes(settings.reasoning as BitReasoningLevel));
 }
+
+const normalizeBitSummarySettings = (settings: BitSummarySettings): Required<BitSummarySettings> => ({
+	model: settings.model,
+	dailyCapUsd: settings.dailyCapUsd,
+	refresh: settings.refresh,
+	reasoning: settings.reasoning ?? "minimal",
+});
 
 const storeFile = (options: BitSummaryStoreOptions, name: string) => join(resolve(options.configHome ?? gentlePiConfigHome()), name);
 
@@ -205,7 +219,7 @@ export function resolveBitSummarySettings(options: BitSummaryStoreOptions = {}):
 	let settings: BitSummarySettings | undefined;
 	try {
 		const { schema, ...candidate } = object(JSON.parse(read.text)) ?? {};
-		if (schema === BIT_SUMMARY_SCHEMA && isBitSummarySettings(candidate)) settings = candidate;
+		if (schema === BIT_SUMMARY_SCHEMA && isBitSummarySettings(candidate)) settings = normalizeBitSummarySettings(candidate);
 	} catch { /* Invalid JSON is malformed, not a read failure. */ }
 	return { ...fallback, settings: settings ?? fallback.settings, malformed: !settings, readError: false, source: "global_file" };
 }
@@ -215,7 +229,8 @@ export function writeBitSummarySettings(settings: BitSummarySettings, options: B
 	if (!isBitSummarySettings(settings)) throw new TypeError("Invalid Bit settings");
 	const current = resolveBitSummarySettings(options);
 	if (current.malformed || current.readError) throw new Error("Refusing to overwrite unreadable or malformed Bit settings");
-	writeAtomic(current.file, { schema: BIT_SUMMARY_SCHEMA, model: settings.model, dailyCapUsd: settings.dailyCapUsd, refresh: settings.refresh });
+	const normalized = normalizeBitSummarySettings(settings);
+	writeAtomic(current.file, { schema: BIT_SUMMARY_SCHEMA, model: normalized.model, dailyCapUsd: normalized.dailyCapUsd, refresh: normalized.refresh, reasoning: normalized.reasoning });
 	return current.file;
 }
 
@@ -604,7 +619,7 @@ export function createBitPrCache(options: { cwd: string; run: BitCommandRunner; 
 export type BitTrigger = "todos" | "command" | "manual";
 /** What a trigger did: `queued` runs when the throttle window (or the call in flight) ends. */
 export type BitTriggerStatus = "started" | "queued" | "off" | "idle" | "cap" | "closed";
-export type BitModelCall = (model: BitProvider, context: { systemPrompt: string; prompt: string }, signal: AbortSignal) => Promise<{ text: string; costUsd: number }>;
+export type BitModelCall = (model: BitProvider, context: { systemPrompt: string; prompt: string; reasoning?: BitReasoningLevel }, signal: AbortSignal) => Promise<{ text: string; costUsd: number }>;
 
 export interface BitEngineOptions {
 	now: () => number;
@@ -703,7 +718,7 @@ export function createBitSummaryEngine(options: BitEngineOptions): BitEngine {
 			behavior = readBitSummaryPrompt(store);
 			timeout = options.timers.set(() => controller.abort(), BIT_CALL_TIMEOUT_MS);
 			const started = options.now();
-			const result = await options.call(choice, { systemPrompt: bitSystemPrompt(behavior), prompt }, controller.signal);
+			const result = await options.call(choice, { systemPrompt: bitSystemPrompt(behavior), prompt, reasoning: settings.reasoning ?? "minimal" }, controller.signal);
 			if (closed) return;
 			const elapsed = Math.max(0, options.now() - started);
 			const cost = typeof result?.costUsd === "number" && Number.isFinite(result.costUsd) && result.costUsd > 0 ? result.costUsd : 0;
@@ -795,7 +810,7 @@ export function createBitSummaryEngine(options: BitEngineOptions): BitEngine {
 		},
 		saveSettings(next) {
 			writeBitSummarySettings(next, store);
-			settings = { model: next.model, dailyCapUsd: next.dailyCapUsd, refresh: next.refresh };
+			settings = normalizeBitSummarySettings(next);
 			changed();
 		},
 		savePrompt(next) {
@@ -821,7 +836,7 @@ export function bitRegistryCall(registry: () => Pick<ModelRegistry, "getAvailabl
 		const model = target.getAvailable().find((entry) => entry.provider === choice.provider && entry.id === choice.model);
 		if (!model) throw new Error(`${choice.id} is no longer connected`);
 		const request: Context = { systemPrompt: context.systemPrompt, messages: [{ role: "user", content: context.prompt, timestamp: now() }] };
-		const message: AssistantMessage = await target.streamSimple(model, request, { maxTokens: BIT_MAX_TOKENS, reasoning: "minimal", maxRetries: 0, signal }).result();
+		const message: AssistantMessage = await target.streamSimple(model, request, { maxTokens: BIT_MAX_TOKENS, reasoning: context.reasoning ?? "minimal", maxRetries: 0, signal }).result();
 		if (message.stopReason === "error" || message.stopReason === "aborted") throw new Error(message.errorMessage || message.stopReason);
 		const text = message.content.filter((part) => part.type === "text").map((part) => (part as { text: string }).text).join("");
 		if (text.trim().length === 0 && message.stopReason === "length") {
@@ -869,8 +884,9 @@ const replyText = (message: unknown): string => {
 
 /** `{"op":"settings",…}` as settings, or undefined when any field is invalid. */
 function settingsFrom(event: Json): BitSummarySettings | undefined {
-	const settings = { model: event.model, dailyCapUsd: event.dailyCapUsd, refresh: event.refresh };
-	return isBitSummarySettings(settings) ? settings : undefined;
+	const settings: Record<string, unknown> = { model: event.model, dailyCapUsd: event.dailyCapUsd, refresh: event.refresh };
+	if (Object.hasOwn(event, "reasoning")) settings.reasoning = event.reasoning;
+	return isBitSummarySettings(settings) ? normalizeBitSummarySettings(settings) : undefined;
 }
 
 export function createGentleBitExtension(options: GentleBitOptions = {}) {

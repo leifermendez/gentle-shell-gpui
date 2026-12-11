@@ -133,8 +133,8 @@ test("S5: the store lives in Gentle Shell's config home, by the same rule as gen
 test("S5: settings default to auto, 2 USD and todos when the file is missing", () => {
 	const home = configHome();
 	const resolved = resolveBitSummarySettings({ configHome: home });
-	assert.deepEqual(resolved.settings, { model: "auto", dailyCapUsd: 2, refresh: "todos" });
-	assert.deepEqual(DEFAULT_BIT_SUMMARY_SETTINGS, { model: "auto", dailyCapUsd: 2, refresh: "todos" });
+	assert.deepEqual(resolved.settings, { model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "minimal" });
+	assert.deepEqual(DEFAULT_BIT_SUMMARY_SETTINGS, { model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "minimal" });
 	assert.equal(resolved.source, "default");
 	assert.equal(resolved.file, join(home, "bit-summary.json"));
 });
@@ -163,11 +163,11 @@ test("S5: a written setting round-trips through an atomic 0600 file with its sch
 	const home = configHome();
 	const path = writeBitSummarySettings({ model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual" }, { configHome: home });
 	assert.equal(path, join(home, "bit-summary.json"));
-	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { schema: BIT_SUMMARY_SCHEMA, model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual" });
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { schema: BIT_SUMMARY_SCHEMA, model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual", reasoning: "minimal" });
 	assert.equal(BIT_SUMMARY_SCHEMA, "gentle-pi.bit-summary/v1");
 	if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
 	assert.deepEqual(readdirSync(home), ["bit-summary.json"]);
-	assert.deepEqual(resolveBitSummarySettings({ configHome: home }).settings, { model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual" });
+	assert.deepEqual(resolveBitSummarySettings({ configHome: home }).settings, { model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual", reasoning: "minimal" });
 	assert.throws(() => writeBitSummarySettings({ model: "auto", dailyCapUsd: 0, refresh: "todos" } as never, { configHome: home }), TypeError);
 });
 
@@ -558,7 +558,7 @@ test("S6: a session start publishes Bit's state as one JSON line with the Deskto
 	assert.equal(view.error, null);
 	assert.equal(view.capReached, false);
 	assert.equal(view.spentTodayUsd, 0);
-	assert.deepEqual(view.settings, { model: "auto", dailyCapUsd: 2, refresh: "todos" });
+	assert.deepEqual(view.settings, { model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "minimal" });
 	assert.equal(view.providers.length, 3);
 	for (const provider of view.providers) assert.deepEqual(Object.keys(provider).sort(), PROVIDER_KEYS);
 	assert.equal(view.providers.find((entry: { auto: boolean }) => entry.auto).id, "openai/gpt-5-nano");
@@ -678,10 +678,10 @@ test("S7: /gentle-bit:event settings saves valid settings and publishes them", a
 	const h = extensionHarness();
 	await h.emit("session_start");
 	await h.clock.advance(0);
-	await h.command(` ${JSON.stringify({ op: "settings", model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands" })} `);
-	assert.deepEqual(JSON.parse(readFileSync(join(h.home, "bit-summary.json"), "utf8")), { schema: BIT_SUMMARY_SCHEMA, model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands" });
+	await h.command(` ${JSON.stringify({ op: "settings", model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands", reasoning: "medium" })} `);
+	assert.deepEqual(JSON.parse(readFileSync(join(h.home, "bit-summary.json"), "utf8")), { schema: BIT_SUMMARY_SCHEMA, model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands", reasoning: "medium" });
 	await h.clock.advance(BIT_PUBLISH_MS);
-	assert.deepEqual(h.states().at(-1).settings, { model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands" });
+	assert.deepEqual(h.states().at(-1).settings, { model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands", reasoning: "medium" });
 	assert.deepEqual(h.notified, []);
 });
 
@@ -887,4 +887,37 @@ test("#20: bitRegistryCall explains when a model hits maxTokens before emitting 
 		),
 		/maxTokens before emitting text/,
 	);
+});
+
+test("reasoning level validates, defaults for legacy files, and reaches streamSimple", async () => {
+	for (const level of ["minimal", "low", "medium", "high"] as const) {
+		assert.equal(isBitSummarySettings({ model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: level }), true);
+	}
+	assert.equal(isBitSummarySettings({ model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "ultra" }), false);
+	assert.equal(isBitSummarySettings({ model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: 2 }), false);
+
+	const home = configHome();
+	writeFileSync(join(home, "bit-summary.json"), JSON.stringify({ schema: BIT_SUMMARY_SCHEMA, model: "auto", dailyCapUsd: 2, refresh: "todos" }));
+	assert.deepEqual(resolveBitSummarySettings({ configHome: home }).settings, { model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "minimal" });
+
+	let seenReasoning: string | undefined;
+	const call = bitRegistryCall(() => ({
+		getAvailable: () => [{ provider: "50x-energy", id: "zai-org/GLM-5.3", name: "GLM-5.3" } as never],
+		streamSimple: (_m, _r, opts) => {
+			seenReasoning = opts?.reasoning;
+			return {
+				result: async () => ({
+					stopReason: "stop",
+					content: [{ type: "text", text: REPLY }],
+					usage: { cost: { total: 0 } },
+				}),
+			} as never;
+		},
+	}));
+	await call(
+		{ id: "50x-energy/zai-org/GLM-5.3", provider: "50x-energy", providerName: "50x-energy", model: "zai-org/GLM-5.3", name: "GLM-5.3", costPerMillion: null, latencyMs: null },
+		{ systemPrompt: "s", prompt: "p", reasoning: "high" },
+		new AbortController().signal,
+	);
+	assert.equal(seenReasoning, "high");
 });
