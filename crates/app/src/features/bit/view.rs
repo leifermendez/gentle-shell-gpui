@@ -50,15 +50,65 @@ pub(super) fn area_of(bounds: Bounds<Pixels>) -> Area {
     }
 }
 
-/// Each state's face (`assets/bit`) and the dot's color.
-fn look(state: State) -> (&'static str, Hsla) {
+/// Each state's body and eyes (`assets/bit`) and the dot's color.
+fn look(state: State) -> (&'static str, &'static str, Hsla) {
     match state {
-        State::Green => ("bit/bit-green.svg", ui::success()),
-        State::Working => ("bit/bit-working.svg", ui::accent()),
-        State::Waiting => ("bit/bit-waiting.svg", ui::warning()),
-        State::Failed => ("bit/bit-failed.svg", ui::danger()),
-        State::Idle => ("bit/bit-idle.svg", ui::muted()),
+        State::Green => ("bit/bit-body.svg", "bit/bit-eyes.svg", ui::success()),
+        State::Working => ("bit/bit-body.svg", "bit/bit-eyes.svg", ui::accent()),
+        State::Waiting => (
+            "bit/bit-body-waiting.svg",
+            "bit/bit-eyes-up.svg",
+            ui::warning(),
+        ),
+        State::Failed => (
+            "bit/bit-body-failed.svg",
+            "bit/bit-eyes-x.svg",
+            ui::danger(),
+        ),
+        State::Idle => (
+            "bit/bit-body-idle.svg",
+            "bit/bit-eyes-closed.svg",
+            ui::muted(),
+        ),
     }
+}
+
+/// How far the eyes glance to each side while Bit works, of the face's width.
+const GLANCE: f32 = 3.5 / 52.;
+
+/// Bit's face, `size` rem square: the body in its state's colors and the eyes
+/// in the theme's ink; while working the eyes glance left and right.
+fn face(state: State, size: f32, id: &'static str) -> impl IntoElement {
+    let (body, eyes, _) = look(state);
+    let eyes = svg()
+        .path(eyes)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(rems(size))
+        .text_color(ui::fg());
+    div()
+        .relative()
+        .size(rems(size))
+        .flex_none()
+        .child(img(body).size(rems(size)))
+        .child(if state == State::Working {
+            eyes.with_animation(
+                id,
+                Animation::new(std::time::Duration::from_secs(4)).repeat(),
+                |el, t| el.left(relative(glance(t))),
+            )
+            .into_any_element()
+        } else {
+            eyes.into_any_element()
+        })
+}
+
+/// The eyes' offset at `t` of the 4 s loop: still, left, still, right, still.
+fn glance(t: f32) -> f32 {
+    let ease = |x: f32| x * x * (3. - 2. * x);
+    let ramp = |from: f32, to: f32| ease(((t - from) / (to - from)).clamp(0., 1.));
+    GLANCE * (-ramp(0.15, 0.25) + ramp(0.40, 0.55) * 2. - ramp(0.70, 0.85))
 }
 
 fn state_text(state: State, cx: &App) -> String {
@@ -147,7 +197,7 @@ impl BitMascot {
         avatar: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (face, tone) = look(snapshot.state);
+        let (_, _, tone) = look(snapshot.state);
         let grab = self.grab.clone();
         div()
             .id("bit-avatar")
@@ -178,7 +228,7 @@ impl BitMascot {
                     this.drag_to(event.event.position, avatar, cx);
                 }),
             )
-            .child(img(face).size(rems(FACE / 16.)).flex_none())
+            .child(face(snapshot.state, FACE / 16., "bit-avatar-eyes"))
             .child(
                 div()
                     .absolute()
@@ -438,7 +488,6 @@ impl BitMascot {
         } else {
             form.model.as_deref()
         };
-        let (face, _) = look(snapshot.state);
         let head = h_flex()
             .w_full()
             .items_center()
@@ -455,7 +504,7 @@ impl BitMascot {
                     .justify_center()
                     .rounded_xl()
                     .bg(ui::surface())
-                    .child(img(face).size(rems(28. / 16.)).flex_none()),
+                    .child(face(snapshot.state, 28. / 16., "bit-panel-eyes")),
             )
             .child(
                 v_flex()
@@ -807,5 +856,35 @@ impl Render for BitMascot {
         .children(bubble)
         .children(panel)
         .child(self.render_avatar(&snapshot, pos, avatar, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GLANCE, State, glance, look};
+    use crate::shared::assets::AppAssets;
+    use gpui_kit::AssetSource as _;
+
+    #[test]
+    fn every_state_has_a_body_and_eyes_in_the_assets() {
+        for state in [
+            State::Green,
+            State::Working,
+            State::Waiting,
+            State::Failed,
+            State::Idle,
+        ] {
+            let (body, eyes, _) = look(state);
+            for path in [body, eyes] {
+                assert!(AppAssets.load(path).unwrap().is_some(), "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_eyes_glance_left_then_right_then_rest() {
+        for (t, at) in [(0., 0.), (0.3, -GLANCE), (0.6, GLANCE), (0.9, 0.), (1., 0.)] {
+            assert!((glance(t) - at).abs() < 1e-6, "{t}: {}", glance(t));
+        }
     }
 }
