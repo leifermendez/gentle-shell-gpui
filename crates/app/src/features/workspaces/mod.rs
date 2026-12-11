@@ -77,9 +77,10 @@ pub struct SavedWorkspace {
     pub sidebar_expanded: bool,
 }
 
-/// How a workspace's badge looks: an icon in place of its initials, and a
-/// theme color in place of the one its name picks. Either can be left unset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// How a workspace's badge looks: an uploaded logo or an icon in place of its
+/// initials, a theme color in place of the one its name picks, and the logo's
+/// shape and background. Each can be left unset.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Badge {
     #[serde(
         default,
@@ -93,11 +94,76 @@ pub struct Badge {
         deserialize_with = "known_or_none"
     )]
     pub color: Option<BadgeColor>,
+    /// The logo file's name in the app's `badges/` folder, as uploaded. Unset
+    /// shows the icon or the initials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+    #[serde(default, skip_serializing_if = "BadgeShape::is_square")]
+    pub shape: BadgeShape,
+    #[serde(default, skip_serializing_if = "BadgeBackground::is_none")]
+    pub background: BadgeBackground,
 }
 
 impl Badge {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether it shows an uploaded logo rather than an icon or the initials.
+    pub fn has_logo(&self) -> bool {
+        self.logo.is_some()
+    }
+}
+
+/// The outline of a badge's logo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BadgeShape {
+    #[default]
+    Square,
+    Circle,
+}
+
+impl BadgeShape {
+    pub const ALL: [Self; 2] = [Self::Square, Self::Circle];
+
+    pub fn is_square(&self) -> bool {
+        *self == Self::Square
+    }
+
+    pub fn label(self, cx: &gpui_kit::App) -> String {
+        let key = match self {
+            Self::Square => "workspace.badge.shape.square",
+            Self::Circle => "workspace.badge.shape.circle",
+        };
+        language::text(cx, key)
+    }
+}
+
+/// What sits behind a badge's logo, so a transparent PNG stays legible.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BadgeBackground {
+    #[default]
+    None,
+    Light,
+    Dark,
+}
+
+impl BadgeBackground {
+    pub const ALL: [Self; 3] = [Self::None, Self::Light, Self::Dark];
+
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+
+    pub fn label(self, cx: &gpui_kit::App) -> String {
+        let key = match self {
+            Self::None => "workspace.badge.background.none",
+            Self::Light => "workspace.badge.background.light",
+            Self::Dark => "workspace.badge.background.dark",
+        };
+        language::text(cx, key)
     }
 }
 

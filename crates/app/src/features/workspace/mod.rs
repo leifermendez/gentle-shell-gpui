@@ -58,6 +58,7 @@ mod floating_terminal;
 pub(crate) mod last_tab;
 mod layout;
 mod leader;
+mod logo;
 mod menu;
 mod overlays;
 mod panes;
@@ -611,6 +612,8 @@ pub struct Workspace {
     files_sidebar_width: f32,
     /// The workspace whose badge picker is open, and where it opened.
     badge_picker: Option<(usize, Point<Pixels>)>,
+    /// Why the last logo picked was refused, shown in the badge picker.
+    badge_logo_note: Option<String>,
     /// The sidebar's bots: which show their assignments, what is being
     /// typed or started, and their sheets.
     bots: crate::features::bots::Bots,
@@ -875,6 +878,7 @@ impl Workspace {
                 presentation.files_width,
             ),
             badge_picker: None,
+            badge_logo_note: None,
             bots: Default::default(),
             open_menu: None,
             workspace_rename: None,

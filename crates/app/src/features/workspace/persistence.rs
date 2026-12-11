@@ -321,7 +321,7 @@ impl Workspace {
                     tabs,
                     active_tab,
                     last_active: space.last_active,
-                    badge: space.badge,
+                    badge: space.badge.clone(),
                     sidebar_expanded: space.sidebar_expanded,
                 }
             })
