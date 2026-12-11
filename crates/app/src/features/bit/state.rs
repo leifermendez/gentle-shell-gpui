@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gentle_core::bit::{self, FormError, Position, Refresh, Snapshot, State};
+use gentle_core::bit::{self, FormError, Position, Reasoning, Refresh, Snapshot, State};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::*;
 
@@ -54,6 +54,7 @@ pub(super) struct Form {
     pub auto: bool,
     pub model: Option<String>,
     pub refresh: Refresh,
+    pub reasoning: Reasoning,
     pub cap: Entity<InputState>,
     /// The behavior prompt; `None` when the extension predates it.
     pub behavior: Option<Entity<TextareaState>>,
@@ -243,6 +244,7 @@ impl BitMascot {
             auto,
             model,
             refresh: settings.refresh,
+            reasoning: settings.reasoning,
             cap,
             behavior,
             error: None,
@@ -300,6 +302,13 @@ impl BitMascot {
         cx.notify();
     }
 
+    pub(super) fn pick_reasoning(&mut self, reasoning: Reasoning, cx: &mut Context<Self>) {
+        if let Some(form) = &mut self.panel {
+            form.reasoning = reasoning;
+        }
+        cx.notify();
+    }
+
     /// Sends the form's settings, then its behavior prompt when it changed,
     /// or says why it can't.
     pub(super) fn save(&mut self, cx: &mut Context<Self>) {
@@ -311,16 +320,22 @@ impl BitMascot {
         };
         let cap = form.cap.read(cx).value();
         let stored = self.snapshot.as_ref().and_then(|s| s.behavior.as_ref());
-        let checked = bit::settings_from_form(form.auto, form.model.as_deref(), form.refresh, &cap)
-            .and_then(|settings| {
-                let prompt = match (&form.behavior, stored) {
-                    (Some(field), Some(stored)) => {
-                        bit::behavior_change(&field.read(cx).value(), stored)?
-                    }
-                    _ => None,
-                };
-                Ok((settings, prompt))
-            });
+        let checked = bit::settings_from_form(
+            form.auto,
+            form.model.as_deref(),
+            form.refresh,
+            form.reasoning,
+            &cap,
+        )
+        .and_then(|settings| {
+            let prompt = match (&form.behavior, stored) {
+                (Some(field), Some(stored)) => {
+                    bit::behavior_change(&field.read(cx).value(), stored)?
+                }
+                _ => None,
+            };
+            Ok((settings, prompt))
+        });
         let (settings, prompt) = match checked {
             Ok(checked) => checked,
             Err(error) => {

@@ -9,6 +9,7 @@ import gentleBit, {
 	BIT_PROMPT_MAX_CHARS,
 	BIT_PROMPT_SCHEMA,
 	BIT_IDLE_MS,
+	BIT_MAX_TOKENS,
 	BIT_PUBLISH_MS,
 	BIT_STATE_WIDGET,
 	BIT_EVENT_COMMAND,
@@ -18,6 +19,7 @@ import gentleBit, {
 	BIT_THROTTLE_MS,
 	DEFAULT_BIT_SUMMARY_SETTINGS,
 	bitProviders,
+	bitRegistryCall,
 	bitState,
 	bitSummaryPrompt,
 	bitSystemPrompt,
@@ -131,8 +133,8 @@ test("S5: the store lives in Gentle Shell's config home, by the same rule as gen
 test("S5: settings default to auto, 2 USD and todos when the file is missing", () => {
 	const home = configHome();
 	const resolved = resolveBitSummarySettings({ configHome: home });
-	assert.deepEqual(resolved.settings, { model: "auto", dailyCapUsd: 2, refresh: "todos" });
-	assert.deepEqual(DEFAULT_BIT_SUMMARY_SETTINGS, { model: "auto", dailyCapUsd: 2, refresh: "todos" });
+	assert.deepEqual(resolved.settings, { model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "minimal" });
+	assert.deepEqual(DEFAULT_BIT_SUMMARY_SETTINGS, { model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "minimal" });
 	assert.equal(resolved.source, "default");
 	assert.equal(resolved.file, join(home, "bit-summary.json"));
 });
@@ -161,11 +163,11 @@ test("S5: a written setting round-trips through an atomic 0600 file with its sch
 	const home = configHome();
 	const path = writeBitSummarySettings({ model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual" }, { configHome: home });
 	assert.equal(path, join(home, "bit-summary.json"));
-	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { schema: BIT_SUMMARY_SCHEMA, model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual" });
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { schema: BIT_SUMMARY_SCHEMA, model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual", reasoning: "minimal" });
 	assert.equal(BIT_SUMMARY_SCHEMA, "gentle-pi.bit-summary/v1");
 	if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
 	assert.deepEqual(readdirSync(home), ["bit-summary.json"]);
-	assert.deepEqual(resolveBitSummarySettings({ configHome: home }).settings, { model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual" });
+	assert.deepEqual(resolveBitSummarySettings({ configHome: home }).settings, { model: "openai/gpt-5-nano", dailyCapUsd: 5, refresh: "manual", reasoning: "minimal" });
 	assert.throws(() => writeBitSummarySettings({ model: "auto", dailyCapUsd: 0, refresh: "todos" } as never, { configHome: home }), TypeError);
 });
 
@@ -270,6 +272,19 @@ test("S3: the reply is read as exactly three short fields, even inside a code fe
 	assert.equal(parseBitSummary(JSON.stringify({ progress: "a".repeat(500), task: "y", next: "z" }))!.progress.length <= 160, true);
 });
 
+test("S3: the reply is found after reasoning or prose that has braces of its own", () => {
+	const expected = { progress: "2 of 3 todos done, CI green", task: "Bit mascot #1", next: "test, review, merge" };
+	assert.deepEqual(parseBitSummary(`<think>The input is {"todos": 3}; answer {progress, task, next}.</think>\n${REPLY}`), expected);
+	assert.deepEqual(parseBitSummary(`Here {is} the summary: ${REPLY} {done}`), expected);
+	assert.deepEqual(parseBitSummary(`{"note": "x"} ${REPLY}`), expected);
+});
+
+test("S3: the format contract wins over a custom behavior that asks for another reply shape", () => {
+	const system = bitSystemPrompt("Always respond using exactly two lines:\n[Task]: ...\n[Blockers?]: ...");
+	assert.ok(system.indexOf("[Blockers?]") < system.indexOf(BIT_FORMAT_CONTRACT));
+	assert.match(BIT_FORMAT_CONTRACT, /overrides any other reply format/);
+});
+
 test("S3: only the todos, the last reply (clipped) and the PR state reach the model", async () => {
 	const runner: BitCommandRunner = async (command) => command === "gh"
 		? { code: 0, stdout: JSON.stringify({ number: 7, title: "feat: Bit" }) }
@@ -328,7 +343,15 @@ test("S3: an unreadable reply sets the error and keeps the previous summary", as
 	await clock.advance(0);
 	const view = h.engine.view(VIEW);
 	assert.equal(view.summary?.task, "Bit mascot #1");
-	assert.match(view.error ?? "", /summary/i);
+	assert.equal(view.error, "Bit could not read the summary: I cannot do that");
+});
+
+test("S3: an empty reply says so", async () => {
+	const h = engineHarness({ call: async () => ({ text: "  ", costUsd: 0 }) });
+	h.engine.trigger("manual");
+	await tick();
+	await tick();
+	assert.equal(h.engine.view(VIEW).error, "Bit could not read the summary: the model sent no text");
 });
 
 test("S5: a failed model call sets a short error and never throws", async () => {
@@ -535,7 +558,7 @@ test("S6: a session start publishes Bit's state as one JSON line with the Deskto
 	assert.equal(view.error, null);
 	assert.equal(view.capReached, false);
 	assert.equal(view.spentTodayUsd, 0);
-	assert.deepEqual(view.settings, { model: "auto", dailyCapUsd: 2, refresh: "todos" });
+	assert.deepEqual(view.settings, { model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "minimal" });
 	assert.equal(view.providers.length, 3);
 	for (const provider of view.providers) assert.deepEqual(Object.keys(provider).sort(), PROVIDER_KEYS);
 	assert.equal(view.providers.find((entry: { auto: boolean }) => entry.auto).id, "openai/gpt-5-nano");
@@ -655,10 +678,10 @@ test("S7: /gentle-bit:event settings saves valid settings and publishes them", a
 	const h = extensionHarness();
 	await h.emit("session_start");
 	await h.clock.advance(0);
-	await h.command(` ${JSON.stringify({ op: "settings", model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands" })} `);
-	assert.deepEqual(JSON.parse(readFileSync(join(h.home, "bit-summary.json"), "utf8")), { schema: BIT_SUMMARY_SCHEMA, model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands" });
+	await h.command(` ${JSON.stringify({ op: "settings", model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands", reasoning: "medium" })} `);
+	assert.deepEqual(JSON.parse(readFileSync(join(h.home, "bit-summary.json"), "utf8")), { schema: BIT_SUMMARY_SCHEMA, model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands", reasoning: "medium" });
 	await h.clock.advance(BIT_PUBLISH_MS);
-	assert.deepEqual(h.states().at(-1).settings, { model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands" });
+	assert.deepEqual(h.states().at(-1).settings, { model: "google/gemini-flash-lite", dailyCapUsd: 5, refresh: "todos_and_commands", reasoning: "medium" });
 	assert.deepEqual(h.notified, []);
 });
 
@@ -715,7 +738,8 @@ test("#12: the default system prompt is the behavior then the format contract, w
 	assert.equal(bitSystemPrompt(null), BIT_SYSTEM_PROMPT);
 	const lines = BIT_SYSTEM_PROMPT.split("\n");
 	for (const line of PROMPT_BEFORE_SPLIT) assert.ok(lines.includes(line), line);
-	assert.equal(lines.length, PROMPT_BEFORE_SPLIT.length);
+	assert.equal(lines.length, PROMPT_BEFORE_SPLIT.length + 1);
+	assert.ok(lines.some((line) => /overrides any other reply format/.test(line)));
 	assert.match(BIT_BEHAVIOR_PROMPT, /^You are Bit/);
 	assert.match(BIT_BEHAVIOR_PROMPT, /Your owner is very distracted/);
 	assert.match(BIT_BEHAVIOR_PROMPT, /language of the agent's last reply/);
@@ -838,4 +862,62 @@ test("#12: an invalid prompt command is a silent no-op", async () => {
 	assert.deepEqual(readdirSync(h.home), []);
 	assert.deepEqual(h.notified, []);
 	assert.equal(h.states().length, 1);
+});
+
+test("#20: BIT_MAX_TOKENS leaves room for reasoning models to think before emitting JSON", () => {
+	assert.ok(BIT_MAX_TOKENS >= 2048, `expected >= 2048, got ${BIT_MAX_TOKENS}`);
+});
+
+test("#20: bitRegistryCall explains when a model hits maxTokens before emitting text", async () => {
+	const call = bitRegistryCall(() => ({
+		getAvailable: () => [{ provider: "50x-energy", id: "zai-org/GLM-5.3", name: "GLM-5.3" } as never],
+		streamSimple: () => ({
+			result: async () => ({
+				stopReason: "length",
+				content: [{ type: "thinking", thinking: "pondering..." }],
+				usage: { cost: { total: 0 } },
+			}),
+		}) as never,
+	}));
+	await assert.rejects(
+		() => call(
+			{ id: "50x-energy/zai-org/GLM-5.3", provider: "50x-energy", providerName: "50x-energy", model: "zai-org/GLM-5.3", name: "GLM-5.3", costPerMillion: null, latencyMs: null },
+			{ systemPrompt: "s", prompt: "p" },
+			new AbortController().signal,
+		),
+		/maxTokens before emitting text/,
+	);
+});
+
+test("reasoning level validates, defaults for legacy files, and reaches streamSimple", async () => {
+	for (const level of ["minimal", "low", "medium", "high"] as const) {
+		assert.equal(isBitSummarySettings({ model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: level }), true);
+	}
+	assert.equal(isBitSummarySettings({ model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "ultra" }), false);
+	assert.equal(isBitSummarySettings({ model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: 2 }), false);
+
+	const home = configHome();
+	writeFileSync(join(home, "bit-summary.json"), JSON.stringify({ schema: BIT_SUMMARY_SCHEMA, model: "auto", dailyCapUsd: 2, refresh: "todos" }));
+	assert.deepEqual(resolveBitSummarySettings({ configHome: home }).settings, { model: "auto", dailyCapUsd: 2, refresh: "todos", reasoning: "minimal" });
+
+	let seenReasoning: string | undefined;
+	const call = bitRegistryCall(() => ({
+		getAvailable: () => [{ provider: "50x-energy", id: "zai-org/GLM-5.3", name: "GLM-5.3" } as never],
+		streamSimple: (_m, _r, opts) => {
+			seenReasoning = opts?.reasoning;
+			return {
+				result: async () => ({
+					stopReason: "stop",
+					content: [{ type: "text", text: REPLY }],
+					usage: { cost: { total: 0 } },
+				}),
+			} as never;
+		},
+	}));
+	await call(
+		{ id: "50x-energy/zai-org/GLM-5.3", provider: "50x-energy", providerName: "50x-energy", model: "zai-org/GLM-5.3", name: "GLM-5.3", costPerMillion: null, latencyMs: null },
+		{ systemPrompt: "s", prompt: "p", reasoning: "high" },
+		new AbortController().signal,
+	);
+	assert.equal(seenReasoning, "high");
 });

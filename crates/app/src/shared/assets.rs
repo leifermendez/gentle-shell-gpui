@@ -345,8 +345,9 @@ provider_icons! {
     Ling => "ling-color", true;
 }
 
-/// Bit's art (`assets/bit`, from Herdr's gentle-chat mod): its faces, one
-/// per state, drawn as pictures in their own colors (`features::bit`).
+/// Bit's art (`assets/bit`): the mascot's body, one per state, drawn as a
+/// picture in its own colors, and its eyes, single-color shapes the view tints
+/// with the theme's ink (`features::bit`).
 macro_rules! bit_art {
     ($($file:literal),* $(,)?) => {
         const BIT_FILES: &[(&str, &[u8])] = &[$((
@@ -357,20 +358,22 @@ macro_rules! bit_art {
 }
 
 bit_art!(
+    "bit-body",
+    "bit-body-failed",
+    "bit-body-idle",
+    "bit-body-waiting",
     "bit-bolt",
     "bit-eye",
-    "bit-failed",
+    "bit-eyes",
+    "bit-eyes-closed",
+    "bit-eyes-up",
+    "bit-eyes-x",
     "bit-gear",
-    "bit-green",
-    "bit-idle",
     "bit-progress",
     "bit-refresh",
     "bit-task",
     "bit-tip",
     "bit-tip-down",
-    "bit-waiting",
-    "bit-working",
-    "bit-working-blink",
 );
 
 pub struct AppAssets;

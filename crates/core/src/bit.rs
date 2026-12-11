@@ -80,6 +80,34 @@ impl Refresh {
     }
 }
 
+/// How much reasoning effort Bit requests from the summary model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Reasoning {
+    #[default]
+    Minimal,
+    Low,
+    Medium,
+    High,
+}
+
+impl Reasoning {
+    /// In the order the settings panel offers them.
+    pub const ALL: [Reasoning; 4] = [Self::Minimal, Self::Low, Self::Medium, Self::High];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == value)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
 /// The three lines of the bubble.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Summary {
@@ -102,6 +130,7 @@ pub struct Settings {
     pub model: String,
     pub daily_cap_usd: f64,
     pub refresh: Refresh,
+    pub reasoning: Reasoning,
 }
 
 impl Default for Settings {
@@ -110,6 +139,7 @@ impl Default for Settings {
             model: "auto".into(),
             daily_cap_usd: DEFAULT_CAP_USD,
             refresh: Refresh::default(),
+            reasoning: Reasoning::default(),
         }
     }
 }
@@ -235,6 +265,10 @@ pub fn parse_state(line: &str) -> Option<Snapshot> {
                 .and_then(Value::as_str)
                 .and_then(Refresh::parse)
                 .unwrap_or(defaults.refresh),
+            reasoning: setting("reasoning")
+                .and_then(Value::as_str)
+                .and_then(Reasoning::parse)
+                .unwrap_or(defaults.reasoning),
         },
         providers: bit
             .get("providers")
@@ -299,6 +333,7 @@ pub fn settings_command(settings: &Settings) -> String {
         "model": settings.model,
         "dailyCapUsd": settings.daily_cap_usd,
         "refresh": settings.refresh.as_str(),
+        "reasoning": settings.reasoning.as_str(),
     }))
 }
 
@@ -376,6 +411,7 @@ pub fn settings_from_form(
     auto: bool,
     model: Option<&str>,
     refresh: Refresh,
+    reasoning: Reasoning,
     cap: &str,
 ) -> Result<Settings, FormError> {
     let daily_cap_usd = parse_cap(cap).ok_or(FormError::Cap)?;
@@ -391,6 +427,7 @@ pub fn settings_from_form(
         model,
         daily_cap_usd,
         refresh,
+        reasoning,
     })
 }
 
@@ -599,6 +636,7 @@ mod tests {
                 model: "groq/llama-3.1-8b-instant".into(),
                 daily_cap_usd: 5.,
                 refresh: Refresh::TodosAndCommands,
+                reasoning: Reasoning::Minimal,
             }
         );
         // A provider row without an id is dropped.
@@ -657,11 +695,12 @@ mod tests {
             model: "auto".into(),
             daily_cap_usd: 2.5,
             refresh: Refresh::Manual,
+            reasoning: Reasoning::High,
         });
         let json = text.strip_prefix("/gentle-bit:event ").unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(json).unwrap(),
-            json!({"op": "settings", "model": "auto", "dailyCapUsd": 2.5, "refresh": "manual"})
+            json!({"op": "settings", "model": "auto", "dailyCapUsd": 2.5, "refresh": "manual", "reasoning": "high"})
         );
         assert!(crate::commands::hidden(&text));
     }
@@ -770,23 +809,31 @@ mod tests {
     #[test]
     fn the_form_needs_a_cap_and_a_model() {
         assert_eq!(
-            settings_from_form(true, None, Refresh::Todos, "3"),
+            settings_from_form(true, None, Refresh::Todos, Reasoning::Medium, "3"),
             Ok(Settings {
                 model: "auto".into(),
                 daily_cap_usd: 3.,
-                refresh: Refresh::Todos
+                refresh: Refresh::Todos,
+                reasoning: Reasoning::Medium,
             })
         );
         assert_eq!(
-            settings_from_form(false, Some("groq/llama"), Refresh::Manual, "$1").map(|s| s.model),
-            Ok("groq/llama".into())
+            settings_from_form(
+                false,
+                Some("groq/llama"),
+                Refresh::Manual,
+                Reasoning::Low,
+                "$1"
+            )
+            .map(|s| (s.model, s.reasoning)),
+            Ok(("groq/llama".into(), Reasoning::Low))
         );
         assert_eq!(
-            settings_from_form(false, None, Refresh::Todos, "3"),
+            settings_from_form(false, None, Refresh::Todos, Reasoning::Minimal, "3"),
             Err(FormError::NoModel)
         );
         assert_eq!(
-            settings_from_form(true, None, Refresh::Todos, "0"),
+            settings_from_form(true, None, Refresh::Todos, Reasoning::Minimal, "0"),
             Err(FormError::Cap)
         );
     }
