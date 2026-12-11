@@ -527,6 +527,7 @@ mod tests {
                     sidebar_compact: false,
                     tabs_sidebar_hidden: false,
                     badge_picker: None,
+                    badge_logo_note: None,
                     bots: Default::default(),
                     open_menu: None,
                     workspace_rename: None,

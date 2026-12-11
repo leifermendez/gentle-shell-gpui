@@ -75,6 +75,7 @@ fn sample() -> SavedState {
                 badge: Badge {
                     icon: Some(BadgeIcon::Rocket),
                     color: Some(BadgeColor::Teal),
+                    ..Badge::default()
                 },
             },
         ],
@@ -122,6 +123,7 @@ fn unknown_badge_values_read_as_unset() {
         Badge {
             icon: None,
             color: Some(BadgeColor::Teal),
+            ..Badge::default()
         }
     );
     // A workspace without a chosen badge doesn't write one.
