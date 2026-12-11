@@ -270,6 +270,19 @@ test("S3: the reply is read as exactly three short fields, even inside a code fe
 	assert.equal(parseBitSummary(JSON.stringify({ progress: "a".repeat(500), task: "y", next: "z" }))!.progress.length <= 160, true);
 });
 
+test("S3: the reply is found after reasoning or prose that has braces of its own", () => {
+	const expected = { progress: "2 of 3 todos done, CI green", task: "Bit mascot #1", next: "test, review, merge" };
+	assert.deepEqual(parseBitSummary(`<think>The input is {"todos": 3}; answer {progress, task, next}.</think>\n${REPLY}`), expected);
+	assert.deepEqual(parseBitSummary(`Here {is} the summary: ${REPLY} {done}`), expected);
+	assert.deepEqual(parseBitSummary(`{"note": "x"} ${REPLY}`), expected);
+});
+
+test("S3: the format contract wins over a custom behavior that asks for another reply shape", () => {
+	const system = bitSystemPrompt("Always respond using exactly two lines:\n[Task]: ...\n[Blockers?]: ...");
+	assert.ok(system.indexOf("[Blockers?]") < system.indexOf(BIT_FORMAT_CONTRACT));
+	assert.match(BIT_FORMAT_CONTRACT, /overrides any other reply format/);
+});
+
 test("S3: only the todos, the last reply (clipped) and the PR state reach the model", async () => {
 	const runner: BitCommandRunner = async (command) => command === "gh"
 		? { code: 0, stdout: JSON.stringify({ number: 7, title: "feat: Bit" }) }
@@ -328,7 +341,15 @@ test("S3: an unreadable reply sets the error and keeps the previous summary", as
 	await clock.advance(0);
 	const view = h.engine.view(VIEW);
 	assert.equal(view.summary?.task, "Bit mascot #1");
-	assert.match(view.error ?? "", /summary/i);
+	assert.equal(view.error, "Bit could not read the summary: I cannot do that");
+});
+
+test("S3: an empty reply says so", async () => {
+	const h = engineHarness({ call: async () => ({ text: "  ", costUsd: 0 }) });
+	h.engine.trigger("manual");
+	await tick();
+	await tick();
+	assert.equal(h.engine.view(VIEW).error, "Bit could not read the summary: the model sent no text");
 });
 
 test("S5: a failed model call sets a short error and never throws", async () => {
@@ -715,7 +736,8 @@ test("#12: the default system prompt is the behavior then the format contract, w
 	assert.equal(bitSystemPrompt(null), BIT_SYSTEM_PROMPT);
 	const lines = BIT_SYSTEM_PROMPT.split("\n");
 	for (const line of PROMPT_BEFORE_SPLIT) assert.ok(lines.includes(line), line);
-	assert.equal(lines.length, PROMPT_BEFORE_SPLIT.length);
+	assert.equal(lines.length, PROMPT_BEFORE_SPLIT.length + 1);
+	assert.ok(lines.some((line) => /overrides any other reply format/.test(line)));
 	assert.match(BIT_BEHAVIOR_PROMPT, /^You are Bit/);
 	assert.match(BIT_BEHAVIOR_PROMPT, /Your owner is very distracted/);
 	assert.match(BIT_BEHAVIOR_PROMPT, /language of the agent's last reply/);

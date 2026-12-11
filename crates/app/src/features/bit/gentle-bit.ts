@@ -453,6 +453,7 @@ export const BIT_BEHAVIOR_PROMPT = [
 /** What Bit reads and the reply the bubble needs: always sent, after any behavior. */
 export const BIT_FORMAT_CONTRACT = [
 	"You receive JSON with the session's todo list and its progress, the agent's last reply, and the state of the pull request and its CI checks (null when there is none). That is all you know; never invent more.",
+	"This reply format overrides any other reply format asked for above: put that content into these fields.",
 	"Answer with exactly one JSON object and nothing else: {\"progress\": \"...\", \"task\": \"...\", \"next\": \"...\"}",
 	"- progress: how it is going, in one short sentence: todo progress, CI and PR state.",
 	"- task: the issue, PR or feature being worked on, by its short name.",
@@ -480,20 +481,39 @@ export function bitSummaryPrompt(input: BitSummaryInput): string {
 	});
 }
 
-/** The three fields of the first JSON object in the reply; undefined when it has no such object. */
+/** Where the balanced `{...}` starting at `start` ends (strings respected); -1 when it never closes. */
+function objectEnd(text: string, start: number): number {
+	let depth = 0;
+	let inString = false;
+	for (let i = start; i < text.length; i++) {
+		const char = text[i];
+		if (inString) {
+			if (char === "\\") i++;
+			else if (char === "\"") inString = false;
+		} else if (char === "\"") inString = true;
+		else if (char === "{") depth++;
+		else if (char === "}" && --depth === 0) return i;
+	}
+	return -1;
+}
+
+/** The three fields of the first JSON object in the reply that has them; undefined when none does. */
 export function parseBitSummary(text: string): BitSummaryText | undefined {
 	if (typeof text !== "string") return undefined;
-	const start = text.indexOf("{");
-	const end = text.lastIndexOf("}");
-	if (start < 0 || end <= start) return undefined;
-	let value: unknown;
-	try { value = JSON.parse(text.slice(start, end + 1)); } catch { return undefined; }
-	const fields = object(value);
-	if (!fields) return undefined;
-	const { progress, task, next } = fields;
-	if (typeof progress !== "string" || typeof task !== "string" || typeof next !== "string") return undefined;
 	const field = (line: string) => clip(line.replace(/[\u0000-\u001f\u007f]+/g, " ").trim(), BIT_INPUT_LIMITS.field);
-	return { progress: field(progress), task: field(task), next: field(next) };
+	for (let start = text.indexOf("{"); start >= 0; start = text.indexOf("{", start + 1)) {
+		const end = objectEnd(text, start);
+		if (end < 0) continue;
+		let value: unknown;
+		try { value = JSON.parse(text.slice(start, end + 1)); } catch { continue; }
+		const fields = object(value);
+		if (!fields) continue;
+		const { progress, task, next } = fields;
+		if (typeof progress === "string" && typeof task === "string" && typeof next === "string") {
+			return { progress: field(progress), task: field(task), next: field(next) };
+		}
+	}
+	return undefined;
 }
 
 // ---- PR and CI state (gentle-pi lib/bit-summary-pr.ts) ----
@@ -697,7 +717,10 @@ export function createBitSummaryEngine(options: BitEngineOptions): BitEngine {
 				summary = parsed;
 				updatedAt = options.now();
 				error = null;
-			} else error = "Bit could not read the summary";
+			} else {
+				const said = firstLine(String(result?.text ?? "").trim());
+				error = `Bit could not read the summary: ${said || "the model sent no text"}`;
+			}
 		} catch (failure) {
 			error = controller.signal.aborted ? "The summary call timed out" : `The summary call failed: ${firstLine(failure instanceof Error ? failure.message : failure)}`;
 		} finally {
