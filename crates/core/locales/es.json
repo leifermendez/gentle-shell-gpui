@@ -4120,5 +4120,11 @@
   "acp.stopped.cancelled": "Detenido.",
   "acp.stopped.refusal": "El agente se negó a continuar.",
   "acp.stopped.max_tokens": "La respuesta llegó al límite de tokens del agente.",
-  "acp.stopped.max_turns": "El turno llegó al límite de solicitudes del agente."
+  "acp.stopped.max_turns": "El turno llegó al límite de solicitudes del agente.",
+  "providers.group.external": "Agentes externos",
+  "providers.external.checking": "Comprobando…",
+  "providers.external.not_installed": "No instalado",
+  "providers.external.signed_in": "Sesión iniciada",
+  "providers.external.signed_out": "Sin sesión",
+  "providers.external.sign_in": "Iniciar sesión"
 }

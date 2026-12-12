@@ -90,9 +90,14 @@ impl ProvidersView {
                     .child(ui::card().p_1().gap_0p5().children(rows)),
             );
         }
-        column.when(self.mode != Mode::Logout, |d| {
-            d.child(self.render_custom_entry(cx))
-        })
+        column
+            .when(self.mode != Mode::Logout, |d| {
+                d.child(self.render_custom_entry(cx))
+            })
+            .when(
+                self.mode != Mode::Logout && !self.external.is_empty(),
+                |d| d.child(self.render_external(cx)),
+            )
     }
 
     /// The way in: an endpoint of your own, with its base URL and API key.

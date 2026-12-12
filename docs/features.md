@@ -200,6 +200,8 @@ A tab that runs [Cursor Agent](https://cursor.com/cli) the way Zed does, over th
 - **Sign-in.** Signed in to Cursor, the tab opens straight into the conversation. Otherwise it shows **Sign in to Cursor**: the button opens a terminal tab with `cursor-agent login` typed (it opens your browser); then **I've signed in** starts the agent. Your Cursor account stays with Cursor Agent; BBC Shell never stores it.
 - **Not installed.** Without `cursor-agent` the tab says so, with its install command (`curl https://cursor.com/install -fsS | bash`) to copy, and **Try again**. A copy Zed downloaded is found too.
 
+The Providers screen lists it under **External agents**, with **Signed in** or a **Sign in** button.
+
 ---
 
 ### Command palette (⌘K) — Every command, one keystroke away

@@ -21,7 +21,7 @@ How BBC Shell connects to the agent engine (the `gentle-shell --mode rpc` backen
 | Agent engine update | `features/updates/`, `settings/upgrade.rs`, `state::desktop::reads` | Desktop channel RPC (`get_update_status`) when the active agent tab's backend advertises it; HTTPS (npm registry) otherwise |
 | Agent engine status | `settings/shell_status.rs`, `settings/pages/general.rs`, `state::desktop::reads` | Desktop channel RPC (`get_status`) when the active agent tab's backend advertises it; nothing shown otherwise (there was no structured status before) |
 | App update | `features/app_update/` | HTTPS (GitHub releases) |
-| External agents (Cursor Agent) | `crates/pi-rpc/src/acp.rs`, `gentle_core::acp`, `features/acp/` | Child process (`cursor-agent acp`), JSON-RPC 2.0 over stdin/stdout (ACP) |
+| External agents (Cursor Agent) | `crates/pi-rpc/src/acp.rs`, `gentle_core::acp`, `features/acp/`, `features/providers/external.rs` | Child process (`cursor-agent acp`), JSON-RPC 2.0 over stdin/stdout (ACP) |
 | First-run installers | `features/setup/`, `features/onboarding/` | Processes, HTTPS |
 | Git | `features/git/` | `git` process |
 | Gentle Design canvas | `features/browser/`, `state::desktop::design` | Gentle Desktop RPC (`get_design_canvas`, `design_canvas`) when the backend advertises it; legacy `notify` text and `gentle_design` result; system web view |

@@ -4120,5 +4120,11 @@
   "acp.stopped.cancelled": "Stopped.",
   "acp.stopped.refusal": "The agent declined to continue.",
   "acp.stopped.max_tokens": "The answer reached the agent's token limit.",
-  "acp.stopped.max_turns": "The turn reached the agent's request limit."
+  "acp.stopped.max_turns": "The turn reached the agent's request limit.",
+  "providers.group.external": "External agents",
+  "providers.external.checking": "Checking…",
+  "providers.external.not_installed": "Not installed",
+  "providers.external.signed_in": "Signed in",
+  "providers.external.signed_out": "Not signed in",
+  "providers.external.sign_in": "Sign in"
 }

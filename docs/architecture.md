@@ -257,7 +257,7 @@ app_update/
 ├── install.rs      # replace the bundle (macOS), the file (Linux) and the running exe (Windows)
 └── relaunch.rs     # process that reopens the app on exit
 
-providers/          # mod.rs: types and constructor; login.rs (login helper and flow), list.rs, flow_view.rs, render.rs
+providers/          # mod.rs: types and constructor; login.rs (login helper and flow), list.rs, flow_view.rs, render.rs, external.rs (External agents section)
 acp/                # mod.rs: AcpView, an external agent tab (Cursor Agent); start.rs (find, check, start, session/new), render.rs
 onboarding/         # mod.rs: state and API; checks.rs (install plan, tones), install.rs, view.rs
 notices/            # mod.rs: Notice, Notices, Origin (pane + its conversation) and Reach; store.rs (push folding per origin, read, read per session, limit), bell.rs, panel.rs
