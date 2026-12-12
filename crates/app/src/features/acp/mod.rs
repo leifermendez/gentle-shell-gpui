@@ -144,6 +144,7 @@ impl AcpView {
         self.process = None;
         self._incoming = Task::ready(());
         self._turn = Task::ready(());
+        self._config = Task::ready(());
         self.chat = Conversation::default();
         self.markdown.clear();
         self.stderr.clear();
@@ -217,7 +218,7 @@ impl AcpView {
             }
             AcpIncoming::Exited(code) => {
                 self.process = None;
-                self.chat.permission = None;
+                self.chat.permissions.clear();
                 self.status = Status::Exited(code);
             }
         }
@@ -273,14 +274,14 @@ impl AcpView {
         let Some((process, session)) = self.ready() else {
             return;
         };
-        if let Some(id) = self.chat.stop() {
+        for id in self.chat.stop() {
             let _ = process.respond(&id, acp::permission_cancelled());
         }
         let _ = process.notify("session/cancel", acp::cancel_params(&session));
         cx.notify();
     }
 
-    /// Answer the open permission request with `option`.
+    /// Answer the shown permission request with `option`.
     fn allow(&mut self, option: &str, cx: &mut Context<Self>) {
         let Some(id) = self.chat.answer() else {
             return;

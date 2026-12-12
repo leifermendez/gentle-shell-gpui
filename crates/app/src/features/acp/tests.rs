@@ -129,7 +129,7 @@ fn a_turn_streams_asks_permission_and_ends(cx: &mut gpui::TestAppContext) {
     view.read_with(cx, |view, _| {
         assert_eq!(view.chat.phase, Phase::Asking);
         assert_eq!(
-            view.chat.permission.as_ref().map(|(_, p)| p.title.as_str()),
+            view.chat.permission().map(|p| p.title.as_str()),
             Some("Run tests")
         );
         assert_eq!(
@@ -159,6 +159,38 @@ fn a_turn_streams_asks_permission_and_ends(cx: &mut gpui::TestAppContext) {
     );
 
     view.update(cx, |view, _| view.process = None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn an_agent_that_dies_on_start_shows_what_it_printed(cx: &mut gpui::TestAppContext) {
+    let dir = temp_dir("dies");
+    let program = dir.join("cursor-agent");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncase \"$1\" in\n  status) echo '{\"isAuthenticated\":true}' ;;\n  acp) echo 'fatal: config file is broken' >&2; exit 3 ;;\nesac\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    cx.executor().allow_parking();
+    for _ in 0..5 {
+        let (view, window) = tab(program.clone(), dir.clone(), cx);
+        let cx = &mut gpui_kit::VisualTestContext::from_window(window, cx);
+        settle(&view, cx, |view| view.status != Status::Starting);
+        view.read_with(cx, |view, _| {
+            let Status::Failed(message) = &view.status else {
+                panic!("{:?}", view.status)
+            };
+            assert!(
+                message.contains("fatal: config file is broken"),
+                "{message}"
+            );
+        });
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

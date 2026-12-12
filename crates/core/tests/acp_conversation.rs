@@ -160,7 +160,7 @@ fn a_permission_waits_for_one_answer_and_a_cancel_drops_it() {
     chat.ask(json!("p-1"), request);
     assert_eq!(chat.phase, Phase::Asking);
     assert_eq!(
-        chat.permission.as_ref().map(|p| p.1.title.as_str()),
+        chat.permission().map(|p| p.title.as_str()),
         Some("Run cargo test")
     );
     assert_eq!(chat.answer(), Some(json!("p-1")));
@@ -173,8 +173,39 @@ fn a_permission_waits_for_one_answer_and_a_cancel_drops_it() {
     .unwrap();
     chat.ask(json!("p-2"), again);
     // Stopping the turn answers the open request as cancelled.
-    assert_eq!(chat.stop(), Some(json!("p-2")));
-    assert!(chat.permission.is_none());
+    assert_eq!(chat.stop(), vec![json!("p-2")]);
+    assert!(chat.permission().is_none());
+}
+
+#[test]
+fn permissions_asked_together_are_answered_in_turn_and_all_cancelled_on_stop() {
+    let ask = |chat: &mut Conversation, id: &str, title: &str| {
+        let request = acp::parse_permission(&json!({"sessionId": "s1",
+            "toolCall": {"toolCallId": id, "title": title}, "options": []}))
+        .unwrap();
+        chat.ask(json!(id), request);
+    };
+    let mut chat = Conversation::default();
+    chat.send("arregla y prueba");
+    ask(&mut chat, "p-1", "Edit main.rs");
+    ask(&mut chat, "p-2", "Run cargo test");
+    assert_eq!(
+        chat.permission().map(|p| p.title.as_str()),
+        Some("Edit main.rs")
+    );
+    assert_eq!(chat.answer(), Some(json!("p-1")));
+    assert_eq!(chat.phase, Phase::Asking, "the second request still waits");
+    assert_eq!(
+        chat.permission().map(|p| p.title.as_str()),
+        Some("Run cargo test")
+    );
+    assert_eq!(chat.answer(), Some(json!("p-2")));
+    assert_eq!(chat.phase, Phase::Running);
+
+    ask(&mut chat, "p-3", "Edit lib.rs");
+    ask(&mut chat, "p-4", "Run cargo build");
+    assert_eq!(chat.stop(), vec![json!("p-3"), json!("p-4")]);
+    assert!(chat.permission().is_none());
 }
 
 #[test]

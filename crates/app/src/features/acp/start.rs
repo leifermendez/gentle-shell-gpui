@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gentle_core::acp::agents::ExternalAgent;
 use gentle_core::acp::{self, Session};
@@ -14,6 +15,9 @@ use pi_rpc::acp::{AcpIncoming, AcpProcess, AcpSpec, RequestError};
 const CLIENT_NAME: &str = "BBC Shell";
 /// Diagnostic lines a failure quotes from the agent's stderr.
 const LAST_WORDS: usize = 6;
+/// How long a failure waits for the agent's stderr reader to catch up;
+/// the reader runs on its own thread and can trail the error.
+const STDERR_GRACE: Duration = Duration::from_millis(500);
 
 /// How a start ended.
 pub(super) enum Started {
@@ -77,16 +81,33 @@ fn failed(
     {
         return Started::SignedOut { program };
     }
-    let mut said: Vec<String> = std::iter::from_fn(|| incoming.try_recv().ok())
-        .filter_map(|message| match message {
-            AcpIncoming::Stderr(line) if !line.trim().is_empty() => Some(line),
-            _ => None,
-        })
-        .collect();
+    let mut said = stderr_until_closed(incoming, Instant::now() + STDERR_GRACE);
     let tail = said.split_off(said.len().saturating_sub(LAST_WORDS));
     if tail.is_empty() {
         Started::Failed(error.to_string())
     } else {
         Started::Failed(format!("{error}\n{}", tail.join("\n")))
+    }
+}
+
+/// The agent's stderr lines, read until both of its readers have ended or
+/// `deadline` passes, whichever comes first.
+fn stderr_until_closed(
+    incoming: &async_channel::Receiver<AcpIncoming>,
+    deadline: Instant,
+) -> Vec<String> {
+    let mut said = Vec::new();
+    loop {
+        match incoming.try_recv() {
+            Ok(AcpIncoming::Stderr(line)) if !line.trim().is_empty() => said.push(line),
+            Ok(_) => {}
+            Err(async_channel::TryRecvError::Closed) => return said,
+            Err(async_channel::TryRecvError::Empty) if Instant::now() >= deadline => {
+                return said;
+            }
+            Err(async_channel::TryRecvError::Empty) => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+        }
     }
 }

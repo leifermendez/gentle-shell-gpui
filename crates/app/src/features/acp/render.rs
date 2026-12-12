@@ -205,7 +205,7 @@ impl AcpView {
 
     /// The open permission request: the tool call and the agent's options.
     fn render_permission(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (_, request) = self.chat.permission.as_ref()?;
+        let request = self.chat.permission()?;
         let title = if request.title.is_empty() {
             request.tool_call_id.clone()
         } else {

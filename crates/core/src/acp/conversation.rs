@@ -3,6 +3,8 @@
 //! keywords: [AcpConversation, TranscriptEntry, TurnPhase, PermissionPrompt]
 //! GOAL: Fold an ACP agent's session updates into the transcript an external agent tab shows.
 
+use std::collections::VecDeque;
+
 use serde_json::Value;
 
 use super::StopReason;
@@ -38,8 +40,9 @@ pub struct Conversation {
     pub session: Option<String>,
     pub entries: Vec<Entry>,
     pub phase: Phase,
-    /// The open permission request and the JSON-RPC id to answer it with.
-    pub permission: Option<(Value, PermissionRequest)>,
+    /// Permission requests waiting for the user, oldest first, each with
+    /// the JSON-RPC id to answer it with.
+    pub permissions: VecDeque<(Value, PermissionRequest)>,
     /// The session's options (mode, model, ...), as the agent last reported.
     pub options: Vec<ConfigOption>,
     /// Tokens in context, of the window's size.
@@ -99,7 +102,7 @@ impl Conversation {
     /// The turn ended with `reason`; an early end says why.
     pub fn finish(&mut self, reason: &StopReason) {
         self.phase = Phase::Idle;
-        self.permission = None;
+        self.permissions.clear();
         let key = match reason {
             StopReason::EndTurn | StopReason::Other(_) => return,
             StopReason::Cancelled => "acp.stopped.cancelled",
@@ -113,26 +116,35 @@ impl Conversation {
     /// The turn failed with the agent's `message`.
     pub fn fail(&mut self, message: &str) {
         self.phase = Phase::Idle;
-        self.permission = None;
+        self.permissions.clear();
         self.entries.push(Entry::Notice(message.to_owned()));
     }
 
-    /// The agent asks to run a tool call; `id` answers it.
+    /// The agent asks to run a tool call; `id` answers it. Requests asked
+    /// while one is open wait behind it.
     pub fn ask(&mut self, id: Value, request: PermissionRequest) {
-        self.permission = Some((id, request));
+        self.permissions.push_back((id, request));
         self.phase = Phase::Asking;
     }
 
-    /// The user answered the open request: the id to respond to, once.
+    /// The request shown to the user: the oldest one waiting.
+    pub fn permission(&self) -> Option<&PermissionRequest> {
+        self.permissions.front().map(|(_, request)| request)
+    }
+
+    /// The user answered the shown request: the id to respond to, once.
     pub fn answer(&mut self) -> Option<Value> {
-        let (id, _) = self.permission.take()?;
-        self.phase = Phase::Running;
+        let (id, _) = self.permissions.pop_front()?;
+        if self.permissions.is_empty() {
+            self.phase = Phase::Running;
+        }
         Some(id)
     }
 
-    /// The user stops the turn: the open request's id, to answer cancelled.
-    pub fn stop(&mut self) -> Option<Value> {
-        self.permission.take().map(|(id, _)| id)
+    /// The user stops the turn: every waiting request's id, to answer
+    /// cancelled.
+    pub fn stop(&mut self) -> Vec<Value> {
+        self.permissions.drain(..).map(|(id, _)| id).collect()
     }
 
     /// Show `value` for option `id` at once; `false` when it is not one of
