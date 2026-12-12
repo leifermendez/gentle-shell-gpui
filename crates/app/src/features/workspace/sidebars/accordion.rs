@@ -29,6 +29,7 @@ impl Workspace {
             .gap_px();
         list = self
             .tab_list_keys(list, cx)
+            .children(self.needs_you_inbox(cx))
             .child(self.workspace_section(cx));
         let query = self.tab_search.read(cx).value().trim().to_lowercase();
         let detached = self.detached_sessions(cx);
@@ -36,13 +37,15 @@ impl Workspace {
         for mut space in self.sidebar_spaces(cx) {
             space.tabs = self.accordion_tab_count(space.index, cx);
             let tabs = self.accordion_tabs(space.index, cx);
+            let listed = !tabs.is_empty();
+            let (tabs, done) = super::thread::filter_threads(tabs, self.thread_view.filter);
             let named = space.name.to_lowercase().contains(&query);
             let sessions: Vec<&Detached> = detached
                 .iter()
                 .filter(|d| d.placement == Placement::Workspace(space.index))
                 .filter(|d| !searching || named || d.at.title.to_lowercase().contains(&query))
                 .collect();
-            if searching && tabs.is_empty() && sessions.is_empty() && !named {
+            if searching && !listed && sessions.is_empty() && !named {
                 continue;
             }
             matches += 1;
@@ -69,7 +72,7 @@ impl Workspace {
                 .border_l_1()
                 .border_color(ui::border().opacity(0.6))
                 .gap_px();
-            if tabs.is_empty() && sessions.is_empty() {
+            if !listed && sessions.is_empty() {
                 guide = guide.child(Self::quiet_row(
                     language::text(cx, "workspace.sidebar.no_sessions"),
                     INDENT - 14.,
@@ -79,6 +82,14 @@ impl Workspace {
                 guide = guide.child(self.tab_row(tab, INDENT - 14., cx));
                 if tab.panes > 1 {
                     guide = guide.children(self.split_sidebar_rows(tab, cx));
+                }
+            }
+            if !done.is_empty() {
+                guide = guide.child(self.done_fold_row(space.index, done.len(), INDENT - 14., cx));
+                if self.thread_view.unfolded.contains(&space.index) {
+                    for tab in &done {
+                        guide = guide.child(self.tab_row(tab, INDENT - 14., cx));
+                    }
                 }
             }
             for session in sessions {
@@ -101,6 +112,7 @@ impl Workspace {
             .size_full()
             .pt_2()
             .child(self.sidebar_search(cx))
+            .children(self.thread_filter_tabs(cx))
             .child(
                 div()
                     .relative()

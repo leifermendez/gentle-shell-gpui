@@ -256,8 +256,18 @@ impl Workspace {
                 }
 
                 number += 1;
-                let tip: SharedString =
-                    format!("{} · {} · {}", space.name, number, tab.tooltip(cx)).into();
+                let card = tab.card();
+                let tip: SharedString = match &card {
+                    Some(card) => format!(
+                        "{} · {} · {} · {}",
+                        space.name,
+                        number,
+                        tab.tooltip(cx),
+                        language::text(cx, super::thread::state_key(card.state))
+                    ),
+                    None => format!("{} · {} · {}", space.name, number, tab.tooltip(cx)),
+                }
+                .into();
                 let row = h_flex()
                     .id(("compact-tab", tab.id))
                     .relative()
@@ -274,7 +284,10 @@ impl Workspace {
                     .when(!self.popups_open(), |d| {
                         d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     })
-                    .child(Icon::new(tab.kind.icon()).xsmall().text_color(tab.tone()))
+                    .child(match &card {
+                        Some(card) => super::thread::state_icon(card.state).xsmall(),
+                        None => Icon::new(tab.kind.icon()).xsmall().text_color(tab.tone()),
+                    })
                     .child(
                         div()
                             .text_xs()

@@ -229,6 +229,22 @@ struct Pane {
     _subscriptions: Vec<Subscription>,
 }
 
+/// The sidebar's thread tab and the workspaces whose finished threads are
+/// unfolded; in memory only.
+pub(super) struct ThreadView {
+    pub(super) filter: gentle_core::sidebar_progress::Filter,
+    pub(super) unfolded: std::collections::HashSet<usize>,
+}
+
+impl Default for ThreadView {
+    fn default() -> Self {
+        Self {
+            filter: gentle_core::sidebar_progress::Filter::All,
+            unfolded: Default::default(),
+        }
+    }
+}
+
 /// What the sidebar's thread card reads of an agent pane besides its list,
 /// refreshed with the rest of the chrome.
 #[derive(Clone, Default, PartialEq)]
@@ -659,6 +675,7 @@ pub struct Workspace {
     workspace_rename: Option<WorkspaceRename>,
     tab_selection: Option<TabSelection>,
     tab_search: Entity<InputState>,
+    thread_view: ThreadView,
     save_task: Option<Task<()>>,
     /// Re-reads every pane's title and busy state once a second (non-agent
     /// views can't be observed through `AnyView`), redrawing only on change.
@@ -918,6 +935,7 @@ impl Workspace {
             workspace_rename: None,
             tab_selection: None,
             tab_search,
+            thread_view: ThreadView::default(),
             save_task: None,
             notices: cx.new(|_| Notices::default()),
             renaming: None,
