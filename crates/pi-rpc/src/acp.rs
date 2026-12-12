@@ -361,6 +361,7 @@ fn read_stderr(stderr: impl Read, tx: &async_channel::Sender<AcpIncoming>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use serde_json::json;
 
     /// A stand-in agent: `initialize` gets a result, `session/new` the
@@ -464,6 +465,7 @@ done"#;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     fn next_notification(rx: &async_channel::Receiver<AcpIncoming>) -> (String, Value) {
         loop {
             match rx.recv_blocking().expect("agent still running") {

@@ -374,5 +374,6 @@ impl AcpView {
     }
 }
 
-#[cfg(test)]
+// The tab's tests drive a POSIX shell stand-in for the agent.
+#[cfg(all(test, unix))]
 mod tests;
