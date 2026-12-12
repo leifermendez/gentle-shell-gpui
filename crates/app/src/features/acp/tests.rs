@@ -22,7 +22,8 @@ fn temp_dir(test: &str) -> PathBuf {
 /// `acp` answers `initialize` and `session/new` (one `mode` option), streams
 /// "Hola" for a prompt, asks permission for a tool call, then reports it
 /// done and ends the turn. It refuses option changes while `dir/reject`
-/// exists. Every line it reads is logged to `dir/log`.
+/// exists, and dies on a prompt while `dir/die` exists. Every line it
+/// reads is logged to `dir/log`.
 fn stand_in(dir: &Path, signed_in: bool) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
@@ -39,6 +40,7 @@ case "$1" in
           if [ -f "{reject}" ]; then printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32602,"message":"mode unavailable"}}}}\n' "$id"
           else printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"; fi ;;
         *'"method":"session/prompt"'*)
+          if [ -f "{die}" ]; then exit 1; fi
           printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Hola"}}}}}}}}\n'
           printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run tests","kind":"execute","status":"pending"}}}}}}\n'
           printf '{{"jsonrpc":"2.0","id":"p-1","method":"session/request_permission","params":{{"sessionId":"s1","toolCall":{{"toolCallId":"t1","title":"Run tests"}},"options":[{{"optionId":"allow","name":"Allow","kind":"allow_once"}},{{"optionId":"reject","name":"Reject","kind":"reject_once"}}]}}}}\n'
@@ -50,7 +52,8 @@ case "$1" in
 esac
 "#,
         log = dir.join("log").display(),
-        reject = dir.join("reject").display()
+        reject = dir.join("reject").display(),
+        die = dir.join("die").display()
     );
     let program = dir.join("cursor-agent");
     std::fs::write(&program, script).unwrap();
@@ -276,4 +279,29 @@ fn diff_counts_count_repeated_lines() {
     assert_eq!(diff_counts(Some("a\n}\n"), "a\n}\n}\n"), (0, 1));
     assert_eq!(diff_counts(None, "x\nx\n"), (0, 2));
     assert_eq!(diff_counts(Some("a\nb\n"), "a\nc\n"), (1, 1));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn an_agent_that_dies_mid_turn_ends_the_turn(cx: &mut gpui::TestAppContext) {
+    let dir = temp_dir("mid-turn");
+    let program = stand_in(&dir, true);
+    std::fs::write(dir.join("die"), "").unwrap();
+    cx.executor().allow_parking();
+    let (view, window) = tab(program, dir.clone(), cx);
+    let cx = &mut gpui_kit::VisualTestContext::from_window(window, cx);
+    settle(&view, cx, |view| view.status != Status::Starting);
+    view.update_in(cx, |view, window, cx| {
+        view.composer
+            .update(cx, |input, cx| input.set_value("hola", window, cx));
+        view.submit(window, cx);
+    });
+    settle(&view, cx, |view| {
+        view.chat.phase == Phase::Idle && matches!(view.status, Status::Exited(_))
+    });
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.status, Status::Exited(Some(1)));
+        assert_eq!(view.chat.phase, Phase::Idle, "no spinner for a dead agent");
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
 }
