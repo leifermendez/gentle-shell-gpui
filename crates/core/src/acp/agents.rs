@@ -66,6 +66,23 @@ impl ExternalAgent {
             zed.join("external_agents/registry").join(self.id),
         ]
     }
+
+    /// The sign-in command typed in a terminal for `program`: quoted for a
+    /// POSIX shell, or for PowerShell (`windows`), when the path needs it.
+    pub fn login_command(&self, program: &str, windows: bool) -> String {
+        let args = self.login_args.join(" ");
+        if windows {
+            return format!("& '{}' {args}", program.replace('\'', "''"));
+        }
+        let plain = program
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c));
+        if plain {
+            format!("{program} {args}")
+        } else {
+            format!("'{}' {args}", program.replace('\'', r"'\''"))
+        }
+    }
 }
 
 /// The newest of Zed's build folders (`v_2026.12.10_<hash>`): their names

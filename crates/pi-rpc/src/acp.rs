@@ -15,13 +15,14 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
+use gentle_core::acp::agents::{self, ExternalAgent, newest_build};
 use gentle_core::acp::{self, Message, RpcError};
 use serde_json::Value;
 
@@ -32,6 +33,63 @@ pub struct AcpSpec {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, OsString)>,
+}
+
+impl AcpSpec {
+    /// `agent` at `program` as an ACP server working in `cwd`, finding the
+    /// tools its own shell would.
+    pub fn serve(agent: &ExternalAgent, program: PathBuf, cwd: PathBuf) -> Self {
+        Self {
+            program,
+            args: agent.acp_args.iter().map(|arg| arg.to_string()).collect(),
+            cwd,
+            env: vec![("PATH".into(), crate::child_path())],
+        }
+    }
+}
+
+/// Where `agent` is installed: on the PATH, else in its known folders.
+pub fn locate(agent: &ExternalAgent) -> Option<PathBuf> {
+    crate::find_program(agent.program)
+        .or_else(|| locate_in(agent, &crate::home::home_dir(), std::env::consts::OS))
+}
+
+/// [`locate`] off the PATH: each of `agent`'s install folders under `home`;
+/// a folder of builds gives its newest.
+pub fn locate_in(agent: &ExternalAgent, home: &Path, os: &str) -> Option<PathBuf> {
+    agent
+        .install_candidates(home, os)
+        .into_iter()
+        .find_map(|candidate| {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+            let mut builds: Vec<String> = std::fs::read_dir(&candidate)
+                .ok()?
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .collect();
+            let program = candidate
+                .join(newest_build(&mut builds)?)
+                .join("dist-package")
+                .join(agent.program);
+            program.is_file().then_some(program)
+        })
+}
+
+/// Whether `agent` at `program` is signed in, from its status command;
+/// `None` when it can't tell (an error, an older build, no answer in time).
+pub fn signed_in(program: &Path, agent: &ExternalAgent) -> Option<bool> {
+    let mut command = crate::command(program);
+    command
+        .args(agent.status_args)
+        .env("PATH", crate::child_path())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    let (ok, stdout) = crate::output_within(&mut command, Duration::from_secs(15))?;
+    if !ok {
+        return None;
+    }
+    agents::signed_in(&stdout)
 }
 
 /// What the agent sends that is not the answer to a client request.
@@ -334,6 +392,76 @@ done"#;
             env: Vec::new(),
         })
         .unwrap()
+    }
+
+    #[test]
+    fn an_agent_is_found_in_its_installer_folder_then_in_zeds_newest_build() {
+        let agent = gentle_core::acp::agents::cursor();
+        let home = scratch("locate");
+        assert_eq!(locate_in(&agent, &home, "linux"), None);
+
+        let registry = home.join(".local/share/zed/external_agents/registry/cursor");
+        for build in ["v_2026.11.01_aaa", "v_2026.12.10_bbb"] {
+            let dist = registry.join(build).join("dist-package");
+            std::fs::create_dir_all(&dist).unwrap();
+            std::fs::write(dist.join("cursor-agent"), "").unwrap();
+        }
+        std::fs::create_dir_all(registry.join("tmp")).unwrap();
+        assert_eq!(
+            locate_in(&agent, &home, "linux"),
+            Some(registry.join("v_2026.12.10_bbb/dist-package/cursor-agent"))
+        );
+
+        let own = home.join(".local/bin");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("cursor-agent"), "").unwrap();
+        assert_eq!(
+            locate_in(&agent, &home, "linux"),
+            Some(own.join("cursor-agent")),
+            "its own installer wins"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pi-rpc-acp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_agent_starts_as_an_acp_server_with_the_merged_path() {
+        let agent = gentle_core::acp::agents::cursor();
+        let spec = AcpSpec::serve(&agent, "/opt/cursor-agent".into(), "/work".into());
+        assert_eq!(spec.program, PathBuf::from("/opt/cursor-agent"));
+        assert_eq!(spec.args, ["acp"]);
+        assert_eq!(spec.cwd, PathBuf::from("/work"));
+        assert_eq!(
+            spec.env,
+            [("PATH".to_string(), crate::child_path())],
+            "it finds the tools its own shell would"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_sign_in_state_comes_from_the_status_command() {
+        let dir = scratch("status");
+        let program = dir.join("agent");
+        let write = |body: &str| {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let agent = gentle_core::acp::agents::cursor();
+        write(r#"[ "$1 $2 $3" = "status --format json" ] && echo '{"isAuthenticated":true}'"#);
+        assert_eq!(signed_in(&program, &agent), Some(true));
+        write(r#"echo '{"isAuthenticated":false}'"#);
+        assert_eq!(signed_in(&program, &agent), Some(false));
+        write("echo 'Not logged in'; exit 1");
+        assert_eq!(signed_in(&program, &agent), None, "it can't tell");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn next_notification(rx: &async_channel::Receiver<AcpIncoming>) -> (String, Value) {

@@ -505,3 +505,23 @@ fn a_permission_request_offers_the_agents_options() {
         json!({"outcome": {"outcome": "cancelled"}})
     );
 }
+
+#[test]
+fn the_sign_in_command_is_typed_so_the_shell_runs_that_very_program() {
+    let cursor = acp::agents::cursor();
+    assert_eq!(
+        cursor.login_command("/home/me/.local/bin/cursor-agent", false),
+        "/home/me/.local/bin/cursor-agent login"
+    );
+    assert_eq!(
+        cursor.login_command(
+            "/Users/me/Library/Application Support/Zed/it's/cursor-agent",
+            false
+        ),
+        r"'/Users/me/Library/Application Support/Zed/it'\''s/cursor-agent' login"
+    );
+    assert_eq!(
+        cursor.login_command(r"C:\Users\me\AppData\Local\Zed\o'k\cursor-agent.exe", true),
+        r"& 'C:\Users\me\AppData\Local\Zed\o''k\cursor-agent.exe' login"
+    );
+}

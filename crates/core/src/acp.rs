@@ -14,6 +14,7 @@
 use serde_json::{Value, json};
 
 pub mod agents;
+pub mod conversation;
 mod session;
 mod update;
 
