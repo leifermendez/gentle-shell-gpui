@@ -214,7 +214,10 @@ impl AcpView {
                     self.stderr.pop_front();
                 }
                 self.stderr.push_back(line);
-                return;
+                // The exit card quotes these; lines can trail the exit.
+                if !matches!(self.status, Status::Exited(_)) {
+                    return;
+                }
             }
             AcpIncoming::Exited(code) => {
                 self.process = None;
@@ -297,12 +300,14 @@ impl AcpView {
         let Some((process, session)) = self.ready() else {
             return;
         };
+        let previous = self.chat.option(id).map(|option| option.current.clone());
         if !self.chat.choose(id, value) {
             return;
         }
+        let id = id.to_owned();
         let set = process.request(
             "session/set_config_option",
-            acp::set_config_params(&session, id, value),
+            acp::set_config_params(&session, &id, value),
         );
         self._config = cx.spawn(async move |this, cx| {
             let result = set.await;
@@ -314,7 +319,12 @@ impl AcpView {
                             this.chat.options = options;
                         }
                     }
-                    Err(error) => this.chat.entries.push(Entry::Notice(error.to_string())),
+                    Err(error) => {
+                        if let Some(previous) = &previous {
+                            this.chat.choose(&id, previous);
+                        }
+                        this.chat.entries.push(Entry::Notice(error.to_string()));
+                    }
                 }
                 cx.notify();
             });

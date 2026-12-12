@@ -6,6 +6,7 @@ use gentle_core::acp::ToolStatus;
 use gentle_core::acp::agents;
 use gentle_core::acp::conversation::{Entry, Phase};
 
+use super::render::{diff_counts, usage_percent};
 use super::{AcpView, Status};
 use crate::shared::pane::RunInTerminal;
 
@@ -20,7 +21,8 @@ fn temp_dir(test: &str) -> PathBuf {
 /// A stand-in `cursor-agent`: `status` says whether it is `signed_in`;
 /// `acp` answers `initialize` and `session/new` (one `mode` option), streams
 /// "Hola" for a prompt, asks permission for a tool call, then reports it
-/// done and ends the turn. Every line it reads is logged to `dir/log`.
+/// done and ends the turn. It refuses option changes while `dir/reject`
+/// exists. Every line it reads is logged to `dir/log`.
 fn stand_in(dir: &Path, signed_in: bool) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
@@ -33,7 +35,9 @@ case "$1" in
       case "$line" in
         *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
         *'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"s1","configOptions":[{{"id":"mode","name":"Mode","type":"select","currentValue":"agent","options":[{{"value":"agent","name":"Agent"}},{{"value":"plan","name":"Plan"}}]}}]}}}}\n' "$id" ;;
-        *'"method":"session/set_config_option"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id" ;;
+        *'"method":"session/set_config_option"'*)
+          if [ -f "{reject}" ]; then printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32602,"message":"mode unavailable"}}}}\n' "$id"
+          else printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"; fi ;;
         *'"method":"session/prompt"'*)
           printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Hola"}}}}}}}}\n'
           printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run tests","kind":"execute","status":"pending"}}}}}}\n'
@@ -45,7 +49,8 @@ case "$1" in
     done ;;
 esac
 "#,
-        log = dir.join("log").display()
+        log = dir.join("log").display(),
+        reject = dir.join("reject").display()
     );
     let program = dir.join("cursor-agent");
     std::fs::write(&program, script).unwrap();
@@ -228,4 +233,47 @@ fn signing_in_types_the_agents_login_in_a_terminal(cx: &mut gpui::TestAppContext
         }]
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_refused_option_change_goes_back(cx: &mut gpui::TestAppContext) {
+    let dir = temp_dir("refused");
+    let program = stand_in(&dir, true);
+    std::fs::write(dir.join("reject"), "").unwrap();
+    cx.executor().allow_parking();
+    let (view, window) = tab(program, dir.clone(), cx);
+    let cx = &mut gpui_kit::VisualTestContext::from_window(window, cx);
+    settle(&view, cx, |view| view.status != Status::Starting);
+    view.update(cx, |view, cx| view.choose("mode", "plan", cx));
+    settle(&view, cx, |view| {
+        matches!(view.chat.entries.last(), Some(Entry::Notice(_)))
+    });
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.chat.option("mode").map(|o| o.current.as_str()),
+            Some("agent")
+        );
+        assert!(
+            matches!(view.chat.entries.last(), Some(Entry::Notice(n)) if n.contains("mode unavailable")),
+            "{:?}",
+            view.chat.entries
+        );
+    });
+    view.update(cx, |view, _| view.process = None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn usage_reads_as_a_percent_even_for_huge_counts() {
+    assert_eq!(usage_percent(50, 200), 25);
+    assert_eq!(usage_percent(u64::MAX, u64::MAX), 100);
+    assert_eq!(usage_percent(10, 0), 100);
+}
+
+#[test]
+fn diff_counts_count_repeated_lines() {
+    assert_eq!(diff_counts(Some("a\n}\n"), "a\n}\n}\n"), (0, 1));
+    assert_eq!(diff_counts(None, "x\nx\n"), (0, 2));
+    assert_eq!(diff_counts(Some("a\nb\n"), "a\nc\n"), (1, 1));
 }

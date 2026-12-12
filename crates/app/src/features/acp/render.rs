@@ -56,7 +56,7 @@ impl AcpView {
                         .flex_shrink_0()
                         .text_xs()
                         .text_color(ui::faint())
-                        .child(format!("{}%", used * 100 / size.max(1))),
+                        .child(format!("{}%", usage_percent(used, size))),
                 )
             })
             .when(running, |d| {
@@ -75,7 +75,6 @@ impl AcpView {
                     .xsmall()
                     .icon(Icon::new(IconName::RefreshCw))
                     .tooltip(language::text(cx, "acp.restart"))
-                    .disabled(self.status == Status::Starting)
                     .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
             )
     }
@@ -509,15 +508,26 @@ fn tool_card(ix: usize, call: &ToolCall) -> AnyElement {
         .into_any_element()
 }
 
-/// Lines only in the old text and only in the new one; an approximation
-/// that compares line sets, enough for a card's counts.
-fn diff_counts(old: Option<&str>, new: &str) -> (usize, usize) {
-    let old: std::collections::HashSet<&str> = old.unwrap_or_default().lines().collect();
-    let new_lines: std::collections::HashSet<&str> = new.lines().collect();
-    (
-        old.difference(&new_lines).count(),
-        new_lines.difference(&old).count(),
-    )
+/// How much of the context window is used, in percent, at most 100.
+pub(super) fn usage_percent(used: u64, size: u64) -> u64 {
+    let percent = u128::from(used) * 100 / u128::from(size.max(1));
+    percent.min(100) as u64
+}
+
+/// Lines only in the old text and only in the new one, each line counted
+/// as often as it appears; an approximation that ignores order, enough for
+/// a card's counts.
+pub(super) fn diff_counts(old: Option<&str>, new: &str) -> (usize, usize) {
+    let mut seen: std::collections::HashMap<&str, isize> = std::collections::HashMap::new();
+    for line in old.unwrap_or_default().lines() {
+        *seen.entry(line).or_default() -= 1;
+    }
+    for line in new.lines() {
+        *seen.entry(line).or_default() += 1;
+    }
+    seen.values().fold((0, 0), |(removed, added), &n| {
+        (removed + (-n).max(0) as usize, added + n.max(0) as usize)
+    })
 }
 
 /// The agent's plan, one line per step with its status.
