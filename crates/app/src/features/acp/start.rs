@@ -81,8 +81,7 @@ fn failed(
     {
         return Started::SignedOut { program };
     }
-    let mut said = stderr_until_closed(incoming, Instant::now() + STDERR_GRACE);
-    let tail = said.split_off(said.len().saturating_sub(LAST_WORDS));
+    let tail = stderr_until_closed(incoming, Instant::now() + STDERR_GRACE);
     if tail.is_empty() {
         Started::Failed(error.to_string())
     } else {
@@ -90,24 +89,27 @@ fn failed(
     }
 }
 
-/// The agent's stderr lines, read until both of its readers have ended or
-/// `deadline` passes, whichever comes first.
-fn stderr_until_closed(
+/// The agent's last stderr lines, read until both of its readers have
+/// ended or `deadline` passes, whichever comes first.
+pub(super) fn stderr_until_closed(
     incoming: &async_channel::Receiver<AcpIncoming>,
     deadline: Instant,
 ) -> Vec<String> {
-    let mut said = Vec::new();
-    loop {
+    let mut said = std::collections::VecDeque::with_capacity(LAST_WORDS);
+    while Instant::now() < deadline {
         match incoming.try_recv() {
-            Ok(AcpIncoming::Stderr(line)) if !line.trim().is_empty() => said.push(line),
-            Ok(_) => {}
-            Err(async_channel::TryRecvError::Closed) => return said,
-            Err(async_channel::TryRecvError::Empty) if Instant::now() >= deadline => {
-                return said;
+            Ok(AcpIncoming::Stderr(line)) if !line.trim().is_empty() => {
+                if said.len() == LAST_WORDS {
+                    said.pop_front();
+                }
+                said.push_back(line);
             }
+            Ok(_) => {}
+            Err(async_channel::TryRecvError::Closed) => break,
             Err(async_channel::TryRecvError::Empty) => {
                 std::thread::sleep(Duration::from_millis(10))
             }
         }
     }
+    said.into()
 }

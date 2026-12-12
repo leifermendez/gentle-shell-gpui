@@ -443,21 +443,25 @@ fn tool_card(ix: usize, call: &ToolCall) -> AnyElement {
     } else {
         call.title.clone()
     };
-    let body = call.content.iter().map(|content| match content {
-        ToolContent::Text(text) | ToolContent::Terminal(text) => {
+    // A terminal entry carries only an id: this client runs no terminals.
+    let body = call.content.iter().filter_map(|content| match content {
+        ToolContent::Terminal(_) => None,
+        ToolContent::Text(text) => {
             let lines: Vec<&str> = text.lines().collect();
             let shown = lines[lines.len().saturating_sub(TOOL_LINES)..].join("\n");
-            div()
-                .font_family(ui::mono())
-                .text_size(ui::code_rems(11.))
-                .text_color(ui::muted())
-                .whitespace_normal()
-                .child(shown)
-                .into_any_element()
+            Some(
+                div()
+                    .font_family(ui::mono())
+                    .text_size(ui::code_rems(11.))
+                    .text_color(ui::muted())
+                    .whitespace_normal()
+                    .child(shown)
+                    .into_any_element(),
+            )
         }
         ToolContent::Diff { path, old, new } => {
             let (removed, added) = diff_counts(old.as_deref(), new);
-            h_flex()
+            let row = h_flex()
                 .gap_2()
                 .text_xs()
                 .child(
@@ -475,8 +479,8 @@ fn tool_card(ix: usize, call: &ToolCall) -> AnyElement {
                         .child(path.clone()),
                 )
                 .child(div().text_color(ui::success()).child(format!("+{added}")))
-                .child(div().text_color(ui::danger()).child(format!("-{removed}")))
-                .into_any_element()
+                .child(div().text_color(ui::danger()).child(format!("-{removed}")));
+            Some(row.into_any_element())
         }
     });
     v_flex()

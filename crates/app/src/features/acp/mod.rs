@@ -11,7 +11,7 @@
 mod render;
 mod start;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -62,7 +62,8 @@ pub struct AcpView {
     _start: Task<()>,
     _incoming: Task<()>,
     _turn: Task<()>,
-    _config: Task<()>,
+    /// The pending reply to each option change, by option id.
+    _config: HashMap<String, Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -122,7 +123,7 @@ impl AcpView {
             _start: Task::ready(()),
             _incoming: Task::ready(()),
             _turn: Task::ready(()),
-            _config: Task::ready(()),
+            _config: HashMap::new(),
             _subscriptions: subscriptions,
         };
         this.restart(cx);
@@ -144,7 +145,7 @@ impl AcpView {
         self.process = None;
         self._incoming = Task::ready(());
         self._turn = Task::ready(());
-        self._config = Task::ready(());
+        self._config.clear();
         self.chat = Conversation::default();
         self.markdown.clear();
         self.stderr.clear();
@@ -260,6 +261,7 @@ impl AcpView {
                         this.chat.fail(&error.message);
                         if let Some(program) = this.program.clone() {
                             this.process = None;
+                            this._incoming = Task::ready(());
                             this.status = Status::SignedOut { program };
                         }
                     }
@@ -309,7 +311,8 @@ impl AcpView {
             "session/set_config_option",
             acp::set_config_params(&session, &id, value),
         );
-        self._config = cx.spawn(async move |this, cx| {
+        let key = id.clone();
+        let task = cx.spawn(async move |this, cx| {
             let result = set.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
@@ -329,6 +332,7 @@ impl AcpView {
                 cx.notify();
             });
         });
+        self._config.insert(key, task);
         cx.notify();
     }
 

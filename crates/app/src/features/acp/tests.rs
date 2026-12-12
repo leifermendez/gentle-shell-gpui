@@ -7,6 +7,7 @@ use gentle_core::acp::agents;
 use gentle_core::acp::conversation::{Entry, Phase};
 
 use super::render::{diff_counts, usage_percent};
+use super::start::stderr_until_closed;
 use super::{AcpView, Status};
 use crate::shared::pane::RunInTerminal;
 
@@ -19,10 +20,11 @@ fn temp_dir(test: &str) -> PathBuf {
 }
 
 /// A stand-in `cursor-agent`: `status` says whether it is `signed_in`;
-/// `acp` answers `initialize` and `session/new` (one `mode` option), streams
+/// `acp` answers `initialize` and `session/new` (`mode` and `model`), streams
 /// "Hola" for a prompt, asks permission for a tool call, then reports it
 /// done and ends the turn. It refuses option changes while `dir/reject`
-/// exists, and dies on a prompt while `dir/die` exists. Every line it
+/// exists, dies on a prompt while `dir/die` exists, and answers a prompt
+/// "authentication required" while `dir/expired` exists. Every line it
 /// reads is logged to `dir/log`.
 fn stand_in(dir: &Path, signed_in: bool) -> PathBuf {
     let script = format!(
@@ -35,12 +37,13 @@ case "$1" in
       id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
       case "$line" in
         *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
-        *'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"s1","configOptions":[{{"id":"mode","name":"Mode","type":"select","currentValue":"agent","options":[{{"value":"agent","name":"Agent"}},{{"value":"plan","name":"Plan"}}]}}]}}}}\n' "$id" ;;
+        *'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"s1","configOptions":[{{"id":"mode","name":"Mode","type":"select","currentValue":"agent","options":[{{"value":"agent","name":"Agent"}},{{"value":"plan","name":"Plan"}}]}},{{"id":"model","name":"Model","type":"select","currentValue":"auto","options":[{{"value":"auto","name":"Auto"}},{{"value":"fast","name":"Fast"}}]}}]}}}}\n' "$id" ;;
         *'"method":"session/set_config_option"'*)
           if [ -f "{reject}" ]; then printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32602,"message":"mode unavailable"}}}}\n' "$id"
           else printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"; fi ;;
         *'"method":"session/prompt"'*)
           if [ -f "{die}" ]; then exit 1; fi
+          if [ -f "{expired}" ]; then printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"Authentication required"}}}}\n' "$id"; continue; fi
           printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Hola"}}}}}}}}\n'
           printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run tests","kind":"execute","status":"pending"}}}}}}\n'
           printf '{{"jsonrpc":"2.0","id":"p-1","method":"session/request_permission","params":{{"sessionId":"s1","toolCall":{{"toolCallId":"t1","title":"Run tests"}},"options":[{{"optionId":"allow","name":"Allow","kind":"allow_once"}},{{"optionId":"reject","name":"Reject","kind":"reject_once"}}]}}}}\n'
@@ -53,7 +56,8 @@ esac
 "#,
         log = dir.join("log").display(),
         reject = dir.join("reject").display(),
-        die = dir.join("die").display()
+        die = dir.join("die").display(),
+        expired = dir.join("expired").display()
     );
     let program = dir.join("cursor-agent");
     std::fs::write(&program, script).unwrap();
@@ -248,14 +252,22 @@ fn a_refused_option_change_goes_back(cx: &mut gpui::TestAppContext) {
     let (view, window) = tab(program, dir.clone(), cx);
     let cx = &mut gpui_kit::VisualTestContext::from_window(window, cx);
     settle(&view, cx, |view| view.status != Status::Starting);
-    view.update(cx, |view, cx| view.choose("mode", "plan", cx));
+    view.update(cx, |view, cx| {
+        view.choose("mode", "plan", cx);
+        view.choose("model", "fast", cx);
+    });
     settle(&view, cx, |view| {
-        matches!(view.chat.entries.last(), Some(Entry::Notice(_)))
+        view.chat.option("mode").map(|o| o.current.as_str()) == Some("agent")
+            && view.chat.option("model").map(|o| o.current.as_str()) == Some("auto")
     });
     view.read_with(cx, |view, _| {
         assert_eq!(
             view.chat.option("mode").map(|o| o.current.as_str()),
             Some("agent")
+        );
+        assert_eq!(
+            view.chat.option("model").map(|o| o.current.as_str()),
+            Some("auto")
         );
         assert!(
             matches!(view.chat.entries.last(), Some(Entry::Notice(n)) if n.contains("mode unavailable")),
@@ -304,4 +316,56 @@ fn an_agent_that_dies_mid_turn_ends_the_turn(cx: &mut gpui::TestAppContext) {
         assert_eq!(view.chat.phase, Phase::Idle, "no spinner for a dead agent");
     });
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_session_that_expires_mid_use_asks_to_sign_in_again(cx: &mut gpui::TestAppContext) {
+    let dir = temp_dir("expired");
+    let program = stand_in(&dir, true);
+    std::fs::write(dir.join("expired"), "").unwrap();
+    cx.executor().allow_parking();
+    let (view, window) = tab(program.clone(), dir.clone(), cx);
+    let cx = &mut gpui_kit::VisualTestContext::from_window(window, cx);
+    settle(&view, cx, |view| view.status != Status::Starting);
+    view.update_in(cx, |view, window, cx| {
+        view.composer
+            .update(cx, |input, cx| input.set_value("hola", window, cx));
+        view.submit(window, cx);
+    });
+    settle(&view, cx, |view| view.status != Status::Ready);
+    // The agent's exit, which follows, must not replace the sign-in card.
+    for _ in 0..50 {
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.status,
+            Status::SignedOut {
+                program: program.clone()
+            }
+        );
+        assert_eq!(view.chat.phase, Phase::Idle);
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_flood_of_stderr_stops_at_the_deadline_with_the_last_lines() {
+    let (tx, rx) = async_channel::unbounded();
+    let flooding = std::thread::spawn(move || {
+        for n in 0.. {
+            let line = pi_rpc::acp::AcpIncoming::Stderr(format!("line {n}"));
+            if tx.send_blocking(line).is_err() {
+                return;
+            }
+        }
+    });
+    let started = std::time::Instant::now();
+    let said = stderr_until_closed(&rx, started + std::time::Duration::from_millis(100));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(said.len(), 6, "{said:?}");
+    drop(rx);
+    flooding.join().unwrap();
 }

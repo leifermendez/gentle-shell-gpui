@@ -191,10 +191,12 @@ mod tests {
 
         let signed_out = AgentState::of(Some(program.clone()), Some(false));
         assert_eq!(signed_out.label(), "providers.external.signed_out");
-        assert_eq!(
-            signed_out.sign_in(&cursor).as_deref(),
-            Some("/home/me/.local/bin/cursor-agent login")
-        );
+        let login = if cfg!(windows) {
+            "& '/home/me/.local/bin/cursor-agent' login"
+        } else {
+            "/home/me/.local/bin/cursor-agent login"
+        };
+        assert_eq!(signed_out.sign_in(&cursor).as_deref(), Some(login));
 
         // A status it can't read still offers the sign-in.
         let unknown = AgentState::of(Some(program), None);
