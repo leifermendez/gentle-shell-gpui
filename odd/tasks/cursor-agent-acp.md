@@ -35,16 +35,16 @@ Decisions:
 
 ## Tasks
 
-- [ ] T1 — map `session/`, `PiProcess` call sites, tab lifecycle, capabilities gating, test fakes — delegated explorer (Mapping trigger) — running
+- [x] T1 — map — the delegated explorer never returned; mapped inline with bounded lookups instead (`shared/pane.rs` `PaneKind`/`PaneFactories`, `workspace/panes.rs`, the Issues pane as the template, `open_setup_terminal`). Route: a separate pane kind with its own view, so no `session/` code changes (S9)
 - [x] T2 — S1–S5, S7, S10 protocol model `gentle_core::acp` (framing, request builders, `initialize` / `session/new` / `session/update` / `request_permission` parsers, auth-required detection; `acp::agents`: Cursor's commands, install places, sign-in status) — inline — RED (missing module) / GREEN 19 tests in `crates/core/tests/acp.rs`; core 949 passed
 - [x] T3 — S1, S4 transport `pi_rpc::acp` (spawn, reader threads, id correlation, refusal of unserved agent requests, shutdown) — inline — RED (missing types) / GREEN 4 tests, 8 repeated runs; live probe `tests/acp_live.rs` (ignored by default) passed against `cursor-agent` 2026.12.10: 57 models, mode set to `plan`; pi-rpc 344 passed; clippy clean. `pi-rpc` now depends on `gentle-core` (`docs/architecture.md` rule 1). Risk: item 5 (a new internal crate dependency) and item 4 (reader threads, request correlation)
-- [ ] T4 — S1–S3, S8 ACP tab in the app (route decided after T1)
-- [ ] T5 — S4 permission dialog
-- [ ] T6 — S5 model and mode pickers
-- [ ] T7 — S6 sign-in card
-- [ ] T8 — S7 Providers "External agents" section
-- [ ] T9 — locales (en/es), `docs/features.md`, `docs/integrations.md`
-- [ ] T10 — S9 full suites, clippy, rebuild and reinstall BBC Shell
+- [x] T4 — S1–S3, S8 ACP tab: `gentle_core::acp::conversation` (transcript fold), `features/acp/` (`AcpView`, `start.rs`, `render.rs`), `PaneKind::ExternalAgent` + factory, **+** menu and ⌘K entry — inline — RED (missing module) / GREEN 8 tests `crates/core/tests/acp_conversation.rs`; view test `a_turn_streams_asks_permission_and_ends` against a stand-in agent
+- [x] T5 — S4 permission card (agent's options, Dismiss = cancelled) — inline — covered by the view test (answer `selected`/`allow` reaches the agent) and core `a_permission_waits_for_one_answer_and_a_cancel_drops_it`
+- [x] T6 — S5 mode/model dropdowns from `configOptions`, `session/set_config_option` — inline — view test asserts `configId: mode` sent; core `options_follow_the_agent_and_a_choice_shows_at_once`
+- [x] T7 — S6, S10 sign-in card (`RunInTerminal` → `open_setup_terminal`, `login_command` quoting) and not-installed card — inline — view test `signing_in_types_the_agents_login_in_a_terminal`; pi-rpc `locate_in`/`serve`/`signed_in` tests (RED missing fns / GREEN 7); core `login_command` test
+- [x] T8 — S7 Providers "External agents" section (`features/providers/external.rs`, local backend only, nothing written to `auth.json`) — inline — unit test `an_agent_shows_signed_in_or_a_sign_in_button_for_its_own_program`
+- [x] T9 — locales en/es (`acp.*`, `providers.external.*`, pane kind, menu, palette), `docs/features.md`, `docs/integrations.md` (map row + ACP section), `docs/architecture.md` module map — inline — structural readback
+- [x] T10 — S9 full suites (core 958, pi-rpc 343 + 1 ignored, app 1495 / 3 ignored), clippy 0 warnings; `dist` build + `packaging/macos/bundle.sh aarch64-apple-darwin 0.1.36` (server binary reused from the installed 0.1.36: unchanged by this feature), installed to `~/Applications/BBC Shell.app` (old bundle kept as a backup under `/tmp`), `codesign --verify --deep` passed. GUI not opened: another running BBC Shell (a dev build from another worktree) takes the launch (single instance, `platform/instance.rs`)
 
 ## Log
 
@@ -52,3 +52,5 @@ Decisions:
 - L2 (2026-12-12) Recommended native ACP over the bridge: the bridge hides Cursor's tool calls, diffs and permissions, and lives outside this repository. Isolated as a separate tab kind so Pi tabs are untouched.
 - L3 (2026-12-12) User: "crear un plan para implementar", then the sign-in and Providers questions (S6, S7), then "/delivery-coordinator implementa en mi app BBC Shell . app". Issue #23 created (no duplicate among the fork's 8 issues), claimed (`free` → `claimed-by-you`); no GitHub Project board is linked (gap). Worktree verified by `check-worktree-guard`. Lane: high-risk (process boundary, new backend kind).
 - L4 (2026-12-12) `session/set_config_option { sessionId, configId, value }` (no `type`) works with Cursor Agent 2026.12.10. `cursor-agent status --format json` gives `isAuthenticated`. Discovery: PATH, then `~/.local/bin/cursor-agent`, then Zed's newest `external_agents/registry/cursor/v_*/dist-package/cursor-agent`. Quality gate: `bbc extract-diff-scope` covers only TS/JS (0 records for Rust); TypeSafe/EarlyReturn/BigO checked by hand on the Rust diff.
+- L5 (2026-12-12) User: "conitnue". T1's explorer had not returned; mapped inline. T4–T9 implemented inline (no Writer trigger: one dependent chain). Suites: core 958 passed (926 lib + 20 + 8 + 4), pi-rpc 343 passed + 1 ignored live probe, app 1495 passed / 3 ignored; clippy clean. `cargo fmt --all` touched six unrelated files with pre-existing drift; restored to HEAD. Risk: item 6 partly (rendering has no visual test; behavior covered by view tests) and item 4 (UI-thread event pump from reader threads, covered by the stand-in agent test).
+- L6 (2026-12-12) T10: bundle installed; GUI smoke check pending until the other running instance is closed. Next: push + PR (user decision), review-loop, risk-scout residual_risk, workflow-auditor.
