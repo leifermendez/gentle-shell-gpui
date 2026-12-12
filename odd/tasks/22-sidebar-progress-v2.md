@@ -22,9 +22,9 @@ Design source: "Barra lateral · progreso v2 (mejorada)" (`SidebarProgresoV2.dc.
 
 | ID | Specs | Route | Status | Evidence |
 |---|---|---|---|---|
-| T1 | S2 S3 S5 S6 S7 S8 S10 | delegated (context backstop) | done (commit below) | `crates/core/src/sidebar_progress.rs`: RED (missing module) → GREEN 10/10; clippy and fmt clean |
-| T2 | S3 S4 S7 S10 | delegated (context backstop) | open | snapshot plumbing: stuck-since stamp, next step, block note, ODD phase reach the sidebar entries |
-| T3 | S2 S3 S4 S6 S7 S9 | delegated (context backstop) | open | thread card (state icon, 3 lines, bar, stage dots), workspace per-state dots, locales |
+| T1 | S2 S3 S5 S6 S7 S8 S10 | delegated (context backstop) | done (35ee8d80) | `crates/core/src/sidebar_progress.rs`: RED (missing module) → GREEN 10/10; clippy and fmt clean |
+| T2 | S3 S4 S7 S10 | inline (writer launches interrupted) | done (with T3) | `Session::dialog_title`/`phase`, `TodoBrief.tasks`, `PaneThread` on `Pane`, `TabEntry.thread`/`last_active`; core `stuck_since` RED → GREEN |
+| T3 | S2 S3 S4 S6 S7 S9 | inline | done (with T2) | `sidebars/thread.rs` card pieces, `tab_row` as a card for agent tabs, workspace state dots, 11 locale keys; core `ODD_PHASES`/`stage` RED → GREEN |
 | T4 | S1 S5 S6 S8 S9 | delegated (context backstop) | open | Needs you inbox, tabs with counts, "N done" fold, compact rail parity, locales |
 
 Route evidence: one dependent chain (T2-T4 build on T1); the parent session passed the long-session backstop, so each unit goes to one bounded writer in turn.
@@ -36,3 +36,4 @@ Route evidence: one dependent chain (T2-T4 build on T1); the parent session pass
 - L3: code map — sidebar in `crates/app/src/features/workspace/sidebars/` (`mod.rs` TabEntry/SpaceEntry, `accordion.rs`, `parts.rs`, `compact.rs`); data: `Pane { running, needs_you, todo }` (`workspace/mod.rs`), dialogs (`UiMethod` title), `todo_view::{Progress, current}`, ODD phase (`gentle_state.rs`), `TabStamps` (`core/src/workspaces.rs`). Gaps: stuck-since, session-level blocked/done, next step and phase not in `TodoBrief`/`Chrome`.
 - L4: claim — check `claimed-by-you`; verify `unrecorded-claim` (CL8): no `status:in-progress` label, the workflow never creates labels → claim gap.
 - L5: T1 — the delegated writer stalled before running its checks; the parent ran them (10/10 tests, `cargo fmt -p gentle-core` no stray files, `cargo clippy -p gentle-core --all-targets -- -D warnings` clean) and committed. Precedence recorded in code and tests: an open dialog (Waiting) beats a block, which beats a finished list (Done), then running/unfinished (InProgress), else NoPlan. Threads without a plan appear only under All.
+- L6: T2 and T3 share one commit: T2's new `TabEntry` fields are only read by T3's card, and clippy runs with `-D warnings`. Unbuilt tabs carry no thread facts and no time (S10). An agent tab that needs the person without a titled dialog still reads as Waiting, with no reason line. The card's bar replaces the tab's todo ring. App-side card tests were written together with the code (no separate RED: each test build costs ~10 min on 8 GB); core RED was observed for `stuck_since` and `stage`.

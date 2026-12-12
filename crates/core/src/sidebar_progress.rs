@@ -10,6 +10,7 @@
 //! finished threads folded away ([`fold`]). Values only: the view names
 //! them from the locale catalogs.
 
+use crate::gentle_state::ODD_PHASES;
 use crate::todo_view::Progress;
 use crate::tools::TodoTask;
 
@@ -122,6 +123,21 @@ pub fn card(thread: &Thread) -> Card {
         bar: bar(progress),
         since,
     }
+}
+
+/// The stage dots under the shown thread: one per ODD phase.
+pub const STAGES: usize = ODD_PHASES.len();
+
+/// Which stage dot the phase lights; none for no or an unknown phase.
+pub fn stage(phase: Option<&str>) -> Option<usize> {
+    let phase = phase?;
+    ODD_PHASES.iter().position(|p| *p == phase)
+}
+
+/// When a thread got stuck: the first refresh that finds it stuck sets it,
+/// later ones keep it, and it clears once the thread moves again.
+pub fn stuck_since(was: Option<u64>, stuck: bool, now_ms: u64) -> Option<u64> {
+    stuck.then(|| was.unwrap_or(now_ms))
 }
 
 /// Settled tasks over the list's length, settled never past the length;
@@ -554,5 +570,23 @@ mod tests {
         assert_eq!(fold(&cards, Filter::Done), folded(vec![0, 3], vec![]));
         assert_eq!(fold(&cards, Filter::Waiting), folded(vec![2, 5], vec![]));
         assert_eq!(fold(&cards, Filter::InProgress), folded(vec![1], vec![]));
+    }
+
+    #[test]
+    fn the_stage_dots_follow_the_eight_odd_phases() {
+        assert_eq!(STAGES, 8);
+        assert_eq!(stage(Some("authorizing")), Some(0));
+        assert_eq!(stage(Some("checking")), Some(6));
+        assert_eq!(stage(Some("closing")), Some(7));
+        assert_eq!(stage(Some("mystery")), None);
+        assert_eq!(stage(None), None);
+    }
+
+    #[test]
+    fn the_stuck_moment_starts_once_stays_and_clears_when_unstuck() {
+        assert_eq!(stuck_since(None, false, 1_000), None);
+        assert_eq!(stuck_since(None, true, 1_000), Some(1_000));
+        assert_eq!(stuck_since(Some(1_000), true, 9_000), Some(1_000));
+        assert_eq!(stuck_since(Some(1_000), false, 9_000), None);
     }
 }

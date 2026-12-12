@@ -619,6 +619,7 @@ mod tests {
             running: false,
             needs_you: false,
             todo: None,
+            thread: Default::default(),
             _subscriptions: Vec::new(),
         }
     }

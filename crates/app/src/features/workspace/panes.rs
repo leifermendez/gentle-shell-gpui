@@ -214,6 +214,7 @@ impl Workspace {
             running: false,
             needs_you: false,
             todo: None,
+            thread: Default::default(),
             _subscriptions: subscriptions,
         };
         pane.sync_chrome(cx);
@@ -516,6 +517,7 @@ impl Workspace {
             running: false,
             needs_you: false,
             todo: None,
+            thread: Default::default(),
             _subscriptions: subscriptions,
         };
         pane.sync_chrome(cx);
@@ -600,6 +602,7 @@ impl Workspace {
             running: false,
             needs_you: false,
             todo: None,
+            thread: Default::default(),
             _subscriptions: Vec::new(),
         };
         pane.sync_chrome(cx);
