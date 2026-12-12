@@ -1,0 +1,38 @@
+# Sidebar per-thread progress v2 in BBC Shell (leifermendez/gentle-shell-gpui#22)
+
+Objective: the BBC Shell sidebar answers "what needs me now?" first and "how much is left?" second, one progress bar per thread. Branch `feat/22-sidebar-progress-v2` from `origin/main@57b47804`. Delivery: `ask-on-risk` (forecast ~1,300-1,600 lines: chained PRs when publishing). Runner: `cargo test -p gentle-core <name>` / `cargo test -p gentle-shell-gpui <name>` (one at a time, 8 GB RAM); full: `cargo fmt`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `node scripts/check-locales.mjs`.
+
+## Specs
+
+Design source: "Barra lateral · progreso v2 (mejorada)" (`SidebarProgresoV2.dc.html`), quoted verbatim; rendered in #22.
+
+- **S1 Needs-you inbox** — "Arriba de todo, sin importar el workspace: lo bloqueado y lo que espera tu respuesta, con la razón y un botón directo." Every session that waits for the person or is blocked appears in one inbox above all workspaces, with its reason and a direct action button; the inbox hides when nothing waits.
+- **S2 The icon is the state** — "El robot se repite en todas las filas y no dice nada. Ahora el icono muestra si avanza, espera, falló o terminó." Legend: "En curso", "Te espera", "Bloqueada", "Terminada", "Sin plan".
+- **S3 Three-line card** — "Título y tiempo; después qué sigue o por qué está trabado; abajo la barra con hechos / total. Se lee sin abrir el thread." A thread without a todo list shows "Sin lista de pasos" and no bar.
+- **S4 Next step** — "La segunda línea dice qué viene («Siguiente: abrir PR a main») o la razón del bloqueo. El thread activo suma las 7 etapas en puntos."
+- **S5 Finished folded** — "Los threads listos se juntan en «2 terminados». La lista muestra solo lo que todavía pide atención."
+- **S6 Filters and summary** — "Pestañas Todos / En curso / Te esperan / Listos, y en cada workspace un punto por estado con su número."
+- **S7 How long it has waited** — "Cada thread muestra el tiempo desde su último cambio. Si espera o está bloqueado, el tiempo va en ámbar o rojo y cuenta desde que se trabó; en curso, en gris, desde el último avance."
+- **S8 Sorted by wait** — "En la bandeja va primero lo que más tiempo lleva trabado. Pasados 30 min, el número se pone en negrita para que no se pierda."
+- **S9 Decisions (L2)** — UI copy in English (mapping: Needs you, In progress, Waiting on you, Blocked, Done, No plan, "Next: …", "No step list", "N done"; tabs All / In progress / Waiting / Done). Threads nested under each workspace as in the design (each tab row of a workspace becomes a thread card). Stage dots come from the 8 `ODD_PHASES` (`crates/core/src/gentle_state.rs`), not 7.
+- **S10 Data mapping (assumptions, from the code map L3)** — Waiting on you: the pane has an open dialog (`needs_you`), reason = the dialog title. Blocked: the todo list has a blocked task (`Progress.blocked > 0`) or the tab failed; reason = that task's note, else its title. Done: a todo list with every task done and nothing running. In progress: running, or an unfinished list. No plan: no todo list and not running. Next step = `todo_view::current` title. Stuck since = the moment `needs_you` or blocked turned on (new, kept on the pane in memory); otherwise the tab's last activity (`TabStamps.active`). Unbuilt or detached tabs have no live pane: No plan, no time.
+- **Out of scope (verified)** — scheduled/daily threads: no such concept. No change to `workspaces.json` (filter and folds are not persisted), to the title-bar chip, or to `palette::Activity`.
+
+## Tasks
+
+| ID | Specs | Route | Status | Evidence |
+|---|---|---|---|---|
+| T1 | S2 S3 S5 S6 S7 S8 S10 | delegated (context backstop) | done (commit below) | `crates/core/src/sidebar_progress.rs`: RED (missing module) → GREEN 10/10; clippy and fmt clean |
+| T2 | S3 S4 S7 S10 | delegated (context backstop) | open | snapshot plumbing: stuck-since stamp, next step, block note, ODD phase reach the sidebar entries |
+| T3 | S2 S3 S4 S6 S7 S9 | delegated (context backstop) | open | thread card (state icon, 3 lines, bar, stage dots), workspace per-state dots, locales |
+| T4 | S1 S5 S6 S8 S9 | delegated (context backstop) | open | Needs you inbox, tabs with counts, "N done" fold, compact rail parity, locales |
+
+Route evidence: one dependent chain (T2-T4 build on T1); the parent session passed the long-session backstop, so each unit goes to one bounded writer in turn.
+
+## Log
+
+- L1 (2026-12-12, user): "issue /delivery-coordinator" with the design export; "/delivery-coordinator"; "A" (full design, English UI, threads nested under each workspace, 8 ODD stage dots); "A" (push + PR).
+- L2 (2026-12-12, user): "recuerda este cambio es para BBC shell .app"; then "A": move the issue to gentle-shell-gpui, close leifermendez/gentle-shell#8 unmerged, implement in BBC Shell from a new worktree. Done: issue transferred to #22 and rewritten for the gpui surfaces; PR #8 closed with a pointer.
+- L3: code map — sidebar in `crates/app/src/features/workspace/sidebars/` (`mod.rs` TabEntry/SpaceEntry, `accordion.rs`, `parts.rs`, `compact.rs`); data: `Pane { running, needs_you, todo }` (`workspace/mod.rs`), dialogs (`UiMethod` title), `todo_view::{Progress, current}`, ODD phase (`gentle_state.rs`), `TabStamps` (`core/src/workspaces.rs`). Gaps: stuck-since, session-level blocked/done, next step and phase not in `TodoBrief`/`Chrome`.
+- L4: claim — check `claimed-by-you`; verify `unrecorded-claim` (CL8): no `status:in-progress` label, the workflow never creates labels → claim gap.
+- L5: T1 — the delegated writer stalled before running its checks; the parent ran them (10/10 tests, `cargo fmt -p gentle-core` no stray files, `cargo clippy -p gentle-core --all-targets -- -D warnings` clean) and committed. Precedence recorded in code and tests: an open dialog (Waiting) beats a block, which beats a finished list (Done), then running/unfinished (InProgress), else NoPlan. Threads without a plan appear only under All.
