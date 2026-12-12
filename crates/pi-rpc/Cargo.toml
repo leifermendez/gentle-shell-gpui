@@ -14,6 +14,9 @@ async-channel.workspace = true
 # comparison of pairing codes. All were already in `Cargo.lock`.
 base64 = "0.22"
 dunce = "1"
+# The ACP protocol model (`gentle_core::acp`) the external-agent transport
+# (`acp.rs`) frames and classifies lines with.
+gentle-core = { path = "../core" }
 # The project listing a remote tab's Files reads (`remote/relay/listing.rs`),
 # with the app's `.gitignore` rules. Already in `Cargo.lock` through the app.
 ignore = "0.4"
