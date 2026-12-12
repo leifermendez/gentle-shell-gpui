@@ -123,6 +123,7 @@ impl Workspace {
                 for (kind, key) in [
                     (PaneKind::Agent, "workspace.menu.new_agent"),
                     (PaneKind::Terminal, "workspace.menu.new_terminal"),
+                    (PaneKind::ExternalAgent, "workspace.menu.new_external_agent"),
                 ] {
                     let weak = weak.clone();
                     let name = name.clone();

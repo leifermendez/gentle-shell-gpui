@@ -8,6 +8,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
+use crate::features::acp::AcpView;
 use crate::features::canvas::CanvasView;
 use crate::features::files::FileView;
 use crate::features::history::HistoryView;
@@ -146,6 +147,20 @@ pub fn register(cx: &mut App) {
                 unsaved: None,
             }
         });
+    let external_agent: crate::shared::pane::PaneFactory =
+        Rc::new(|cwd: PathBuf, window: &mut Window, cx: &mut App| {
+            let agent = gentle_core::acp::agents::cursor();
+            let view = cx.new(|cx| AcpView::new(agent, cwd, window, cx));
+            let focus = view.focus_handle(cx);
+            let title_view = view.clone();
+            PaneItem {
+                kind: PaneKind::ExternalAgent,
+                view: view.into(),
+                focus,
+                title: Rc::new(move |cx: &App| title_view.read(cx).title()),
+                unsaved: None,
+            }
+        });
     cx.set_global(PaneFactories {
         terminal: Some(terminal),
         file: Some(file),
@@ -155,6 +170,7 @@ pub fn register(cx: &mut App) {
         canvas: Some(canvas),
         tower: Some(tower),
         issues: Some(issues),
+        external_agent: Some(external_agent),
     });
 }
 

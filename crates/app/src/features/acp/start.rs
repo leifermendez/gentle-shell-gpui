@@ -1,0 +1,92 @@
+//! LAYER: Application
+//! BigO: O(1) score:5
+//! keywords: [AcpStart, ExternalAgentLaunch, SignInCheck, SessionNew]
+//! GOAL: Find, check and start an external agent, then open its session, off the UI thread.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gentle_core::acp::agents::ExternalAgent;
+use gentle_core::acp::{self, Session};
+use pi_rpc::acp::{AcpIncoming, AcpProcess, AcpSpec, RequestError};
+
+/// The client name the agent sees in `initialize`.
+const CLIENT_NAME: &str = "BBC Shell";
+/// Diagnostic lines a failure quotes from the agent's stderr.
+const LAST_WORDS: usize = 6;
+
+/// How a start ended.
+pub(super) enum Started {
+    /// The program is nowhere to be found.
+    NotInstalled,
+    /// It runs but nobody is signed in.
+    SignedOut {
+        program: PathBuf,
+    },
+    Ready {
+        process: Arc<AcpProcess>,
+        incoming: async_channel::Receiver<AcpIncoming>,
+        session: Session,
+        program: PathBuf,
+    },
+    Failed(String),
+}
+
+/// Start `agent` in `cwd`: `program` when given, else wherever it is
+/// installed. Blocks on its status command; run it off the UI thread.
+pub(super) async fn start(agent: ExternalAgent, cwd: PathBuf, program: Option<PathBuf>) -> Started {
+    let Some(program) = program.or_else(|| pi_rpc::acp::locate(&agent)) else {
+        return Started::NotInstalled;
+    };
+    if pi_rpc::acp::signed_in(&program, &agent) == Some(false) {
+        return Started::SignedOut { program };
+    }
+    let spec = AcpSpec::serve(&agent, program.clone(), cwd.clone());
+    let (process, incoming) = match AcpProcess::spawn(&spec) {
+        Ok(started) => started,
+        Err(error) => return Started::Failed(format!("{error:#}")),
+    };
+    let init = acp::initialize_params(CLIENT_NAME, env!("CARGO_PKG_VERSION"));
+    if let Err(error) = process.request("initialize", init).await {
+        return failed(error, program, &incoming);
+    }
+    let params = acp::new_session_params(&cwd.to_string_lossy());
+    match process.request("session/new", params).await {
+        Ok(result) => match acp::parse_new_session(&result) {
+            Some(session) => Started::Ready {
+                process,
+                incoming,
+                session,
+                program,
+            },
+            None => Started::Failed("the agent opened no session".into()),
+        },
+        Err(error) => failed(error, program, &incoming),
+    }
+}
+
+/// An "authentication required" answer means signed out; anything else is
+/// a failure, with what the agent printed before it.
+fn failed(
+    error: RequestError,
+    program: PathBuf,
+    incoming: &async_channel::Receiver<AcpIncoming>,
+) -> Started {
+    if let RequestError::Rpc(rpc) = &error
+        && rpc.is_auth_required()
+    {
+        return Started::SignedOut { program };
+    }
+    let mut said: Vec<String> = std::iter::from_fn(|| incoming.try_recv().ok())
+        .filter_map(|message| match message {
+            AcpIncoming::Stderr(line) if !line.trim().is_empty() => Some(line),
+            _ => None,
+        })
+        .collect();
+    let tail = said.split_off(said.len().saturating_sub(LAST_WORDS));
+    if tail.is_empty() {
+        Started::Failed(error.to_string())
+    } else {
+        Started::Failed(format!("{error}\n{}", tail.join("\n")))
+    }
+}

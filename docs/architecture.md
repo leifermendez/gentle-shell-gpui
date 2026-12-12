@@ -90,7 +90,7 @@ crates/
 │       ├── features/            # one folder per feature; its entry point is mod.rs
 │       │   ├── session/  workspace/  workspaces/  sessions/  palette/  profiles/  settings/  usage/  setup/
 │       │   ├── browser/  devices/  music/  files/  terminal/  git/  history/  providers/  memory/  onboarding/  notices/  alerts/  hydration/  docs/  remote/
-│       │   └── app_update/  updates/  welcome/  genui/  diagnostics/  canvas/  tower/  review/  agents_dock/
+│       │   └── app_update/  updates/  welcome/  genui/  diagnostics/  canvas/  tower/  review/  agents_dock/  acp/
 │       ├── platform/            # OS integration: single instance, agent command shims, Dock and window icons, installed editors, power state, whether a terminal's shell is idle, the system's trash
 │       └── shared/              # pieces used by several features, with no logic of their own:
 │                                # ui, overlay (live indicators' layer), floating, themes, backdrop (theme scenes), assets, banner, surge, pane, gentle_state, qr
@@ -258,6 +258,7 @@ app_update/
 └── relaunch.rs     # process that reopens the app on exit
 
 providers/          # mod.rs: types and constructor; login.rs (login helper and flow), list.rs, flow_view.rs, render.rs
+acp/                # mod.rs: AcpView, an external agent tab (Cursor Agent); start.rs (find, check, start, session/new), render.rs
 onboarding/         # mod.rs: state and API; checks.rs (install plan, tones), install.rs, view.rs
 notices/            # mod.rs: Notice, Notices, Origin (pane + its conversation) and Reach; store.rs (push folding per origin, read, read per session, limit), bell.rs, panel.rs
 memory/             # mod.rs: MemoryView (opens on a MemoryTarget); client.rs (HTTP to Engram), view.rs

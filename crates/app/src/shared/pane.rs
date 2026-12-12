@@ -51,6 +51,14 @@ pub struct OpenTerminalAt {
     pub cwd: PathBuf,
 }
 
+/// Open a terminal tab in `cwd` with `command` typed for the user to run.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = gentle, no_json)]
+pub struct RunInTerminal {
+    pub cwd: PathBuf,
+    pub command: String,
+}
+
 /// What a pane shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,6 +77,9 @@ pub enum PaneKind {
     Tower,
     /// A repository's GitHub issues ([`crate::features::issues::IssuesView`]).
     Issues,
+    /// An external agent over ACP, such as Cursor Agent
+    /// ([`crate::features::acp::AcpView`]).
+    ExternalAgent,
     /// A live browser stage; never part of a saved workspace.
     #[serde(skip)]
     Browser,
@@ -84,6 +95,7 @@ impl PaneKind {
             PaneKind::Canvas => IconName::PenTool,
             PaneKind::Tower => IconName::Building2,
             PaneKind::Issues => IconName::CircleDot,
+            PaneKind::ExternalAgent => IconName::Sparkles,
             PaneKind::Browser => IconName::Globe,
         }
     }
@@ -128,6 +140,8 @@ pub struct PaneFactories {
     pub tower: Option<PaneFactory>,
     /// The GitHub issues of the repository a folder is in.
     pub issues: Option<PaneFactory>,
+    /// Cursor Agent, over ACP, in a folder.
+    pub external_agent: Option<PaneFactory>,
 }
 
 impl Global for PaneFactories {}

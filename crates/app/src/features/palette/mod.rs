@@ -95,6 +95,8 @@ pub enum PaletteAction {
     OpenFiles,
     OpenGit,
     OpenIssues,
+    /// A Cursor Agent tab in the active tab's folder.
+    NewExternalAgent,
     SetLayoutPreset(LayoutPreset),
     /// Focus the active pane's composer (⌘L / Ctrl+Shift+L).
     FocusComposer,
