@@ -66,6 +66,7 @@ pub mod session_stats;
 pub mod session_title;
 pub mod sessions;
 pub mod setup;
+pub mod sidebar_progress;
 pub mod skill_source;
 pub mod system_open;
 pub mod text;

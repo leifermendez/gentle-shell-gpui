@@ -249,19 +249,20 @@ pub fn infer_phase(tool: &str, args: &Value) -> Option<&'static str> {
     }
 }
 
+/// The ODD phases in the order a turn walks them.
+pub const ODD_PHASES: [&str; 8] = [
+    "authorizing",
+    "exploring",
+    "researching",
+    "deciding",
+    "planning",
+    "implementing",
+    "checking",
+    "closing",
+];
+
 fn explicit_phase(phase: &str) -> Option<&'static str> {
-    [
-        "authorizing",
-        "exploring",
-        "researching",
-        "deciding",
-        "planning",
-        "implementing",
-        "checking",
-        "closing",
-    ]
-    .into_iter()
-    .find(|p| *p == phase)
+    ODD_PHASES.into_iter().find(|p| *p == phase)
 }
 
 static CHECKING: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {

@@ -1457,6 +1457,7 @@ pub(super) mod tests {
                         workspace_rename: None,
                         tab_selection: None,
                         tab_search: cx.new(|cx| InputState::new(window, cx)),
+                        thread_view: Default::default(),
                         save_task: Some(Task::ready(())),
                         _title_poll: Task::ready(()),
                         _lifecycle: Vec::new(),
@@ -1631,6 +1632,7 @@ pub(super) mod tests {
                     running: false,
                     needs_you: false,
                     todo: None,
+                    thread: Default::default(),
                     _subscriptions: Vec::new(),
                 },
             );

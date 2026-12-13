@@ -20,6 +20,22 @@ impl Workspace {
             .find_map(|id| self.panes.get(id).and_then(|p| p.todo.clone()))
     }
 
+    /// The thread facts of a tab: a stuck pane's first, else one with a
+    /// phase, else none.
+    pub(super) fn tab_thread(&self, tab: &Tab) -> super::PaneThread {
+        let leaves = tab.leaves();
+        let threads = || {
+            leaves
+                .iter()
+                .filter_map(|id| self.panes.get(id).map(|p| &p.thread))
+        };
+        threads()
+            .find(|t| t.stuck_since.is_some())
+            .or_else(|| threads().find(|t| t.phase.is_some()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     pub(super) fn tab_running(&self, tab: &Tab) -> bool {
         tab.leaves()
             .iter()
@@ -1328,6 +1344,7 @@ pub(super) mod tests {
                         workspace_rename: None,
                         tab_selection: None,
                         tab_search: cx.new(|cx| InputState::new(window, cx)),
+                        thread_view: Default::default(),
                         save_task: Some(gpui_kit::Task::ready(())),
                         _title_poll: gpui_kit::Task::ready(()),
                         _lifecycle: Vec::new(),
@@ -2273,6 +2290,7 @@ exec /bin/cat >/dev/null
                             workspace_rename: None,
                             tab_selection: None,
                             tab_search: cx.new(|cx| InputState::new(window, cx)),
+                            thread_view: Default::default(),
                             save_task: Some(gpui_kit::Task::ready(())),
                             _title_poll: gpui_kit::Task::ready(()),
                             _lifecycle: Vec::new(),
@@ -2323,6 +2341,7 @@ exec /bin/cat >/dev/null
                                 running: false,
                                 needs_you: false,
                                 todo: None,
+                                thread: Default::default(),
                                 _subscriptions: Vec::new(),
                             },
                         );
