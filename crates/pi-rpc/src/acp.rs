@@ -64,9 +64,14 @@ pub fn locate_in(agent: &ExternalAgent, home: &Path, os: &str) -> Option<PathBuf
             if candidate.is_file() {
                 return Some(candidate);
             }
+            // Zed keeps a `<build>.lease` file beside each build folder.
             let mut builds: Vec<String> = std::fs::read_dir(&candidate)
                 .ok()?
-                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .filter_map(|entry| {
+                    let entry = entry.ok()?;
+                    entry.path().is_dir().then_some(())?;
+                    entry.file_name().into_string().ok()
+                })
                 .collect();
             let program = candidate
                 .join(newest_build(&mut builds)?)
@@ -393,6 +398,52 @@ done"#;
             env: Vec::new(),
         })
         .unwrap()
+    }
+
+    #[test]
+    fn zeds_lease_files_beside_its_builds_are_not_builds() {
+        let agent = gentle_core::acp::agents::cursor();
+        let home = scratch("lease");
+        let registry = home.join("Library/Application Support/Zed/external_agents/registry/cursor");
+        let build = "v_2026.12.10_6b6aec9c336763bd_6f844ffac613062f";
+        let dist = registry.join(build).join("dist-package");
+        std::fs::create_dir_all(&dist).unwrap();
+        std::fs::write(dist.join("cursor-agent"), "").unwrap();
+        std::fs::create_dir_all(registry.join(".tmp-github-download-Kba1jg")).unwrap();
+        for file in [
+            format!("{build}.lease"),
+            "install.lock".into(),
+            "leases.lock".into(),
+        ] {
+            std::fs::write(registry.join(file), "").unwrap();
+        }
+        assert_eq!(
+            locate_in(&agent, &home, "macos"),
+            Some(dist.join("cursor-agent"))
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_build_folder_reached_through_a_link_still_counts() {
+        let agent = gentle_core::acp::agents::cursor();
+        let home = scratch("linked-build");
+        let real = home.join("builds/v_2026.12.10_ccc/dist-package");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("cursor-agent"), "").unwrap();
+        let registry = home.join(".local/share/zed/external_agents/registry/cursor");
+        std::fs::create_dir_all(&registry).unwrap();
+        std::os::unix::fs::symlink(
+            home.join("builds/v_2026.12.10_ccc"),
+            registry.join("v_2026.12.10_ccc"),
+        )
+        .unwrap();
+        assert_eq!(
+            locate_in(&agent, &home, "linux"),
+            Some(registry.join("v_2026.12.10_ccc/dist-package/cursor-agent"))
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
