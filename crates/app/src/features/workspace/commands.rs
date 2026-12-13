@@ -119,6 +119,13 @@ impl Workspace {
         self.open_tab(PaneKind::Issues, cwd, None, None, window, cx);
     }
 
+    /// A Cursor Agent tab in the folder the active tab works in: the
+    /// palette's Cursor Agent row.
+    pub(crate) fn open_external_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cwd = self.active_cwd(cx);
+        self.open_tab(PaneKind::ExternalAgent, cwd, None, None, window, cx);
+    }
+
     fn workspace_infos(&self) -> Vec<WorkspaceInfo> {
         self.spaces
             .iter()

@@ -190,6 +190,20 @@ The card reads again when a turn ends, and every 30 seconds while a check is sti
 
 ---
 
+### Cursor Agent — Cursor's own agent in a tab, with your Cursor sign-in and models
+
+A tab that runs [Cursor Agent](https://cursor.com/cli) the way Zed does, over the Agent Client Protocol (ACP). Open it from a workspace's **+** menu (**New Cursor Agent**) or ⌘K → Cursor Agent; it works in that folder. It is Cursor's agent, not Gentle Shell's engine: it uses Cursor's models, your Cursor plan and its own tools, and Gentle Shell's tab features (fork, review, the todo board, plan usage, Bit) don't apply to it.
+
+- **Conversation.** Type in the box and press Enter. Its answer streams in as Markdown, its reasoning in a quiet line, and each tool call as a card with its status, kind, output and the files it edits (`+added -removed`). A plan it reports shows as a list that updates in place. **Stop** (the square in the header) cancels the turn; **New session** (the arrow) starts over.
+- **Permissions.** When it wants to run something it asks first: a card names the tool call and offers the agent's own choices (Allow, Allow always, Reject…). **Dismiss** cancels the turn.
+- **Mode and model.** The header's two pickers are the session's options as Cursor Agent reports them (Agent, Plan, Ask; its models). A choice applies to the next message.
+- **Sign-in.** Signed in to Cursor, the tab opens straight into the conversation. Otherwise it shows **Sign in to Cursor**: the button opens a terminal tab with `cursor-agent login` typed (it opens your browser); then **I've signed in** starts the agent. Your Cursor account stays with Cursor Agent; BBC Shell never stores it.
+- **Not installed.** Without `cursor-agent` the tab says so, with its install command (`curl https://cursor.com/install -fsS | bash`) to copy, and **Try again**. A copy Zed downloaded is found too.
+
+The Providers screen lists it under **External agents**, with **Signed in** or a **Sign in** button.
+
+---
+
 ### Command palette (⌘K) — Every command, one keystroke away
 
 Categories: All, Commands, Workspaces, Tabs (every tab of every workspace, by title or workspace), Files, Branches. Includes every agent engine slash command and skill. ↑↓ move, ↵ runs, Tab or ←→ (while the search is empty) switch category, Esc closes. The agent engine commands whose screen only exists in the terminal open the app's own: `/gentle:usage` and `/gentle:stats` open Usage (Subscription / Local stats), `/gentle:agents` the Agents window and `/gentle:jobs` its Jobs tab, `/gentle:profiles` (no arguments) Profiles, `/gentle:commands` ⌘K, `/gentle:changes` Review. Shortcuts and the leader key are yours to change: **Open keymap file** edits `keymap.json` and **Reload keymap** applies it without restarting (see [Keymap file](integrations.md#keymap-file-sharedkeymaprs-gentle_corekeymap)); both also appear in **Configuration → Keyboard**, which shows the file's path and lists every action with its keys: search it, **Change** an action's keys by pressing the new ones (it tells you what those keys run now before saving), **Reset** it to its defaults or **Unbind** it; each change is written to `keymap.json` and applies at once. Below that list, a searchable reference shows the default shortcuts grouped by area, as the app binds them before `keymap.json` changes them. Opened with the keyboard on a browser card (the card or its page), it lists that card's **Maximize**, **Restore**, **Hide** and **Close browser card** first, whichever apply.

@@ -727,6 +727,17 @@ impl Workspace {
         self.tile(Some((PaneKind::Terminal, action.cwd.clone())), window, cx);
     }
 
+    /// A terminal tab in `cwd` with a command typed (an external agent's
+    /// sign-in).
+    pub(super) fn on_run_in_terminal(
+        &mut self,
+        action: &RunInTerminal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_setup_terminal(action.cwd.clone(), action.command.clone(), window, cx);
+    }
+
     /// A terminal beside the focused pane, on another machine in `cwd`
     /// there, as a remote tab's new terminal opens; or why it can't.
     pub(super) fn on_open_machine_terminal(

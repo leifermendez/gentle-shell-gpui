@@ -1,5 +1,6 @@
 //! Product features: each owns its state, effects and views.
 
+pub mod acp;
 pub mod agents_dock;
 pub mod alerts;
 pub mod app_update;

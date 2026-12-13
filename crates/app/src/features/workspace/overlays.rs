@@ -272,6 +272,7 @@ impl Workspace {
             PaletteAction::OpenFiles => self.select_right_tool(LayoutTool::Files, window, cx),
             PaletteAction::OpenGit => self.select_right_tool(LayoutTool::Git, window, cx),
             PaletteAction::OpenIssues => self.open_issues(window, cx),
+            PaletteAction::NewExternalAgent => self.open_external_agent(window, cx),
             PaletteAction::SetLayoutPreset(preset) => {
                 let mut profiles = self.presentation_snapshot(cx);
                 profiles.active = preset;

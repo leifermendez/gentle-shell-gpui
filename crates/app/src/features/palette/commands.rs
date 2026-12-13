@@ -398,6 +398,12 @@ pub(super) fn screen_rows(tab_layout: TabLayout, cx: &App) -> Vec<Row> {
             PaletteAction::OpenIssues,
         ),
         row(
+            IconName::Sparkles,
+            t("palette.commands.external_agent"),
+            t("palette.commands.external_agent_why"),
+            PaletteAction::NewExternalAgent,
+        ),
+        row(
             IconName::PanelRight,
             t("palette.commands.toggle_sidebar"),
             keyed(

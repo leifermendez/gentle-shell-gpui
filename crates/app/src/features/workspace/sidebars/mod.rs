@@ -176,6 +176,7 @@ pub(super) fn pane_kind_name(kind: PaneKind, cx: &App) -> String {
         PaneKind::Canvas => "workspace.pane_kind.canvas",
         PaneKind::Tower => "workspace.pane_kind.tower",
         PaneKind::Issues => "workspace.pane_kind.issues",
+        PaneKind::ExternalAgent => "workspace.pane_kind.external_agent",
         PaneKind::Browser => "workspace.pane_kind.browser",
     };
     language::text(cx, key)

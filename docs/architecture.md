@@ -30,7 +30,7 @@ flowchart TD
 | --- | --- |
 | `crates/app` | Binary, composition, feature state, GPUI views, and the effects (files, processes, sound) of the logic that lives in `core`. |
 | `crates/core` (`gentle-core`) | Pure logic with no GPUI or IO: transcript and subagent activity models, tool summaries, permission mode, jobs and ODD phase, `/` command routing, `notifications.json` policy, usage and statistics models, the profile and model routing model, `list_nav` (keyboard selection in lists and popovers) and `vim_keys` (the opt-in vim-style navigation setting). |
-| `crates/pi-rpc` | Backend resolution and launch, JSONL transport, authentication and protocol types, and the remote relay's transport and messages (TLS between paired machines, plain over a local socket or SSH). |
+| `crates/pi-rpc` | Backend resolution and launch, JSONL transport, authentication and protocol types, the remote relay's transport and messages (TLS between paired machines, plain over a local socket or SSH), and the external agents' ACP transport (`acp.rs`: `cursor-agent acp` as a child process, its lines framed by `gentle_core::acp`). |
 | `crates/server` (`gentle-shell-server`) | The headless server: agent sessions that keep running with no window or client, served over the relay on an owner-only local socket and reached from other machines with `ssh HOST gentle-shell-server stdio`, over Tailscale, or by devices paired with its pairing host (`pairing.rs`, set from this machine's app; it keeps listening after the app quits). Its own binary because the app links GPUI, which a machine without a desktop can't run. Depends on `pi-rpc` only. |
 | `packaging` | Packaging and distribution integration per operating system. |
 
@@ -90,7 +90,7 @@ crates/
 │       ├── features/            # one folder per feature; its entry point is mod.rs
 │       │   ├── session/  workspace/  workspaces/  sessions/  palette/  profiles/  settings/  usage/  setup/
 │       │   ├── browser/  devices/  music/  files/  terminal/  git/  history/  providers/  memory/  onboarding/  notices/  alerts/  hydration/  docs/  remote/
-│       │   └── app_update/  updates/  welcome/  genui/  diagnostics/  canvas/  tower/  review/  agents_dock/
+│       │   └── app_update/  updates/  welcome/  genui/  diagnostics/  canvas/  tower/  review/  agents_dock/  acp/
 │       ├── platform/            # OS integration: single instance, agent command shims, Dock and window icons, installed editors, power state, whether a terminal's shell is idle, the system's trash
 │       └── shared/              # pieces used by several features, with no logic of their own:
 │                                # ui, overlay (live indicators' layer), floating, themes, backdrop (theme scenes), assets, banner, surge, pane, gentle_state, qr
@@ -257,7 +257,8 @@ app_update/
 ├── install.rs      # replace the bundle (macOS), the file (Linux) and the running exe (Windows)
 └── relaunch.rs     # process that reopens the app on exit
 
-providers/          # mod.rs: types and constructor; login.rs (login helper and flow), list.rs, flow_view.rs, render.rs
+providers/          # mod.rs: types and constructor; login.rs (login helper and flow), list.rs, flow_view.rs, render.rs, external.rs (External agents section)
+acp/                # mod.rs: AcpView, an external agent tab (Cursor Agent); start.rs (find, check, start, session/new), render.rs
 onboarding/         # mod.rs: state and API; checks.rs (install plan, tones), install.rs, view.rs
 notices/            # mod.rs: Notice, Notices, Origin (pane + its conversation) and Reach; store.rs (push folding per origin, read, read per session, limit), bell.rs, panel.rs
 memory/             # mod.rs: MemoryView (opens on a MemoryTarget); client.rs (HTTP to Engram), view.rs
@@ -285,7 +286,7 @@ Effects must not hide state changes. Results return to the feature so it decides
 
 ## Dependency rules
 
-1. `pi-rpc` **does not depend** on `app` or GPUI.
+1. `pi-rpc` **does not depend** on `app` or GPUI. It may depend on `core` for pure protocol models (`gentle_core::acp`), so a protocol is parsed in one place.
 2. `app` may depend on `pi-rpc` and `core`; the reverse direction is forbidden.
 3. `core` **does not depend** on anything in the project (`app`, `pi-rpc`), nor on GPUI, the filesystem, processes, the clock or system APIs.
 4. A feature consumes another through its public API; it does not access its private modules.

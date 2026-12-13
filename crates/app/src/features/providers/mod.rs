@@ -13,6 +13,7 @@ use pi_rpc::{AuthPrompt, ProviderInfo};
 use crate::shared::language;
 
 mod custom;
+mod external;
 mod flow_view;
 mod list;
 mod login;
@@ -86,7 +87,14 @@ pub struct ProvidersView {
     /// sessions; with why it can't, when its server is from before that or
     /// it isn't connected.
     machine: Option<(OnMachine, Option<String>)>,
+    /// External agents (Cursor Agent) and their own sign-in state; this
+    /// computer's only.
+    external: Vec<(
+        gentle_core::acp::agents::ExternalAgent,
+        external::AgentState,
+    )>,
     _io: Task<()>,
+    _external: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -145,7 +153,10 @@ impl ProvidersView {
     ) -> Self {
         let mut this = Self::blank(mode, window, cx);
         match backend {
-            Backend::Local => this.start(cwd, window, cx),
+            Backend::Local => {
+                this.check_external(cx);
+                this.start(cwd, window, cx);
+            }
             choice => this.remote = Some((cwd, choice.label())),
         }
         this
@@ -216,7 +227,9 @@ impl ProvidersView {
             focus: cx.focus_handle(),
             remote: None,
             machine: None,
+            external: Vec::new(),
             _io: Task::ready(()),
+            _external: Task::ready(()),
             _subscriptions: subscriptions,
         }
     }

@@ -436,6 +436,7 @@ impl Workspace {
             PaneKind::Canvas => factories.canvas,
             PaneKind::Tower => factories.tower,
             PaneKind::Issues => factories.issues,
+            PaneKind::ExternalAgent => factories.external_agent,
             PaneKind::Agent | PaneKind::Browser => None,
         };
         let Some(factory) = factory else {
@@ -842,7 +843,8 @@ impl Workspace {
             | PaneKind::History
             | PaneKind::Canvas
             | PaneKind::Tower
-            | PaneKind::Issues => self.new_factory_pane(kind, target, window, cx),
+            | PaneKind::Issues
+            | PaneKind::ExternalAgent => self.new_factory_pane(kind, target, window, cx),
         }
     }
 
@@ -880,6 +882,7 @@ impl Workspace {
                             PaneKind::History => "workspace.restore.missing.git",
                             PaneKind::Tower => "workspace.restore.missing.tower",
                             PaneKind::Issues => "workspace.restore.missing.issues",
+                            PaneKind::ExternalAgent => "workspace.restore.missing.external_agent",
                             _ => "workspace.restore.missing.terminal",
                         }
                     ),
@@ -939,6 +942,12 @@ impl Workspace {
                 PaneFactories::get(cx).issues.as_ref()?;
                 let cwd = opened_in(cx, window);
                 self.new_factory_pane_at(PaneKind::Issues, cwd, &root, window, cx)?
+            }
+            // A new session in its folder: the agent keeps its own history.
+            PaneKind::ExternalAgent => {
+                PaneFactories::get(cx).external_agent.as_ref()?;
+                let cwd = opened_in(cx, window);
+                self.new_factory_pane_at(PaneKind::ExternalAgent, cwd, &root, window, cx)?
             }
             PaneKind::Canvas => {
                 let path = saved.path.clone()?;

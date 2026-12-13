@@ -2,6 +2,7 @@
 //! state transitions. No GPUI, no RPC process, no filesystem, no processes,
 //! no OS APIs (see docs/adr/0002-nucleo-puro-incremental.md).
 
+pub mod acp;
 pub mod activity;
 pub mod agent_settings;
 pub mod alert_timing;
