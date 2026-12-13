@@ -69,7 +69,7 @@ pub fn locate_in(agent: &ExternalAgent, home: &Path, os: &str) -> Option<PathBuf
                 .ok()?
                 .filter_map(|entry| {
                     let entry = entry.ok()?;
-                    entry.file_type().ok()?.is_dir().then_some(())?;
+                    entry.path().is_dir().then_some(())?;
                     entry.file_name().into_string().ok()
                 })
                 .collect();
@@ -420,6 +420,28 @@ done"#;
         assert_eq!(
             locate_in(&agent, &home, "macos"),
             Some(dist.join("cursor-agent"))
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_build_folder_reached_through_a_link_still_counts() {
+        let agent = gentle_core::acp::agents::cursor();
+        let home = scratch("linked-build");
+        let real = home.join("builds/v_2026.12.10_ccc/dist-package");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("cursor-agent"), "").unwrap();
+        let registry = home.join(".local/share/zed/external_agents/registry/cursor");
+        std::fs::create_dir_all(&registry).unwrap();
+        std::os::unix::fs::symlink(
+            home.join("builds/v_2026.12.10_ccc"),
+            registry.join("v_2026.12.10_ccc"),
+        )
+        .unwrap();
+        assert_eq!(
+            locate_in(&agent, &home, "linux"),
+            Some(registry.join("v_2026.12.10_ccc/dist-package/cursor-agent"))
         );
         let _ = std::fs::remove_dir_all(&home);
     }
