@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::rail::preview;
 use super::{BubbleText, CardSpec, follows_step, line_count};
 use crate::features::session::attachments;
-use crate::shared::ui;
+use crate::shared::{language, ui};
 use gentle_core::scroll::{self, Estimate, RailMark};
 use gentle_core::transcript::{Block, Dirty, Item};
 
@@ -113,6 +113,13 @@ pub(super) enum Prepared {
     Thoughts(Vec<OnceCell<SharedString>>),
 }
 
+/// One cached caption for the rail tooltip and the recent activity row.
+pub(super) struct PromptMark {
+    pub index: usize,
+    pub label: SharedString,
+    pub skill: bool,
+}
+
 /// How long after it first shows a row still fades in.
 const APPEAR_WINDOW: Duration = Duration::from_millis(300);
 
@@ -151,7 +158,7 @@ pub(in crate::features::session) struct TranscriptList {
     estimate: Estimate,
     stale: bool,
     /// Your messages, for the rail: transcript index and tooltip text.
-    marks: Vec<(usize, SharedString)>,
+    marks: Vec<PromptMark>,
     /// The marks laid out (close ones merged), shared with the frame that
     /// paints them, and the `(rail px, content px, mark count)` they were
     /// laid out for; `rail_stale` once row tops moved since.
@@ -352,10 +359,9 @@ impl TranscriptList {
         self.rail_stale = false;
         let tops = &self.estimate.tops;
         let scale = rail / content.max(1.);
-        let ys = self
-            .marks
-            .iter()
-            .map(|(ix, _)| (tops.get(ix + 1).copied().unwrap_or(content) * scale).clamp(0., rail));
+        let ys = self.marks.iter().map(|mark| {
+            (tops.get(mark.index + 1).copied().unwrap_or(content) * scale).clamp(0., rail)
+        });
         scroll::rail_marks(ys, Rc::make_mut(&mut self.rail));
     }
 
@@ -365,7 +371,7 @@ impl TranscriptList {
     }
 
     /// Your messages: transcript index and preview, in order.
-    pub(super) fn marks(&self) -> &[(usize, SharedString)] {
+    pub(super) fn marks(&self) -> &[PromptMark] {
         &self.marks
     }
 
@@ -375,14 +381,14 @@ impl TranscriptList {
     }
 
     /// Derive display data for items `from..`.
-    pub(super) fn prepare(&mut self, items: &[Item], from: usize) {
+    pub(super) fn prepare(&mut self, items: &[Item], from: usize, cx: &App) {
         self.stale = true;
         self.weights.resize(from.min(items.len()), TAIL_WEIGHT);
         // Items from `from` on are re-derived; the view re-states their fold.
         self.step_collapsed.retain(|&ix| ix < from);
         self.step_tight.retain(|&ix| ix < from);
         self.groups.retain(|&ix, _| ix < from);
-        let kept = self.marks.partition_point(|(ix, _)| *ix < from);
+        let kept = self.marks.partition_point(|mark| mark.index < from);
         self.marks.truncate(kept);
         let changed = items.get(from..).unwrap_or_default();
         for (ix, item) in (from..).zip(changed) {
@@ -405,9 +411,27 @@ impl TranscriptList {
                     // The rail and its tooltip show what was typed, never the
                     // `Attached files:` block: a prompt of files only reads
                     // as their names.
-                    let marks = attachments::summary(text);
-                    if !marks.trim().is_empty() {
-                        self.marks.push((ix, preview(&marks)));
+                    if let Some(skill) = gentle_core::text::skill_preview(text) {
+                        let label = if skill.bbc {
+                            language::text(cx, "session.run.bbc_skill")
+                                .replace("{name}", &skill.name)
+                        } else {
+                            skill.name
+                        };
+                        self.marks.push(PromptMark {
+                            index: ix,
+                            label: label.into(),
+                            skill: true,
+                        });
+                    } else {
+                        let summary = attachments::summary(text);
+                        if !summary.trim().is_empty() {
+                            self.marks.push(PromptMark {
+                                index: ix,
+                                label: preview(&summary),
+                                skill: false,
+                            });
+                        }
                     }
                     Some(Prepared::Bubble(OnceCell::new()))
                 }

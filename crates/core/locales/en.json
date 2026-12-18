@@ -1175,6 +1175,7 @@
   "session.run.step": "Step",
   "session.run.empty": "No activity yet",
   "session.run.recent": "Recent activity",
+  "session.run.bbc_skill": "BBC {name}",
   "session.run.waiting": "Needs you",
   "session.run.blocked": "Blocked",
   "session.run.idle": "Idle",

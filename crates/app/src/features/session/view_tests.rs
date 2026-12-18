@@ -7004,6 +7004,42 @@ fn a_path_the_agent_just_wrote_shows_in_its_answer(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[gpui::test]
+fn recent_activity_badges_expanded_skills_without_changing_the_message(cx: &mut TestAppContext) {
+    use gentle_core::transcript::Item;
+    let (view, cx) = rooted_tab(cx);
+    let daily = "<skill name=\"daily\" location=\"E:\\Projects\\repo\\.agents\\skills\\daily\\SKILL.md\">\nRun @bbcsoftwarefactory/cli daily\n</skill>\n\n#42";
+    let load = |cx: &mut VisualTestContext, message: &str| {
+        view.update(cx, |view, cx| {
+            view.transcript.load_messages(&[
+                json!({"role":"user","content":[{"type":"text","text":message}]}),
+            ]);
+            view.sync_view(cx);
+            cx.notify();
+        });
+    };
+    load(cx, daily);
+    for (width, rem) in [(1440., 16.), (390., 24.), (1800., 24.), (960., 12.8)] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        let visible = drawn(cx, "run-skill-BBC Daily");
+        assert_eq!(visible, width > 390., "{width} / {rem}");
+        if let Some(badge) = cx.debug_bounds("run-skill-BBC Daily") {
+            let run = cx.debug_bounds("run-panel").unwrap();
+            assert!(badge.left() >= run.left() && badge.right() <= run.right());
+        }
+    }
+    view.read_with(cx, |view, _| {
+        assert!(matches!(&view.transcript.items[0],Item::User { text, .. } if text == daily));
+    });
+    load(cx, "Explain <skill name=\"daily\" location=\"/example\">");
+    assert!(!drawn(cx, "run-skill-BBC Daily"));
+}
+
 /// The diagram is a presentation of the same session, even in a split-size
 /// pane. Paging and returning to chat must not replace the loaded messages.
 #[gpui::test]

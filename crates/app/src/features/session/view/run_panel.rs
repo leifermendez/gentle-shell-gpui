@@ -30,6 +30,11 @@ enum Mark {
     Failed,
 }
 
+enum RowLabel {
+    Text(String, Option<String>),
+    Skill(SharedString),
+}
+
 impl Mark {
     fn task(status: &str) -> Self {
         match status {
@@ -276,8 +281,7 @@ impl SessionView {
                     i,
                     0..tasks.len(),
                     mark,
-                    task.title.clone(),
-                    task.note.clone(),
+                    RowLabel::Text(task.title.clone(), task.note.clone()),
                     side,
                 ));
             }
@@ -285,7 +289,7 @@ impl SessionView {
         if !activity.recent.is_empty() {
             timeline = timeline.child(heading(text(cx, "session.run.recent")));
             for (i, step) in activity.recent.iter().enumerate() {
-                let (title, detail) = self.run_event(step, cx);
+                let label = self.run_event(step, cx);
                 let elapsed = self
                     .tool_duration(step.index, step.status, step.duration_ms)
                     .map(|d| ui::format_duration(d.as_millis() as u64));
@@ -293,8 +297,7 @@ impl SessionView {
                     tasks.len() + i,
                     tasks.len()..tasks.len() + activity.recent.len(),
                     Mark::event(step.status),
-                    title,
-                    detail,
+                    label,
                     elapsed,
                 ));
             }
@@ -335,9 +338,9 @@ impl SessionView {
             )
     }
 
-    fn run_event(&self, step: &Step<'_>, cx: &App) -> (String, Option<String>) {
+    fn run_event(&self, step: &Step<'_>, cx: &App) -> RowLabel {
         let item = &self.transcript.items[step.index];
-        match item {
+        let (title, detail) = match item {
             Item::Tool { name, .. } => {
                 let card = match self.list.prepared(step.index) {
                     Some(Prepared::Card(cell)) => cell.get_or_init(|| card_spec(item, cx)).as_ref(),
@@ -349,14 +352,16 @@ impl SessionView {
                 };
                 (title, card.map(|spec| spec.subject.to_string()))
             }
-            Item::User { .. } => (
-                text(cx, "session.lanes.you"),
-                self.list
-                    .marks()
-                    .last()
-                    .filter(|(index, _)| *index == step.index)
-                    .map(|(_, prompt)| prompt.to_string()),
-            ),
+            Item::User { .. } => {
+                let prompt = self.list.marks().last().filter(|p| p.index == step.index);
+                if let Some(skill) = prompt.filter(|p| p.skill) {
+                    return RowLabel::Skill(skill.label.clone());
+                }
+                (
+                    text(cx, "session.lanes.you"),
+                    prompt.map(|p| p.label.to_string()),
+                )
+            }
             Item::Assistant { error, .. } => (
                 text(cx, "session.agents.column.agent"),
                 error
@@ -372,7 +377,8 @@ impl SessionView {
                 text(cx, "session.lanes.system"),
                 Some(gentle_core::text::first_line(message, 120)),
             ),
-        }
+        };
+        RowLabel::Text(title, detail)
     }
 
     fn run_row(
@@ -380,15 +386,44 @@ impl SessionView {
         index: usize,
         group: std::ops::Range<usize>,
         mark: Mark,
-        title: String,
-        detail: Option<String>,
+        caption: RowLabel,
         side: Option<String>,
     ) -> impl IntoElement + use<> {
         let active = mark == Mark::Current;
-        let detail = detail.filter(|s| !s.trim().is_empty());
-        let label = detail
-            .as_ref()
-            .map_or_else(|| title.clone(), |s| format!("{title} · {s}"));
+        let (label, line, detail) = match caption {
+            RowLabel::Skill(name) => {
+                let badge = ui::chip(name.clone(), ui::accent())
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .debug_selector({
+                        let name = name.clone();
+                        move || format!("run-skill-{name}")
+                    });
+                (name, badge, None)
+            }
+            RowLabel::Text(title, detail) => {
+                let detail = detail.filter(|s| !s.trim().is_empty());
+                let label = SharedString::from(
+                    detail
+                        .as_ref()
+                        .map_or_else(|| title.clone(), |s| format!("{title} · {s}")),
+                );
+                let line = div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(match mark {
+                        Mark::Done => ui::fg(),
+                        Mark::Current => ui::blue_on(),
+                        Mark::Failed | Mark::Blocked => mark.color(),
+                        _ => ui::muted(),
+                    })
+                    .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(if active { title.into() } else { label.clone() });
+                (label, line, detail)
+            }
+        };
         let mut marker = h_flex()
             .relative()
             .size(rems(18. / 16.))
@@ -452,21 +487,9 @@ impl SessionView {
             })
             .child(
                 h_flex()
+                    .min_w_0()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(match mark {
-                                Mark::Done => ui::fg(),
-                                Mark::Current => ui::blue_on(),
-                                Mark::Failed | Mark::Blocked => mark.color(),
-                                _ => ui::muted(),
-                            })
-                            .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(if active { title } else { label.clone() }),
-                    )
+                    .child(line)
                     .children(side.map(figure)),
             )
             .when(active, |d| {

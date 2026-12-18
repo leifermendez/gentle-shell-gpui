@@ -4,13 +4,51 @@
 /// truncated halfway through a machine-local path. Display the invocation
 /// name in the chrome; leave both the stored title and the prompt untouched.
 pub fn session_caption(title: &str) -> &str {
+    skill_name(title).unwrap_or(title)
+}
+
+/// Display only: a header can be truncated in saved history. Never infer
+/// permission to run a skill or hide a chat message from this prefix.
+fn skill_name(title: &str) -> Option<&str> {
     title
         .trim_start()
         .strip_prefix("<skill name=\"")
-        .and_then(|s| s.split_once("\" location=\""))
+        .and_then(|s| s.lines().next()?.split_once("\" location=\""))
         .map(|(name, _)| name)
-        .filter(|name| !name.is_empty() && !name.contains(['"', '\n']))
-        .unwrap_or(title)
+        .filter(|name| !name.trim().is_empty() && !name.contains(['"', '\r']))
+}
+
+pub struct SkillPreview {
+    pub name: String,
+    pub bbc: bool,
+}
+
+/// Project copies can use the same BBC commands as the bundled catalog.
+/// Recognize their CLI references, not a coincidentally identical name.
+pub fn skill_preview(message: &str) -> Option<SkillPreview> {
+    let raw = skill_name(message)?;
+    let envelope = message
+        .split_once("\n</skill>")
+        .map_or(message, |(body, _)| body);
+    let bbc = envelope.contains("@bbcsoftwarefactory/cli")
+        || envelope.contains("@bbcsoftwarefactory\\cli")
+        || envelope.contains("bbc-skill-internals")
+        || envelope.contains("bbc.view/v1");
+    let mut name = String::with_capacity(raw.len());
+    for word in raw.split(['-', '_', ' ']) {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            if !name.is_empty() {
+                name.push(' ');
+            }
+            name.extend(first.to_uppercase());
+            name.push_str(chars.as_str());
+        }
+    }
+    if name.is_empty() {
+        name.push_str(raw);
+    }
+    Some(SkillPreview { name, bbc })
 }
 
 /// The first line of `text`, cut to `max_chars` with `…` when it is longer
@@ -53,6 +91,30 @@ mod tests {
             "Run /daily",
         ] {
             assert_eq!(session_caption(title), title);
+        }
+    }
+
+    #[test]
+    fn skill_previews_keep_paths_bodies_and_arguments_out_of_activity() {
+        let header =
+            r#"<skill name="daily" location="E:\Projects\repo\.agents\skills\daily\SKILL.md">"#;
+        let daily = skill_preview(&format!(
+            "{header}\nRun @bbcsoftwarefactory/cli daily\n</skill>\n\n#42"
+        ))
+        .unwrap();
+        assert_eq!(daily.name, "Daily");
+        assert!(daily.bbc);
+        let unrelated =
+            skill_preview(&format!("{header}\nOther\n</skill>\n\nExplain bbc.view/v1")).unwrap();
+        assert!(!unrelated.bbc);
+        let truncated = skill_preview(r#"<skill name="review-loop" location="C:\Users\…"#).unwrap();
+        assert_eq!(truncated.name, "Review Loop");
+        for prompt in [
+            "Explain <skill name=\"demo\" location=\"/x\">",
+            "Run /daily",
+            "<skill name=\"demo\">",
+        ] {
+            assert!(skill_preview(prompt).is_none());
         }
     }
 

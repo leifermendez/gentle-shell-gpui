@@ -272,7 +272,7 @@ impl SessionView {
             self.segment_plans.get_mut().retain(|&(ix, _), _| ix < from);
             self.sync_markdown(from, cx);
             self.track_live(from);
-            self.list.prepare(&self.transcript.items, from);
+            self.list.prepare(&self.transcript.items, from, cx);
             self.sync_tool_paths(from, dirty.reset, cx);
             // Items from `from` on were re-weighed as ordinary text: a
             // confirmed skill row stays weighed collapsed (same `original`
