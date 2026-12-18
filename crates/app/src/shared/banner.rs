@@ -1,4 +1,4 @@
-//! BBC Shell's startup banner: the braille BuilderBot symbol and the pixel
+//! BBC Shell's startup banner: the braille BuilderBot symbol and the optional pixel
 //! "BBC Shell" wordmark, drawn as real pixels instead of terminal glyphs. The
 //! symbol is the BuilderBot logo mark packed into braille cells, and the
 //! wordmark is a bold italic in half-block pixels with a `▒` drop shadow;
@@ -282,7 +282,7 @@ impl Default for BannerConfig {
     fn default() -> Self {
         Self {
             show_rose: true,
-            show_text_logo: true,
+            show_text_logo: false,
             palette: Palette::Pink,
         }
     }
@@ -618,7 +618,10 @@ mod tests {
     fn config_falls_back_per_field() {
         let dir = std::env::temp_dir().join(format!("gs-banner-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(read_config(&dir), BannerConfig::default());
+        let default = read_config(&dir);
+        assert!(default.show_rose);
+        assert!(!default.show_text_logo);
+        assert_eq!(default.palette, Palette::Pink);
         std::fs::write(
             dir.join("banner.json"),
             r#"{"showRose":false,"color":"cyan"}"#,
@@ -628,10 +631,12 @@ mod tests {
             read_config(&dir),
             BannerConfig {
                 show_rose: false,
-                show_text_logo: true,
+                show_text_logo: false,
                 palette: Palette::Cyan
             }
         );
+        std::fs::write(dir.join("banner.json"), r#"{"showTextLogo":true}"#).unwrap();
+        assert!(read_config(&dir).show_text_logo);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

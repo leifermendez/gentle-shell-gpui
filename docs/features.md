@@ -258,7 +258,7 @@ Extension notices go to a notification center instead of piling up as toasts; on
 
 ### Start screen — The rose, written in
 
-The BuilderBot symbol and the "BBC Shell" pixel wordmark, written in like the terminal intro. It follows `banner.json` (`showRose`, `showTextLogo`, `color`).
+The desktop banner shows the centered BuilderBot symbol by default. Set `showTextLogo` to `true` in `banner.json` to include the "BBC Shell" pixel wordmark. `showRose` and `color` control the symbol's visibility and the banner palette.
 
 ---
 
