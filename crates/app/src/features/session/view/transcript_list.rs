@@ -432,6 +432,26 @@ impl TranscriptList {
         self.workflow.as_ref().map(|(_, run)| run.as_ref())
     }
 
+    /// Never attach an asynchronous read to a new run or a live tool update.
+    pub(in crate::features::session) fn apply_receipts(
+        &mut self,
+        base: u64,
+        updated: run_panel::workflow::Workflow,
+    ) -> bool {
+        let Some((_, current)) = &mut self.workflow else {
+            return false;
+        };
+        if current.issue != updated.issue
+            || current.run_id != updated.run_id
+            || current.revision != Some(base)
+            || updated.revision < current.revision
+        {
+            return false;
+        }
+        **current = updated;
+        true
+    }
+
     /// The rail's marks as last laid out ([`Self::lay_rail`]).
     pub(super) fn rail(&self) -> &Rc<Vec<RailMark>> {
         &self.rail

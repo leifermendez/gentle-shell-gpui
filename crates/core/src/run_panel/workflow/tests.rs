@@ -49,6 +49,115 @@ fn progress(row: Value) -> Item {
     item
 }
 
+fn published(revision: u64, stage: &str, count: u32, next: &str) -> Value {
+    let digest = "a".repeat(64);
+    let result = if next.is_empty() {
+        "Result `blocked` · Risk `unknown` · Evidence 0".to_string()
+    } else {
+        format!("Result `completed` · Risk `high-risk` · Evidence {count}\n\nNext `{next}`")
+    };
+    let replaced = if revision == 2 {
+        "\n\nSupersedes revision 1 · receipt 1"
+    } else {
+        ""
+    };
+    json!({
+        "viewerDidAuthor": true,
+        "url": format!("https://github.com/org/project/issues/8#issuecomment-{revision}"),
+        "body": format!("<!-- bbc.orchestrator/v1 issue-8 {revision} {digest} -->\n\n**BBC · issue-8 · {revision} · {stage}**\n\n{result}{replaced}")
+    })
+}
+
+#[test]
+fn published_retry_supersedes_the_block_not_the_stage_number() {
+    let local = Workflow::read(
+        &report(json!({
+            "issue":"org/project#8","run_id":"issue-8","revision":1,"until":"pr-ready",
+            "state":"blocked","lane":"unknown","stages":["issue-reviewer"],
+            "metrics":{"tokens":0,"dispatched":1,"duration_ms":397}
+        })),
+        None,
+    )
+    .unwrap();
+    let mut rows = vec![
+        json!({"body":"Daily follow-up"}),
+        published(1, "issue-reviewer", 0, ""),
+        published(2, "issue-reviewer", 5, "specify"),
+        published(3, "specify", 8, "claim"),
+        published(4, "claim", 4, "risk-scout"),
+        published(5, "risk-scout", 11, "reproduce"),
+    ];
+    let project =
+        |run: &Workflow, rows: &[Value]| run.with_receipts(&serde_json::to_string(rows).unwrap());
+    let run = project(&local, &rows).unwrap();
+    assert_eq!(run.revision, Some(5));
+    assert_eq!(run.state, State::Published);
+    assert_eq!(run.lane, Some(Lane::HighRisk));
+    assert_eq!(run.phases.len(), 16);
+    assert_eq!(run.phases[0].receipt.unwrap().replaces, Some(1));
+    assert_eq!(
+        run.phases
+            .iter()
+            .filter_map(|p| p.receipt.map(|r| r.evidence))
+            .collect::<Vec<_>>(),
+        [5, 8, 4, 11]
+    );
+    assert_eq!(run.phases[run.focus.unwrap()].id, "reproduce");
+    assert_eq!(run.phases[4].status, Status::Next);
+    assert_eq!(run.duration_ms, None);
+    assert!(project(&run, &rows[..5]).is_none(), "older read");
+    rows[3]["viewerDidAuthor"] = json!(false);
+    assert!(
+        project(&local, &rows).is_none(),
+        "untrusted author leaves a gap"
+    );
+    rows[3] = published(3, "specify", 8, "claim");
+    rows[3]["url"] = json!("https://github.com/org/project/issues/9#issuecomment-3");
+    assert!(project(&local, &rows).is_none(), "different issue");
+    rows[3] = published(3, "specify", 8, "claim");
+    rows[3]["body"] = json!(
+        rows[3]["body"]
+            .as_str()
+            .unwrap()
+            .replace("issue-8", "other-run")
+    );
+    assert!(project(&local, &rows).is_none(), "different run");
+}
+
+#[test]
+fn equal_receipts_keep_local_waits_and_rewinds_clear_published_evidence() {
+    let local = Workflow::read(
+        &report(json!({
+            "issue":"org/project#8","run_id":"issue-8","revision":3,"until":"pr-ready",
+            "state":"awaiting_runner","lane":"high-risk","stages":["issue-reviewer","specify"],
+            "next_stage":"claim","metrics":{"tokens":90,"dispatched":3}
+        })),
+        None,
+    )
+    .unwrap();
+    let mut rows = vec![
+        published(2, "issue-reviewer", 5, "specify"),
+        published(3, "specify", 8, "claim"),
+    ];
+    let run = local.with_receipts(&json!(rows).to_string()).unwrap();
+    assert_eq!(run.state, State::AwaitingRunner);
+    assert_eq!(run.tokens, Some(90));
+    assert_eq!(run.phases[1].receipt.unwrap().evidence, 8);
+    let mut retry = published(4, "issue-reviewer", 10, "specify");
+    assert!(
+        run.with_receipts(&json!([rows[0], rows[1], retry]).to_string())
+            .is_none()
+    );
+    retry["body"] = json!(format!(
+        "{}\n\nSupersedes revision 2 · receipt 2",
+        retry["body"].as_str().unwrap()
+    ));
+    rows.push(retry);
+    let run = run.with_receipts(&json!(rows).to_string()).unwrap();
+    assert_eq!(run.phases[1].status, Status::Next);
+    assert!(run.phases[1].receipt.is_none());
+}
+
 #[test]
 fn route_position_ignores_superseded_attempts_and_revision() {
     let run = Workflow::read(&report(paused()), None).unwrap();

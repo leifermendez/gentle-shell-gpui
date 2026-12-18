@@ -5,6 +5,9 @@ use crate::transcript::{Item, ToolStatus};
 use serde::Deserialize;
 use serde_json::Value;
 
+mod receipts;
+pub use receipts::Receipt;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Lane {
@@ -18,6 +21,9 @@ pub enum Lane {
 pub enum State {
     #[serde(skip)]
     Progress,
+    /// GitHub names the next stage, not whether a worker is running it.
+    #[serde(skip)]
+    Published,
     Cleaned,
     Paused,
     TargetReached,
@@ -53,6 +59,7 @@ pub struct Phase {
     pub group: &'static str,
     pub status: Status,
     pub duration_ms: Option<u64>,
+    pub receipt: Option<Receipt>,
 }
 
 // The union of the three bbc.handoff/v1 routes, in dispatch order. Never
@@ -114,10 +121,12 @@ fn included(id: &str, lane: Lane) -> bool {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Workflow {
     pub issue: String,
     pub run_id: String,
+    /// Live events without a final snapshot must not be replaced by a poll.
+    pub revision: Option<u64>,
     pub lane: Option<Lane>,
     pub state: State,
     pub phases: Vec<Phase>,
@@ -374,6 +383,7 @@ impl Workflow {
                     group,
                     status,
                     duration_ms,
+                    receipt: None,
                 });
             }
         }
@@ -398,6 +408,7 @@ impl Workflow {
         Some(Self {
             issue: issue.to_owned(),
             run_id: run_id.to_owned(),
+            revision: data["revision"].as_u64().filter(|_| !live),
             lane,
             state,
             phases,

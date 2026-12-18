@@ -7174,6 +7174,60 @@ fn factory_background_job_notice_replaces_recent_activity(cx: &mut TestAppContex
             gentle_core::run_panel::workflow::State::Blocked
         ));
     });
+    let comments = [
+        ("issue-reviewer", "specify", 5),
+        ("specify", "claim", 8),
+        ("claim", "risk-scout", 4),
+        ("risk-scout", "reproduce", 11),
+    ].into_iter().enumerate().map(|(i, (stage, next, count))| {
+        let rev = i + 2;
+        let hash = "b".repeat(64);
+        let retry = if i == 0 { "\n\nSupersedes revision 1 · receipt 1234" } else { "" };
+        json!({
+            "url": format!("https://github.com/builberbot/builderbot-cloud/issues/890#issuecomment-{rev}"),
+            "viewerDidAuthor": true,
+            "body":format!("<!-- bbc.orchestrator/v1 issue-890 {rev} {hash} -->\n\n**BBC · issue-890 · {rev} · {stage}**\n\nResult `completed` · Risk `high-risk` · Evidence {count}{retry}\n\nNext `{next}`")
+        })
+    }).collect::<Vec<_>>();
+    view.update(cx, |view, cx| {
+        let update = view
+            .list
+            .workflow()
+            .unwrap()
+            .with_receipts(&json!(comments).to_string())
+            .unwrap();
+        assert!(view.list.apply_receipts(1, update.clone()));
+        assert!(!view.list.apply_receipts(1, update), "reject a late read");
+        cx.notify();
+    });
+    for (width, rem, wide) in [
+        (1440., 16., true),
+        (390., 24., false),
+        (720., 12.8, false),
+        (1800., 24., true),
+        (960., 12.8, true),
+    ] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        assert!(drawn(cx, "factory-progress"));
+        assert_eq!(drawn(cx, "factory-next-4"), wide);
+        assert!(!drawn(cx, "factory-receipt-1"));
+        if let Some(panel) = cx.debug_bounds("run-panel") {
+            for key in [
+                "factory-receipt-2",
+                "factory-receipt-3",
+                "factory-receipt-4",
+                "factory-receipt-5",
+            ] {
+                let row = cx.debug_bounds(key).unwrap();
+                assert!(row.left() >= panel.left() && row.right() <= panel.right());
+            }
+        }
+    }
 }
 
 /// The diagram is a presentation of the same session, even in a split-size

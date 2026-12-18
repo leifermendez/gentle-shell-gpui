@@ -95,7 +95,11 @@ Quieres saber dónde quedó el trabajo, sin despachar etapas nuevas.
 /pipeline --issue N
 ```
 
-3. Si ese issue ya tuvo una corrida de Factory en esta conversación, el panel conserva el último informe real: carril, fases, parada y métricas. No hace falta volver a lanzar `--apply` solo para mirar.
+3. Abre la conversación de Factory y comprueba el número del issue. Si el informe local quedó atrás, BBC Shell consulta los últimos 50 comentarios del issue en GitHub y busca los comprobantes de tu cuenta para esa misma ejecución. Pulsa la línea de evidencias de una fase para ver su comentario. No repitas `--apply` solo para actualizar el panel.
+
+   Por ejemplo, si la revisión 2 sustituye un bloqueo de la revisión 1, cuenta una sola fase. En la ruta de alto riesgo, tras completar `risk-scout`, **5/16 · Siguiente: Prueba que falla (RED)** significa que se completaron cuatro fases. No confirma que la quinta ya esté en marcha.
+
+   Si faltan comprobantes o GitHub no responde, se conserva el último informe disponible. Los comentarios no contienen tiempos ni consumo de tokens, así que el panel no arrastra las métricas de una revisión anterior.
 
 4. Si quieres la siguiente etapa de Factory sin ejecutarla:
 

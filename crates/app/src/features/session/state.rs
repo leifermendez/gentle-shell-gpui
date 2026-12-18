@@ -547,6 +547,8 @@ pub(super) struct WorkCard {
     pub(super) folded: bool,
     /// A timed read is waiting for pending checks.
     pub(super) polling: bool,
+    /// One background GitHub read and cooldown; dropped on session switch.
+    pub(super) receipt_read: Option<gpui_kit::Task<()>>,
 }
 
 /// Gentle Desktop's RPC channel (`gentle-shell.desktop-rpc/v1`) in one tab.

@@ -269,6 +269,7 @@ impl SessionView {
             return;
         }
         self.scan_work(cx);
+        self.ensure_factory_receipts(cx);
         let (Some(subject), Some(branch)) = (self.tab_subject(), self.tab_branch()) else {
             return;
         };
@@ -282,6 +283,70 @@ impl SessionView {
         work.commits_ahead = 0;
         work.read_for = Some(key);
         self.read_work(cx);
+    }
+
+    /// Only rendered local conversations with a confirmed run can start
+    /// a read. A timer requests a redraw, never another network call itself.
+    fn ensure_factory_receipts(&mut self, cx: &mut Context<Self>) {
+        use gentle_core::run_panel::workflow::State;
+        if cfg!(test) || self.git.work.receipt_read.is_some() {
+            return;
+        }
+        let Some(run) = self.list.workflow() else {
+            return;
+        };
+        let Some(base) = run.revision else { return };
+        if matches!(run.state, State::Done | State::Reverted | State::Cleaned)
+            && run.phases.iter().any(|p| p.receipt.is_some())
+        {
+            return;
+        }
+        let Some(repo) = &self.git.work.repo else {
+            self.read_repo(cx);
+            return;
+        };
+        let Some((owner, name)) = repo else { return };
+        let Some((target, number)) = run.issue.split_once('#') else {
+            return;
+        };
+        let Some((org, project)) = target.split_once('/') else {
+            return;
+        };
+        if !owner.eq_ignore_ascii_case(org) || !name.eq_ignore_ascii_case(project) {
+            return;
+        }
+        let Ok(number) = number.parse::<u64>() else {
+            return;
+        };
+        let (owner, name) = (owner.clone(), name.clone());
+        let cwd = self.cwd.clone();
+        let snapshot = run.clone();
+        self.git.work.receipt_read = Some(cx.spawn(async move |this, cx| {
+            let updated = cx
+                .background_executor()
+                .spawn(async move {
+                    let comments = git::gh::factory_receipts(&cwd, &owner, &name, number)?;
+                    snapshot.with_receipts(&comments)
+                })
+                .await;
+            let delay = if updated.is_some() {
+                POLL * 2
+            } else {
+                POLL * 4
+            };
+            if let Some(updated) = updated {
+                let _ = this.update(cx, |this, cx| {
+                    if this.list.apply_receipts(base, updated) {
+                        cx.notify();
+                    }
+                });
+            }
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.git.work.receipt_read = None;
+                cx.notify();
+            });
+        }));
     }
 
     /// Read again at turn end: the agent may have committed, pushed or

@@ -54,6 +54,19 @@ pub fn issue(cwd: &Path, number: u64) -> Option<Issue> {
     gentle_core::git::issues::parse_issue(&answer).ok()
 }
 
+/// A bounded, read-only page for one known local run. Let gh discard
+/// unrelated comments before they enter the app, including other authors.
+pub fn factory_receipts(cwd: &Path, owner: &str, repo: &str, number: u64) -> Option<String> {
+    run(cwd, &[
+        "api", "graphql",
+        "-f", "query=query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){comments(last:50){nodes{viewerDidAuthor url body}}}}}",
+        "-f", &format!("owner={owner}"),
+        "-f", &format!("repo={repo}"),
+        "-F", &format!("number={number}"),
+        "--jq", r#".data.repository.issue.comments.nodes | map(select(.viewerDidAuthor and (.body | startswith("<!-- bbc.orchestrator/v1 "))))"#,
+    ]).ok()
+}
+
 /// What a finished `gh` means: its output, or why it failed, in its own
 /// words (its standard error, else its standard output).
 fn answer(success: bool, stdout: &str, stderr: &str) -> Result<String, GhError> {

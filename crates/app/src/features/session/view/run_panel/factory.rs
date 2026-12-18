@@ -19,6 +19,7 @@ pub(super) fn mark(status: Status) -> Mark {
 
 pub(super) fn state(run: &Workflow, cx: &App) -> (String, Hsla) {
     let (key, color) = match run.state {
+        State::Published => ("factory.state.published", ui::info()),
         State::Progress => ("bbc.report.progress", ui::info()),
         State::Paused => ("factory.state.paused", ui::muted()),
         State::Cleaned => ("factory.state.cleaned", ui::muted()),
@@ -91,6 +92,35 @@ impl SessionView {
                     RowLabel::Text(text(cx, phase.label), None),
                     side,
                 ));
+                if let Some(proof) = phase.receipt
+                    && let Some(issue) = link(&run.issue, "issues")
+                {
+                    let url = format!("{issue}#issuecomment-{}", proof.comment);
+                    let mut label = text(cx, "factory.receipt")
+                        .replace("{revision}", &proof.revision.to_string())
+                        .replace("{count}", &proof.evidence.to_string());
+                    if let Some(old) = proof.replaces {
+                        label.push_str(
+                            &text(cx, "factory.replaces").replace("{old}", &old.to_string()),
+                        );
+                    }
+                    let tip = format!("{label}\n{url}");
+                    timeline = timeline.child(
+                        div()
+                            .id(("factory-receipt", start + i))
+                            .debug_selector(move || format!("factory-receipt-{}", proof.revision))
+                            .ml(rems(28. / 16.))
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(ui::blue_on())
+                            .cursor_pointer()
+                            .hover(|d| d.underline())
+                            .child(label)
+                            .tooltip(move |window, cx| ui::tooltip(tip.clone()).build(window, cx))
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                    );
+                }
                 if let Some((goal, _)) = run.goal.filter(|(_, id)| *id == phase.id) {
                     timeline = timeline.child(
                         div()
