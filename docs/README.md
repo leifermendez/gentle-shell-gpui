@@ -17,6 +17,7 @@ BBC Shell is a desktop app in Rust ([GPUI](https://www.gpui.rs) + gpui-kit) that
 | Know why something was decided | [`adr/`](adr/) |
 | Install the app | [`install.md`](install.md) |
 | Know everything the app does, screen by screen | [`features.md`](features.md) |
+| Start BBC Software Factory: pick an issue, run a known issue, or recap | [`factory-workflows.md`](factory-workflows.md) |
 
 ## Quick map
 

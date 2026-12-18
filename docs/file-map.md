@@ -84,6 +84,7 @@ Four static passes covered the working tree: file inventory and byte-for-byte du
 | `docs/design-system.md` | Specify reusable components, tokens and responsive layout rules. |
 | `docs/design-tokens.svg` | Illustrate the visual design tokens. |
 | `docs/development.md` | Explain builds, isolated testing and releases. |
+| `docs/factory-workflows.md` | Guide the three starting Factory workflows in BBC Shell. |
 | `docs/features.md` | Describe expected behavior screen by screen. |
 | `docs/file-map.md` | Define file purpose rules and record retention and memory findings. |
 | `docs/images/gentle-shell-app*.jpg` | Show the desktop interface and session workflow. |

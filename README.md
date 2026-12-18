@@ -342,6 +342,7 @@ cargo run --release -- .
 | Destination | Purpose |
 | --- | --- |
 | [Features](docs/features.md) | Everything the app does, screen by screen, and its known gaps. |
+| [Factory workflows](docs/factory-workflows.md) | Three starting paths: pick an issue, run a known issue, or recap. |
 | [Remote and phone](docs/remote.md) | Agents on other machines, the host, the phone app and notifications, with a setup prompt for an agent. |
 | [Install](docs/install.md) | Requirements, first run, building from source, options, updating and packages. |
 | [Documentation index](docs/README.md) | What to read for what you're doing. |
