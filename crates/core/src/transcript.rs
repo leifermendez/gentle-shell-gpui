@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+pub mod lanes;
 pub mod steps;
 
 #[derive(Debug, Clone, PartialEq)]

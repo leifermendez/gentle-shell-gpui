@@ -6956,6 +6956,58 @@ fn a_path_the_agent_just_wrote_shows_in_its_answer(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The diagram is a presentation of the same session, even in a split-size
+/// pane. Paging and returning to chat must not replace the loaded messages.
+#[gpui::test]
+fn activity_lanes_follow_the_pane_and_preserve_chat(cx: &mut TestAppContext) {
+    use gentle_core::transcript::{Block, Item};
+    let (view, cx) = rooted_tab(cx);
+    view.update(cx, |view, cx| {
+        view.transcript.items = (0..16)
+            .map(|i| Item::Assistant {
+                blocks: vec![Block::Text(format!("reply {i}"))],
+                streaming: false,
+                error: None,
+            })
+            .collect();
+        view.transcript.touch_all();
+        cx.notify();
+    });
+    for (width, rem) in [(1440., 16.), (390., 24.), (720., 12.8)] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            assert_eq!(window.rem_size(), px(rem));
+        });
+        assert!(drawn(cx, "activity-diagram"));
+        let button = cx.debug_bounds("activity-diagram").unwrap();
+        let pane = cx.debug_bounds(super::view::DROP_TARGET).unwrap();
+        assert!(
+            button.left() >= pane.left()
+                && button.right() <= pane.right()
+                && button.right() <= px(width),
+            "{button:?} outside {pane:?} at {width} / {rem}"
+        );
+        click(cx, "activity-diagram");
+        assert!(drawn(cx, "lane-item-15"));
+        if width > 1000. {
+            click(cx, "lanes-back");
+            assert!(!drawn(cx, "lane-item-15"));
+            click(cx, "lanes-forward");
+            assert!(drawn(cx, "lane-item-15"));
+        }
+        click(cx, "activity-chat");
+        assert!(!drawn(cx, "lane-item-15"));
+        assert_eq!(view.read_with(cx, |v, _| v.transcript.items.len()), 16);
+    }
+}
+
 /// At full width the conversation and the composer take the pane's room
 /// instead of the reading column's; back at reading width they narrow again.
 #[gpui::test]

@@ -55,6 +55,10 @@ Four static passes covered the working tree: file inventory and byte-for-byte du
 | `crates/app/assets/bit/bit-body*.svg` | Draw the mascot body for the indicated activity state. |
 | `crates/app/assets/bit/bit-eyes*.svg` | Tint the mascot expression independently of the body. |
 | `crates/app/assets/bit/*.svg` | Bundled Bit decoration; verify use before removal as noted above. |
+| `crates/app/assets/brand/builderbot-*.svg` | Render the sidebar lockup and the brand sheet's light and dark lockups and marks. |
+| `crates/app/assets/brand/GeistMono.ttf` | Render code, paths and numeric metadata using the supplied Latin subset. |
+| `crates/app/assets/brand/PlusJakartaSans.ttf` | Provide the offline Latin fallback when Cal Sans UI is absent. |
+| `crates/app/assets/brand/OFL.txt` | Preserve licensing and attribution for both embedded typefaces. |
 | `crates/app/assets/providers/LICENSE` | Preserve redistribution terms for provider marks. |
 | `crates/app/assets/providers/*.svg` | Identify the named provider in the desktop interface. |
 | `crates/app/src/platform/desktop_entry/icon-v1.png` | Identify the app in the Linux desktop launcher. |

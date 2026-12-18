@@ -15,6 +15,7 @@ use crate::{
 mod agent_ui;
 mod app;
 mod background;
+mod brandkit;
 mod browser;
 mod bug_report;
 mod changelog;
@@ -144,6 +145,7 @@ pub struct SettingsView {
     theme_search: Entity<InputState>,
     _theme_search: Subscription,
     theme_filter: theme::ThemeFilter,
+    brandkit_open: bool,
     /// Fonts: the open picker, its search and cursor.
     fonts: fonts::FontsUi,
     /// Keyboard: the shortcuts list's search and key capture.
@@ -327,6 +329,7 @@ impl SettingsView {
             theme_search,
             _theme_search: theme_search_subscription,
             theme_filter: theme::ThemeFilter::default(),
+            brandkit_open: false,
             fonts: fonts::FontsUi::new(window, cx),
             keymap: keyboard::KeymapUi::new(window, cx),
             _session_sub: session

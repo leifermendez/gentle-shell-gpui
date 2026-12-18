@@ -25,6 +25,16 @@ const GROUP_GAP: f32 = 6.;
 /// Compact tiles use the perimeter for both working and attention states.
 /// Attention takes priority: a steady warning outline, without a dot.
 fn compact_agent_status(running: bool, needs_you: bool, reduce_motion: bool) -> Option<Div> {
+    if ui::bbc() && (running || needs_you) {
+        return Some(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(rems(8. / 16.))
+                .border_1()
+                .border_color(if needs_you { ui::warning() } else { ui::info() }),
+        );
+    }
     if needs_you {
         Some(
             div()
@@ -93,6 +103,19 @@ impl Workspace {
                 } else {
                     gpui_kit::transparent_black()
                 })
+                .when(ui::bbc(), |d| {
+                    d.rounded(rems(8. / 16.))
+                        .bg(if space.current {
+                            ui::surface()
+                        } else {
+                            ui::raised()
+                        })
+                        .border_color(if space.current {
+                            ui::fg()
+                        } else {
+                            ui::border()
+                        })
+                })
                 .hover(|d| d.bg(ui::surface_hover()))
                 .cursor_pointer()
                 .when(!self.popups_open(), |d| {
@@ -126,7 +149,7 @@ impl Workspace {
                     let tone = if activity.needs_you > 0 {
                         ui::warning()
                     } else if activity.working > 0 {
-                        ui::accent()
+                        working_color()
                     } else {
                         ui::muted()
                     };
@@ -190,7 +213,7 @@ impl Workspace {
                         let color = if needs_you {
                             ui::warning()
                         } else if running {
-                            ui::accent()
+                            working_color()
                         } else if selected {
                             ui::fg()
                         } else {
@@ -212,6 +235,7 @@ impl Workspace {
                                 .gap_px()
                                 .justify_center()
                                 .rounded_md()
+                                .when(ui::bbc(), |d| d.rounded(rems(8. / 16.)))
                                 .cursor_pointer()
                                 .when(selected, |d| d.bg(ui::raised()))
                                 .hover(|d| d.bg(ui::surface_hover()))
@@ -269,6 +293,7 @@ impl Workspace {
                     .gap_px()
                     .justify_center()
                     .rounded_md()
+                    .when(ui::bbc(), |d| d.rounded(rems(8. / 16.)))
                     .when(tab.shown, |d| d.bg(ui::raised()))
                     .hover(|d| d.bg(ui::surface_hover()))
                     .when(!self.popups_open(), |d| {

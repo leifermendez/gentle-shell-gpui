@@ -34,6 +34,7 @@ mod composer;
 mod dialogs;
 mod effort;
 mod history_picker;
+mod lanes;
 mod links;
 mod live;
 mod model_picker;
@@ -108,11 +109,19 @@ const NARROW: f32 = 520.;
 const TINY: f32 = 420.;
 /// The composer's widest width (rem-scaled, as `NARROW`).
 const COMPOSER_MAX: f32 = 720.;
+const BBC_GUTTER: f32 = 40.;
 
 /// The space between the pane's sides and the composer: less in a narrow
 /// pane.
 fn composer_gutter(narrow: bool) -> Rems {
-    rems(if narrow { 12. } else { 24. } / 16.)
+    let gutter = if narrow {
+        12.
+    } else if ui::bbc() {
+        BBC_GUTTER
+    } else {
+        24.
+    };
+    rems(gutter / 16.)
 }
 
 /// The composer's width in a pane `pane` px wide: the pane less its gutters
@@ -470,6 +479,15 @@ impl SessionView {
                 view: cx.entity().downgrade(),
             })
         };
+        let prose = || {
+            let mut style = ui::prose_style();
+            if ui::bbc() {
+                style.inline_code.color = Some(ui::fg());
+                style.inline_code.background_color = Some(ui::raised());
+                style.paragraph_gap = rems(12. / 16.);
+            }
+            style
+        };
         let mut column = v_flex().gap_2();
         match plan {
             gentle_core::markdown::MarkdownPlan::Segmented(segments)
@@ -513,7 +531,7 @@ impl SessionView {
                     )
                     .selectable(true)
                     .on_link_click(links::on_link_click(cx.entity().downgrade()))
-                    .style(ui::prose_style())
+                    .style(prose())
                     .list_style(ui::prose_list_style())
                     .image_source(move |uri| {
                         diagrams.image(uri).unwrap_or_else(|| uri.clone().into())
@@ -545,7 +563,7 @@ impl SessionView {
                                             })
                                             .child(
                                                 view.style(
-                                                    ui::prose_style().code_block(
+                                                    prose().code_block(
                                                         StyleRefinement::default()
                                                             .rounded_md()
                                                             .bg(ui::well())
@@ -671,7 +689,7 @@ impl SessionView {
                     TextView::new(state)
                         .selectable(true)
                         .on_link_click(links::on_link_click(cx.entity().downgrade()))
-                        .style(ui::prose_style())
+                        .style(prose())
                         .list_style(ui::prose_list_style())
                         .code_block_actions(|block, _, cx| native_code_header(block, cx))
                         .image_source(move |uri| {
@@ -1005,6 +1023,7 @@ impl SessionView {
     // ── Empty and error states ─────────────────────────────────────────────
 
     fn render_hero(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let bbc = ui::bbc();
         let version = self.backend.version.clone().unwrap_or_default();
         let needs_sign_in =
             self.backend.is_ready() && self.models.loaded && self.models.available.is_empty();
@@ -1016,6 +1035,7 @@ impl SessionView {
             .overflow_hidden()
             .items_center()
             .gap_1()
+            .when(bbc, |d| d.gap_2())
             .pt(rems(80. / 16.))
             .child(crate::shared::banner::banner(
                 self.banner,
@@ -1026,7 +1046,7 @@ impl SessionView {
                 div()
                     .font_family(ui::mono())
                     .text_size(ui::code_rems(12.))
-                    .text_color(ui::faint())
+                    .text_color(if bbc { ui::muted() } else { ui::faint() })
                     .child(if version.is_empty() {
                         String::new()
                     } else {
@@ -1043,6 +1063,7 @@ impl SessionView {
                         .p_5()
                         .gap_3()
                         .items_center()
+                        .when(bbc, |d| d.border_0().p_4().gap_2().text_center())
                         .child(
                             div()
                                 .size(rems(36. / 16.))
@@ -1050,23 +1071,24 @@ impl SessionView {
                                 .items_center()
                                 .justify_center()
                                 .rounded_xl()
+                                .when(bbc, |d| d.size(rems(40. / 16.)).rounded_full())
                                 .bg(ui::accent().opacity(0.12))
                                 .child(
                                     Icon::new(IconName::KeyRound)
-                                        .small()
+                                        .when(!bbc, |i| i.small())
                                         .text_color(ui::accent()),
                                 ),
                         )
                         .child(
                             div()
-                                .text_size(rems(14. / 16.))
+                                .text_size(rems(if bbc { 16. } else { 14. } / 16.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(ui::fg())
                                 .child(language::text(cx, "session.view.hero_sign_in_title")),
                         )
                         .child(
                             div()
-                                .text_size(rems(12. / 16.))
+                                .text_size(rems(if bbc { 13. } else { 12. } / 16.))
                                 .text_center()
                                 .text_color(ui::muted())
                                 .child(language::text(cx, "session.view.hero_sign_in_body")),
@@ -1074,7 +1096,8 @@ impl SessionView {
                         .child(
                             ActionButton::new("hero-sign-in")
                                 .primary()
-                                .small()
+                                .when(!bbc, |b| b.small())
+                                .when(bbc, |b| b.mt_2().max_w_full())
                                 .icon(Icon::new(IconName::LogIn))
                                 .label(language::text(cx, "session.view.hero_sign_in_action"))
                                 .on_click(cx.listener(|_, _, _, cx| {
@@ -1086,13 +1109,7 @@ impl SessionView {
     }
 
     fn render_backend_state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // A backend that couldn't start is tried again; one that stopped is
-        // restarted on the tab's conversation.
-        let restart = if matches!(self.backend.status, BackendStatus::Exited(_)) {
-            language::text(cx, "session.view.restart")
-        } else {
-            language::text(cx, "session.view.try_again")
-        };
+        let bbc = ui::bbc();
         let (title, body): (String, String) = match &self.backend.status {
             BackendStatus::Starting | BackendStatus::Ready(_) => {
                 let label = match (&self.remote, &self.backend.status) {
@@ -1109,6 +1126,99 @@ impl SessionView {
                     }
                     _ => language::text(cx, "session.view.starting"),
                 };
+                if bbc {
+                    let offline = matches!(self.backend.status, BackendStatus::Ready(_));
+                    let mut state = v_flex()
+                        .mx_auto()
+                        .w_full()
+                        .min_w_0()
+                        .max_w(rems(560. / 16.))
+                        .gap_2p5();
+                    let banner = h_flex()
+                        .min_w_0()
+                        .gap_2()
+                        .px_2p5()
+                        .py_2()
+                        .rounded_lg()
+                        .text_size(rems(12. / 16.));
+                    if offline {
+                        // The connection retries itself. Only show a last-seen
+                        // time when this machine actually reported one.
+                        let seen = self.remote.as_ref().and_then(|at| {
+                            crate::features::remote::get(cx)?
+                                .machines()
+                                .iter()
+                                .find(|m| m.saved.fingerprint == at.machine)?
+                                .last_seen
+                        });
+                        state = state
+                            .child(
+                                banner
+                                    .bg(ui::warning().opacity(0.12))
+                                    .text_color(ui::fg())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(
+                                        Icon::new(IconName::TriangleAlert)
+                                            .xsmall()
+                                            .flex_none()
+                                            .text_color(ui::warning()),
+                                    )
+                                    .child(div().min_w_0().whitespace_normal().child(label)),
+                            )
+                            .when_some(seen, |d, ms| {
+                                use gentle_core::usage::time::{clock, local_day, short_date};
+                                let offset = *self
+                                    .local_offset
+                                    .get_or_init(crate::features::usage::local_offset_secs);
+                                let day = local_day(ms as i64, offset);
+                                let date = short_date(day, &|key| language::text(cx, key));
+                                let at = format!("{date} {}", clock(ms as i64, offset));
+                                d.child(
+                                    div()
+                                        .text_size(rems(12. / 16.))
+                                        .text_color(ui::muted())
+                                        .child(
+                                            language::text(cx, "phone.ui.last_seen")
+                                                .replace("{time}", &at),
+                                        ),
+                                )
+                            });
+                    } else {
+                        state = state.child(
+                            banner
+                                .bg(ui::raised())
+                                .text_color(ui::muted())
+                                .child(
+                                    self.live_slots
+                                        .slot("starting", || {
+                                            ui::ring_spinner(ui::info(), rems(14. / 16.))
+                                                .into_any_element()
+                                        })
+                                        .flex_none(),
+                                )
+                                .child(div().min_w_0().whitespace_normal().child(label)),
+                        );
+                        // A restart can already have real conversation rows.
+                        if self.hero_shown() {
+                            let bar = || div().rounded_full().bg(ui::raised()).h(rems(10. / 16.));
+                            state = state.children((0..5).map(|_| {
+                                h_flex()
+                                    .gap_2p5()
+                                    .child(div().size_4().rounded_full().bg(ui::raised()))
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_1p5()
+                                            .child(bar().w(relative(0.8)))
+                                            .child(bar().w(relative(0.5))),
+                                    )
+                                    .child(bar().w(rems(30. / 16.)))
+                            }));
+                        }
+                    }
+                    return Some(state.into_any_element());
+                }
                 return Some(
                     h_flex()
                         .pt(rems(24. / 16.))
@@ -1125,7 +1235,10 @@ impl SessionView {
                         .into_any_element(),
                 );
             }
-            BackendStatus::FolderMissing => return Some(self.render_folder_missing(cx)),
+            BackendStatus::FolderMissing => (
+                language::text(cx, "session.view.folder_missing"),
+                self.cwd.display().to_string(),
+            ),
             BackendStatus::Failed(error) => (
                 language::text(cx, "session.view.could_not_start"),
                 error.clone(),
@@ -1152,129 +1265,142 @@ impl SessionView {
                 )
             }
         };
-        Some(
-            ui::card()
-                .mt_6()
-                .mx_auto()
-                .w(rems(560. / 16.))
-                .p_4()
-                .gap_3()
-                .border_color(ui::danger().opacity(0.4))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Icon::new(IconName::CircleX)
-                                .small()
-                                .text_color(ui::danger()),
-                        )
-                        .child(
-                            div()
-                                .text_size(rems(14. / 16.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(ui::danger())
-                                .child(title),
-                        ),
-                )
-                .child(
-                    ui::well_box()
-                        .p_3()
-                        .text_color(ui::muted())
-                        .whitespace_normal()
-                        .child(body),
-                )
-                .child(
-                    h_flex().child(folder_missing_action("backend-restart", |button| {
-                        button
-                            .icon(Icon::new(IconName::RotateCw))
-                            .label(restart)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.restart_stopped(window, cx)),
-                            )
-                    })),
-                )
-                .into_any_element(),
-        )
-    }
-
-    /// The tab's folder is gone: says so, naming it, and offers what the
-    /// tab can do instead. Its conversation never resumes elsewhere on its
-    /// own: a new one in the workspace starts empty.
-    fn render_folder_missing(&self, cx: &mut Context<Self>) -> AnyElement {
-        let next = if self.backend.pending_session.is_some() {
-            language::text(cx, "session.view.folder_missing_next_pending")
+        let folder_missing = matches!(self.backend.status, BackendStatus::FolderMissing);
+        let (tone, tint, edge) = if bbc && folder_missing {
+            (ui::warning(), 0.06, 0.5)
         } else {
-            language::text(cx, "session.view.folder_missing_next")
+            (ui::danger(), 0.05, 0.45)
         };
-        ui::card()
+        let card = ui::card()
             .mt_6()
             .mx_auto()
-            .w_full()
-            .max_w(rems(560. / 16.))
-            .p_4()
-            .gap_3()
-            .border_color(ui::danger().opacity(0.4))
+            .map(|d| {
+                let width = rems(560. / 16.);
+                if bbc || folder_missing {
+                    d.w_full().max_w(width)
+                } else {
+                    d.w(width)
+                }
+            })
+            .when(!bbc, |d| d.p_4().gap_3().border_color(tone.opacity(0.4)))
+            .when(bbc, |d| {
+                d.min_w_0()
+                    .rounded_lg()
+                    .p_3()
+                    .gap_2()
+                    .bg(ui::surface().blend(tone.opacity(tint)))
+                    .border_color(tone.opacity(edge))
+            })
             .child(
                 h_flex()
                     .gap_2()
                     .child(
-                        Icon::new(IconName::CircleX)
-                            .small()
-                            .text_color(ui::danger()),
+                        Icon::new(if bbc {
+                            IconName::TriangleAlert
+                        } else {
+                            IconName::CircleX
+                        })
+                        .small()
+                        .text_color(tone),
                     )
                     .child(
                         div()
                             .text_size(rems(14. / 16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(ui::danger())
-                            .child(language::text(cx, "session.view.folder_missing")),
+                            .when(bbc, |d| {
+                                d.min_w_0().text_size(rems(13. / 16.)).text_color(ui::fg())
+                            })
+                            .child(title),
                     ),
             )
             .child(
                 ui::well_box()
                     .p_3()
+                    .when(bbc, |d| d.min_w_0().bg(ui::raised()).p_2())
                     .text_color(ui::muted())
                     .whitespace_normal()
-                    .child(self.cwd.display().to_string()),
-            )
-            .child(
-                div()
-                    .text_size(rems(13. / 16.))
-                    .text_color(ui::muted())
-                    .child(next),
-            )
-            .child(
+                    .child(body),
+            );
+        if folder_missing {
+            return Some(self.render_folder_missing(card, cx));
+        }
+        // A backend that couldn't start is tried again; one that stopped is
+        // restarted on the tab's conversation.
+        let restart = if matches!(self.backend.status, BackendStatus::Exited(_)) {
+            language::text(cx, "session.view.restart")
+        } else {
+            language::text(cx, "session.view.try_again")
+        };
+        Some(
+            card.child(
                 h_flex()
-                    .gap_2()
-                    .child(folder_missing_action("folder-missing-close", |button| {
+                    .when(bbc, |d| d.mt_1())
+                    .child(folder_missing_action("backend-restart", |button| {
                         button
-                            .label(language::text(cx, "session.view.close_tab"))
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(super::SessionEvent::CloseRequested)
-                            }))
-                    }))
-                    .child(folder_missing_action("folder-missing-retry", |button| {
-                        button
+                            .when(bbc, |b| b.primary().h_8().px_3().text_sm())
                             .icon(Icon::new(IconName::RotateCw))
-                            .label(language::text(cx, "session.view.try_again"))
+                            .label(restart)
                             .on_click(
-                                cx.listener(|this, _, window, cx| this.retry_start(window, cx)),
+                                cx.listener(|this, _, window, cx| this.restart_stopped(window, cx)),
                             )
-                    }))
-                    .child(div().flex_1())
-                    .child(folder_missing_action(
-                        "folder-missing-workspace",
-                        |button| {
-                            button
-                                .primary()
-                                .label(language::text(cx, "session.view.new_in_workspace"))
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(super::SessionEvent::NewInWorkspace)
-                                }))
-                        },
-                    )),
+                    })),
             )
-            .into_any_element()
+            .into_any_element(),
+        )
+    }
+
+    /// Finish the missing-folder card with the tab's ways out. Its conversation
+    /// never resumes elsewhere on its own: a new one in the workspace starts empty.
+    fn render_folder_missing(&self, card: Div, cx: &mut Context<Self>) -> AnyElement {
+        let bbc = ui::bbc();
+        let next = if self.backend.pending_session.is_some() {
+            language::text(cx, "session.view.folder_missing_next_pending")
+        } else {
+            language::text(cx, "session.view.folder_missing_next")
+        };
+        let control = |b: ActionButton| b.h_8().px_3().text_sm().max_w_full();
+        let workspace = language::text(cx, "session.view.new_in_workspace");
+        card.child(
+            div()
+                .text_size(rems(13. / 16.))
+                .text_color(ui::muted())
+                .child(next),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .when(bbc, |d| d.min_w_0().mt_1().flex_wrap())
+                .child(folder_missing_action("folder-missing-close", |button| {
+                    button
+                        .when(bbc, control)
+                        .label(language::text(cx, "session.view.close_tab"))
+                        .on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(super::SessionEvent::CloseRequested)),
+                        )
+                }))
+                .child(folder_missing_action("folder-missing-retry", |button| {
+                    button
+                        .when(bbc, control)
+                        .icon(Icon::new(IconName::RotateCw))
+                        .label(language::text(cx, "session.view.try_again"))
+                        .on_click(cx.listener(|this, _, window, cx| this.retry_start(window, cx)))
+                }))
+                .when(!bbc, |d| d.child(div().flex_1()))
+                .child(folder_missing_action(
+                    "folder-missing-workspace",
+                    |button| {
+                        button
+                            .primary()
+                            .when(bbc, |b| control(b).tooltip(workspace.clone()))
+                            .label(workspace)
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(super::SessionEvent::NewInWorkspace)
+                            }))
+                    },
+                )),
+        )
+        .into_any_element()
     }
 
     // ── Transcript ─────────────────────────────────────────────────────────
@@ -1326,6 +1452,7 @@ impl SessionView {
                 streaming,
                 error,
             } => {
+                let bbc = ui::bbc();
                 let mut column = v_flex().w_full().gap_3();
                 // The answer shows whole once the message ends, not as it
                 // streams in: half-built tables and lists jump around.
@@ -1353,10 +1480,13 @@ impl SessionView {
                                 column = column.child(
                                     div()
                                         .opacity(text_alpha)
-                                        .when(std::mem::take(&mut after_thought), |d| {
+                                        .when(std::mem::take(&mut after_thought) && !bbc, |d| {
                                             d.pt(rems(8. / 16.))
                                         })
                                         .text_size(rems(14. / 16.))
+                                        .when(bbc, |d| {
+                                            d.text_size(rems(1.)).line_height(relative(1.6))
+                                        })
                                         .text_color(ui::fg())
                                         .child(self.markdown_view(
                                             state,
@@ -1470,6 +1600,9 @@ impl SessionView {
     /// text while the agent writes; once the answer is done it draws back
     /// up and fades out, and finished answers have none.
     fn petal_line(&self, settle: Option<f32>, narrow: bool) -> Option<Div> {
+        if ui::bbc() {
+            return None;
+        }
         let settle = settle.filter(|k| *k < 1.)?;
         let k = ease_out_quint()(settle);
         Some(
@@ -1519,9 +1652,16 @@ impl SessionView {
         // Live thoughts read along; finished ones fold away. A click flips either.
         let open = live != self.expanded.contains(&key);
         let elapsed = self.live.thinking.get(&(ix, block_ix)).map(Span::elapsed);
-        let star = div()
-            .text_color(if live { ui::info() } else { ui::faint() })
-            .child("✳");
+        let bbc = ui::bbc();
+        let chevron = || {
+            Icon::new(match (bbc, open) {
+                (true, false) => IconName::ChevronRight,
+                (false, true) => IconName::ChevronUp,
+                _ => IconName::ChevronDown,
+            })
+            .xsmall()
+            .text_color(ui::faint())
+        };
         v_flex()
             .w_full()
             .gap_1p5()
@@ -1531,12 +1671,25 @@ impl SessionView {
                     .debug_selector(move || format!("thinking-{ix}-{block_ix}"))
                     .gap_1p5()
                     .cursor_pointer()
-                    .text_size(rems(13. / 16.))
-                    .italic()
-                    .text_color(ui::muted())
+                    .map(|d| {
+                        if bbc {
+                            d.text_size(rems(14. / 16.)).text_color(ui::faint())
+                        } else {
+                            d.text_size(rems(13. / 16.))
+                                .italic()
+                                .text_color(ui::muted())
+                        }
+                    })
                     .hover(|s| s.text_color(ui::fg()))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(key, cx)))
-                    .child(star)
+                    .when(bbc, |d| d.child(chevron()))
+                    .when(!bbc, |d| {
+                        d.child(
+                            div()
+                                .text_color(if live { ui::info() } else { ui::faint() })
+                                .child("✳"),
+                        )
+                    })
                     // Live, its time counts up once a second.
                     .when(live, |this| this.child(ui::each_second()))
                     .child(if live {
@@ -1548,20 +1701,12 @@ impl SessionView {
                         this.child(
                             div()
                                 .font_family(ui::mono())
-                                .text_size(ui::code_rems(11.))
+                                .text_size(ui::code_rems(if bbc { 12. } else { 11. }))
                                 .text_color(ui::faint())
                                 .child(ui::format_duration(d.as_millis() as u64)),
                         )
                     })
-                    .child(
-                        Icon::new(if open {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .xsmall()
-                        .text_color(ui::faint()),
-                    ),
+                    .when(!bbc, |d| d.child(chevron())),
             )
             .when(open, |this| {
                 // Trimmed once per change of the item, not per frame.
@@ -1727,6 +1872,7 @@ impl SessionView {
             .justify_end()
             .h(rems(20. / 16.))
             .mt(px(2.))
+            .when(ui::bbc(), |d| d.mt_1p5())
             .invisible()
             .group_hover("user", |s| s.visible())
             .child(
@@ -1791,7 +1937,7 @@ impl SessionView {
             return self
                 .step_line(ix, spec, duration, None, cx)
                 .cursor_pointer()
-                .rounded_lg()
+                .when(!ui::bbc(), |d| d.rounded_lg())
                 .hover(|s| s.bg(ui::surface_hover()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let helper = this.helper_for_run(&agent, prompt.as_deref());
@@ -1818,11 +1964,17 @@ impl SessionView {
         ui::card()
             .w_full()
             .overflow_hidden()
+            .when(ui::bbc(), |d| d.rounded_lg())
             .child(header)
             .when_some(
                 input.zip(spec.input_lines),
                 |this, ((text, diff), lines)| {
-                    this.child(div().px_3().pb_2().child(self.code_well(
+                    let inset = if ui::bbc() && diff {
+                        div()
+                    } else {
+                        div().px_3().pb_2()
+                    };
+                    this.child(inset.child(self.code_well(
                         fold_key(ix, 0, INPUT),
                         text,
                         lines,
@@ -1873,12 +2025,29 @@ impl SessionView {
             .into_any_element()
     }
 
-    /// A collapsed step: one quiet line, no card around it. The icon takes
-    /// its kind's tint ([`step_tone`]; danger's cross when the step failed,
-    /// pulsing on the live overlay while it runs),
-    /// the rest is today's header restyled: title, subject, +n/−n, duration
-    /// and a chevron. Clicking it unfolds the whole step when `fold` (its
-    /// key and whether the chevron points up) is given.
+    /// Join adjacent BBC tool lines without merging their virtual list rows.
+    /// A folded summary covers its run; an open one precedes its first step.
+    fn tool_line_frame(&self, row: Stateful<Div>, span: Range<usize>) -> Stateful<Div> {
+        let items = &self.transcript.items;
+        let visible = |&i: &usize| assistant_visible(&items[i], self.list.thinking());
+        let folded = |i: usize| {
+            matches!(&items[i], Item::Tool { .. })
+                && (matches!(
+                    self.list.group(i),
+                    Some(GroupRow::Summary | GroupRow::Hidden)
+                ) || self.step_collapsed(i, &items[i]))
+        };
+        let above = (!span.is_empty() && self.list.group(span.start) == Some(GroupRow::Open))
+            || (0..span.start).rev().find(visible).is_some_and(folded);
+        let below = (span.end..items.len()).find(visible).is_some_and(folded);
+        row.rounded_lg()
+            .border_1()
+            .border_color(ui::border())
+            .when(above, |d| d.rounded_t(px(0.)))
+            .when(below, |d| d.rounded_b(px(0.)).border_b_0())
+    }
+
+    /// The quiet step line, also used as the header of the unfolded step.
     fn step_line(
         &self,
         ix: usize,
@@ -1891,6 +2060,8 @@ impl SessionView {
         let icon = if failed { IconName::CircleX } else { spec.icon };
         let icon_color = if failed {
             ui::danger()
+        } else if ui::bbc() {
+            ui::faint()
         } else {
             step_tone(spec.icon)
         };
@@ -1908,6 +2079,9 @@ impl SessionView {
             cx,
         )
         .w_full()
+        .when(ui::bbc() && !matches!(fold, Some((_, true))), |row| {
+            self.tool_line_frame(row, ix..ix + 1)
+        })
     }
 
     /// Today's tool card header: icon, title, subject, +n/−n and a chevron
@@ -1938,7 +2112,7 @@ impl SessionView {
     /// The row both a step's quiet line and a card's header build from:
     /// icon, title, chip, subject, +n/−n, duration and chevron, so the two
     /// can't drift. The callers pass their differences: `icon` (the quiet
-    /// line pulses it and tones failure), `style` (title and subject tone),
+    /// line tones failure), `style` (title and subject tone),
     /// `duration`, and `fold` — a toggling row's key and whether its
     /// chevron points up.
     #[allow(clippy::too_many_arguments)]
@@ -1960,7 +2134,14 @@ impl SessionView {
             },
             id.1,
         );
+        let bbc = ui::bbc();
+        let running = spec.status == ToolStatus::Running;
         let (title_color, title_weight, subject_color) = match style {
+            _ if bbc => (
+                if running { ui::info() } else { ui::fg() },
+                FontWeight::MEDIUM,
+                ui::muted(),
+            ),
             StepRowStyle::Quiet => (ui::muted(), FontWeight::NORMAL, ui::faint()),
             StepRowStyle::Card => (ui::champagne(), FontWeight::SEMIBOLD, ui::muted()),
         };
@@ -1971,6 +2152,17 @@ impl SessionView {
             .py_2()
             .gap_2()
             .min_w_0()
+            .when(bbc, |d| {
+                // The 10 px gaps at reading width give way to the path
+                // and the status icons in a split pane.
+                d.min_h(rems(38. / 16.))
+                    .gap_x(relative(10. / COMPOSER_MAX))
+                    .bg(if running {
+                        ui::surface().blend(ui::info().opacity(0.05))
+                    } else {
+                        ui::surface()
+                    })
+            })
             .when_some(fold, |this, (key, _)| {
                 this.cursor_pointer()
                     .rounded_lg()
@@ -1987,12 +2179,23 @@ impl SessionView {
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .text_size(rems(13. / 16.))
+                    .when(bbc, |d| {
+                        d.font_family(ui::mono())
+                            .text_size(ui::code_rems(12.))
+                            .min_w(rems(52. / 16.))
+                            .max_w(relative(0.4))
+                    })
                     .font_weight(title_weight)
                     .text_color(title_color)
                     .child(spec.title.clone()),
             )
             .when_some(spec.chip.clone(), |this, chip| {
-                this.child(ui::chip(chip, ui::info()).flex_shrink_0())
+                let chip = ui::chip(chip, ui::info());
+                this.child(if bbc {
+                    chip.min_w_0().max_w(relative(0.16)).truncate()
+                } else {
+                    chip.flex_shrink_0()
+                })
             })
             .child({
                 // Found when the tool's data changed (`sync_tool_paths`):
@@ -2036,7 +2239,11 @@ impl SessionView {
                 } else {
                     subject.into_any_element()
                 };
-                h_flex().flex_1().min_w_0().child(inner)
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .when(bbc && !spec.subject.is_empty(), |d| d.min_w(relative(0.15)))
+                    .child(inner)
             })
             .when_some(spec.added, |this, n| {
                 this.child(
@@ -2044,6 +2251,9 @@ impl SessionView {
                         .font_family(ui::mono())
                         .text_size(ui::code_rems(12.))
                         .text_color(ui::success())
+                        .when(bbc, |d| {
+                            d.min_w_0().truncate().font_weight(FontWeight::MEDIUM)
+                        })
                         .child(format!("+{n}")),
                 )
             })
@@ -2053,6 +2263,9 @@ impl SessionView {
                         .font_family(ui::mono())
                         .text_size(ui::code_rems(12.))
                         .text_color(ui::danger())
+                        .when(bbc, |d| {
+                            d.min_w_0().truncate().font_weight(FontWeight::MEDIUM)
+                        })
                         .child(format!("−{n}")),
                 )
             })
@@ -2060,9 +2273,26 @@ impl SessionView {
                 this.child(
                     div()
                         .font_family(ui::mono())
-                        .text_size(ui::code_rems(11.))
+                        .text_size(ui::code_rems(if bbc { 12. } else { 11. }))
                         .text_color(ui::faint())
+                        .when(bbc, |d| d.min_w_0().truncate())
                         .child(ui::format_duration(d.as_millis() as u64)),
+                )
+            })
+            .when(bbc && running, |d| {
+                d.child(
+                    self.live_slots
+                        .slot(("tool-spinner", id.1), || {
+                            ui::ring_spinner(ui::info(), rems(14. / 16.)).into_any_element()
+                        })
+                        .flex_none(),
+                )
+            })
+            .when(bbc && spec.status == ToolStatus::Done, |d| {
+                d.child(
+                    Icon::new(IconName::Check)
+                        .xsmall()
+                        .text_color(ui::success()),
                 )
             })
             .when_some(fold, |this, (_, up)| {
@@ -2142,6 +2372,13 @@ impl SessionView {
         ui::well_box()
             .w_full()
             .overflow_hidden()
+            .when(ui::bbc() && diff, |d| {
+                d.rounded(px(0.))
+                    .border_0()
+                    .border_t_1()
+                    .bg(ui::surface())
+                    .line_height(relative(1.65))
+            })
             .child(lines)
             .when(open && hidden > 0, |this| {
                 this.child(div().px_3().pb_1().text_color(ui::faint()).child(format!(
@@ -2305,8 +2542,10 @@ impl SessionView {
     /// like the steps') and a count in words, then the run's total time
     /// and a chevron (up when `open`). A click folds or unfolds the run.
     fn run_line(&self, start: usize, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let bbc = ui::bbc();
         let items = &self.transcript.items;
         let run = steps::step_run(items, start, self.list.thinking()).unwrap_or(start..start + 1);
+        let end = if open { start } else { run.end };
         let took: Duration = (run.clone())
             .filter_map(|ix| match &items[ix] {
                 Item::Tool {
@@ -2329,7 +2568,11 @@ impl SessionView {
                 separator.into_iter().chain([h_flex()
                     .gap_2()
                     .flex_shrink_0()
-                    .child(Icon::new(icon).small().text_color(step_tone(icon)))
+                    .child(Icon::new(icon).small().text_color(if bbc {
+                        ui::faint()
+                    } else {
+                        step_tone(icon)
+                    }))
                     .child(div().text_color(ui::muted()).child(label))
                     .into_any_element()])
             })
@@ -2343,6 +2586,12 @@ impl SessionView {
             .min_w_0()
             .cursor_pointer()
             .rounded_lg()
+            .when(bbc, |d| {
+                self.tool_line_frame(d, start..end)
+                    .min_h(rems(38. / 16.))
+                    .bg(ui::surface())
+                    .gap_2p5()
+            })
             .hover(|s| s.bg(ui::surface_hover()))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(start, cx)))
             .child(
@@ -2352,14 +2601,14 @@ impl SessionView {
                     .overflow_hidden()
                     .gap_2()
                     .whitespace_nowrap()
-                    .text_size(rems(13. / 16.))
+                    .text_size(rems(if bbc { 14. } else { 13. } / 16.))
                     .children(parts),
             )
             .when(!took.is_zero(), |this| {
                 this.child(
                     div()
                         .font_family(ui::mono())
-                        .text_size(ui::code_rems(11.))
+                        .text_size(ui::code_rems(if bbc { 12. } else { 11. }))
                         .text_color(ui::faint())
                         .child(ui::format_duration(took.as_millis() as u64)),
                 )
@@ -2385,7 +2634,7 @@ impl SessionView {
             self.pane_width.get() < f32::from(rems(NARROW / 16.).to_pixels(window.rem_size()));
         let hero = self.hero_shown();
         // `render_backend_state` shows something unless the backend is ready.
-        let header = hero || !self.backend.is_ready();
+        let header = hero || !self.backend.is_ready() || self.reconnecting;
         let now = Instant::now();
         let content = match row {
             Row::Header => {
@@ -2395,7 +2644,10 @@ impl SessionView {
                 v_flex()
                     .w_full()
                     .gap_4()
-                    .when(hero, |this| this.child(self.render_hero(cx)))
+                    .when(
+                        hero && (!ui::bbc() || (self.backend.is_ready() && !self.reconnecting)),
+                        |this| this.child(self.render_hero(cx)),
+                    )
                     .children(self.render_backend_state(cx))
                     .into_any_element()
             }
@@ -2481,7 +2733,18 @@ impl SessionView {
             // The column's bottom padding.
             Row::Footer => return div().h(rems(32. / 16.)).into_any_element(),
         };
-        let narrow = self.pane_width.get() < NARROW;
+        let bbc = ui::bbc();
+        // The reading cap includes the column's gutters, unlike the composer's.
+        let reading = if bbc {
+            COMPOSER_MAX + 2. * BBC_GUTTER
+        } else {
+            760.
+        };
+        let gutter = composer_gutter(if bbc {
+            narrow
+        } else {
+            self.pane_width.get() < NARROW
+        });
         // Rows of consecutive steps sit close together: the top padding
         // stays before and after a run of steps, not between its rows. An
         // open step is a card: it keeps a small gap from its neighbours so
@@ -2516,10 +2779,18 @@ impl SessionView {
                     .min_w_0()
                     // The reading width, or the pane's (Configuration ›
                     // Appearance › Conversation width).
-                    .when_some(super::chat_width::cap(760., cx), |d, max| d.max_w(max))
-                    .map(|d| if narrow { d.px_3() } else { d.px_6() })
+                    .when_some(super::chat_width::cap(reading, cx), |d, max| d.max_w(max))
+                    .px(gutter)
                     // The column's top padding before each row.
-                    .when(!tight, |d| d.pt(rems(24. / 16.)))
+                    .when(!tight, |d| {
+                        let first = matches!(row, Row::Header) || (!header && ix == 1);
+                        let pad = match (bbc, first) {
+                            (true, true) => 18.,
+                            (true, false) => 12.,
+                            (false, _) => 24.,
+                        };
+                        d.pt(rems(pad / 16.))
+                    })
                     .when(card_gap, |d| d.pt(rems(8. / 16.)))
                     .child(content),
             )
@@ -2557,7 +2828,6 @@ impl Render for SessionView {
         }
         let rem_size = window.rem_size();
         self.list.follow_rem_size(rem_size);
-        let scroll = self.scroll_estimate();
         let width = self.pane_width.clone();
         let view = cx.entity_id();
         let narrow = self.pane_width.get() < f32::from(rems(NARROW / 16.).to_pixels(rem_size));
@@ -2565,7 +2835,25 @@ impl Render for SessionView {
         // the composer stays, to talk about it. A web view there hides while
         // the `/` menu, which opens over it, is up, or the tab isn't shown.
         let expanded = self.genui.expanded();
-        let surface_open = expanded.is_some();
+        let show_header = ui::bbc()
+            && expanded.is_none()
+            && !self.transcript.items.is_empty()
+            && !self.reconnecting
+            && matches!(
+                self.backend.status,
+                BackendStatus::Starting | BackendStatus::Ready(_)
+            );
+        let ground = if show_header {
+            crate::shared::themes::palette(|p| p.window_bg)
+        } else {
+            ui::panel()
+        };
+        if !show_header {
+            self.diagram_open = false;
+            self.diagram_end = None;
+        }
+        let diagram = self.diagram_open;
+        let surface_open = expanded.is_some() || diagram;
         if expanded.is_some() {
             let obscured = !self.web_shown || self.slash_menu_open(cx);
             self.genui.set_obscured(obscured, cx);
@@ -2582,7 +2870,9 @@ impl Render for SessionView {
         }
         // Where the task list shows (Configuration › Appearance).
         let todo_look = self.todo_style_now(rem_size, cx);
-        let todo_floats = self.todo_panel_floats(rem_size);
+        // The event grid fills the whole pane. Give a visible task panel
+        // its own column so it can never cover the newest event or pager.
+        let todo_floats = !diagram && self.todo_panel_floats(rem_size);
         // The issue card docks below the todo island, and steps aside with it
         // while a surface is expanded.
         let work_card = (!surface_open)
@@ -2592,7 +2882,9 @@ impl Render for SessionView {
             .relative()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
+            .when(!show_header, |d| d.h_full())
+            .when(show_header, |d| d.w_full().bg(ground))
             .debug_selector(|| DROP_TARGET.into())
             // The whole tab is the target, for a drag from Finder and one
             // from the file tree alike (S10, S12).
@@ -2639,6 +2931,7 @@ impl Render for SessionView {
                 |main, line| main.child(line),
             )
             .map(|main| match expanded {
+                None if diagram => main.child(self.render_lanes(rem_size, cx)),
                 Some(surface) => main.child(
                     div()
                         .relative()
@@ -2679,7 +2972,10 @@ impl Render for SessionView {
                                     .size_full(),
                                 ),
                         )
-                        .children(self.render_rail(&scroll, cx))
+                        .children({
+                            let scroll = self.scroll_estimate();
+                            self.render_rail(&scroll, cx)
+                        })
                         // Text fades out as it reaches the composer, after
                         // Tern's, instead of cutting off on a hard edge. As
                         // tall as the column's bottom padding, so the last
@@ -2687,7 +2983,7 @@ impl Render for SessionView {
                         // opaque pane: GPUI can't mask, so the fade is the
                         // pane's color laid over the text, and over glass
                         // that color doubles up into a dark band.
-                        .when(ui::panel().a > 0.99, |d| {
+                        .when(ground.a > 0.99, |d| {
                             d.child(
                                 div()
                                     .absolute()
@@ -2697,8 +2993,8 @@ impl Render for SessionView {
                                     .h(rems(32. / 16.))
                                     .bg(linear_gradient(
                                         180.,
-                                        linear_color_stop(ui::panel().opacity(0.), 0.),
-                                        linear_color_stop(ui::panel(), 1.),
+                                        linear_color_stop(ground.opacity(0.), 0.),
+                                        linear_color_stop(ground, 1.),
                                     )),
                             )
                         })
@@ -2808,7 +3104,20 @@ impl Render for SessionView {
             .capture_key_up(cx.listener(Self::on_key_up))
             .relative()
             .size_full()
-            .child(main)
+            .map(|row| {
+                if show_header {
+                    row.child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.activity_header(rem_size, cx))
+                            .child(main),
+                    )
+                } else {
+                    row.child(main)
+                }
+            })
             .when(!todo_floats, |d| {
                 d.children(self.render_todo_panel(rem_size, false, cx))
             })
@@ -3516,6 +3825,7 @@ fn user_bubble(
     skill: Option<(bool, Stateful<Div>)>,
     embedded: &Arc<crate::features::files::EmbeddedImages>,
 ) -> Div {
+    let bbc = ui::bbc();
     let markdown = shown.visible(open);
     let files = &shown.files;
     let skill_body = skill
@@ -3535,6 +3845,20 @@ fn user_bubble(
             .rounded_2xl()
             .bg(ui::raised())
             .text_size(rems(14. / 16.))
+            // Three 160 px tiles plus their gaps and insets need more than
+            // 70% of the reading column. Keep the 560 px cap for that strip.
+            .when(bbc && images.len() + files.len() < 3, |d| {
+                d.max_w(relative(0.7))
+            })
+            .when(bbc, |d| {
+                d.gap_1p5()
+                    .px(rems(14. / 16.))
+                    .rounded(rems(14. / 16.))
+                    .border_1()
+                    .border_color(ui::border())
+                    .text_size(rems(1.))
+                    .line_height(relative(1.5))
+            })
             .text_color(ui::fg())
             .when_some(skill.map(|(_, row)| row), |this, row| {
                 this.child(
@@ -3551,6 +3875,7 @@ fn user_bubble(
                         .gap_2()
                         .children(images.into_iter().enumerate().map(|(n, image)| {
                             image_tile(image, rems(160. / 16.), rems(120. / 16.))
+                                .when(bbc, |d| d.max_w_full())
                                 .debug_selector(move || format!("user-image-{ix}-{n}"))
                                 .child(number_badge(n + 1))
                         }))
@@ -3561,6 +3886,7 @@ fn user_bubble(
                             // message's file has too (S14/R2).
                             let id = format!("user-file-{ix}-{n}");
                             file_tile(id.clone(), &name, path.clone(), FileStrip::Bubble)
+                                .when(bbc, |d| d.max_w_full())
                                 .debug_selector(move || id.clone())
                         })),
                 )
@@ -3885,16 +4211,22 @@ fn code_preview(code: &str, language: Option<&str>) -> Option<(String, usize)> {
     ))
 }
 
-/// A thought's text as the conversation shows it: plain, set in under its
-/// header, italic and muted.
+/// A thought's text, set in under its header.
 pub(super) fn thought_text(text: SharedString) -> Div {
-    div()
-        .ml(rems(5. / 16.))
-        .pl_3()
-        .text_size(rems(13. / 16.))
-        .italic()
-        .text_color(ui::muted())
-        .child(text)
+    let body = div().text_color(ui::muted()).child(text);
+    if ui::bbc() {
+        body.border_l_2()
+            .border_color(ui::border())
+            .pl(rems(14. / 16.))
+            .py_0p5()
+            .text_size(rems(14. / 16.))
+            .line_height(relative(1.55))
+    } else {
+        body.ml(rems(5. / 16.))
+            .pl_3()
+            .text_size(rems(13. / 16.))
+            .italic()
+    }
 }
 
 /// Along the top of a fenced block in an answer, after Tern's: its
@@ -3962,10 +4294,23 @@ fn working_indicator(
     elapsed: Option<Duration>,
 ) -> Div {
     let label: SharedString = label.into();
+    let bbc = ui::bbc();
     h_flex()
         .gap_2()
+        .when(bbc, |d| d.gap_2p5())
         .items_center()
         .child(slots.slot(key, move || {
+            if bbc {
+                return h_flex()
+                    .gap_2p5()
+                    .child(ui::ring_spinner(ui::info(), rems(14. / 16.)))
+                    .child(
+                        ui::shimmer(label.clone(), ui::info(), ui::primary())
+                            .text_size(rems(14. / 16.))
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+                    .into_any_element();
+            }
             h_flex()
                 .gap_2()
                 .items_center()
@@ -3986,7 +4331,7 @@ fn working_indicator(
             this.child(
                 div()
                     .font_family(ui::mono())
-                    .text_size(ui::code_rems(11.))
+                    .text_size(ui::code_rems(if bbc { 12. } else { 11. }))
                     .text_color(ui::faint())
                     .child(clock(d)),
             )

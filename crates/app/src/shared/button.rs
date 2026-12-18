@@ -250,18 +250,30 @@ impl RenderOnce for ActionButton {
     fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
         // The caller's styles win over the look below, as the kit's do.
         let caller = std::mem::take(self.base.style());
-        let accent = ui::accent();
+        let bbc = ui::bbc();
+        let accent = if bbc { ui::info() } else { ui::accent() };
         let accent_active = ui::petal_active();
-        let on_accent = themes::palette(|p| p.on_accent);
+        let on_accent = themes::palette(|p| {
+            if self.variant == Variant::Primary {
+                p.on_primary
+            } else {
+                p.on_accent
+            }
+        });
         let danger = ui::danger();
         let filled = matches!(self.variant, Variant::Primary | Variant::Danger);
-        let height = self.height.px();
+        let height = if bbc && self.height == Height::Large {
+            40.
+        } else {
+            self.height.px()
+        };
         let compact = matches!(self.height, Height::XSmall | Height::Small);
         let icon_only = self.label.is_none() && !self.caret;
         let interactive = !self.disabled && !self.loading;
         let icon_color = match self.variant {
             _ if filled => on_accent,
             _ if self.selected => accent,
+            _ if bbc => ui::muted(),
             Variant::Ghost if self.label.is_some() => ui::muted(),
             _ => accent,
         };
@@ -283,6 +295,7 @@ impl RenderOnce for ActionButton {
             .items_center()
             .gap_1p5()
             .rounded_lg()
+            .when(bbc, |d| d.rounded(rems(8. / 16.)))
             .border_1()
             .whitespace_nowrap()
             .font_weight(FontWeight::MEDIUM)
@@ -292,12 +305,23 @@ impl RenderOnce for ActionButton {
                 if icon_only {
                     d.w(rems(height / 16.)).justify_center()
                 } else {
-                    d.px(rems(if compact { 10. } else { 14. } / 16.))
+                    let padding = if compact {
+                        10.
+                    } else if bbc {
+                        if height == 40. { 16. } else { 12. }
+                    } else {
+                        14.
+                    };
+                    d.px(rems(padding / 16.))
                 }
             })
             .when(self.full_width, |d| d.w_full().justify_between())
             .when(!self.full_width && !icon_only, |d| d.justify_center())
             .map(|d| match self.variant {
+                Variant::Primary if bbc => d
+                    .bg(ui::primary())
+                    .border_color(ui::primary())
+                    .shadow(vec![lift(ui::primary(), 0.22, 6., 16.)]),
                 Variant::Primary => d
                     .bg(linear_gradient(
                         180.,
@@ -313,6 +337,17 @@ impl RenderOnce for ActionButton {
                     .bg(danger)
                     .border_color(danger.opacity(0.8))
                     .shadow(vec![lift(danger, 0.25, 2., 10.)]),
+                Variant::Secondary if bbc => d
+                    .bg(if self.selected {
+                        ui::raised()
+                    } else {
+                        ui::surface()
+                    })
+                    .border_color(if self.selected {
+                        ui::border_strong()
+                    } else {
+                        ui::control_border()
+                    }),
                 Variant::Secondary => d
                     .bg(if self.selected {
                         accent.opacity(0.14)
@@ -332,6 +367,7 @@ impl RenderOnce for ActionButton {
             .when(interactive, |d| {
                 d.cursor_pointer()
                     .map(|d| match self.variant {
+                        Variant::Primary if bbc => d.hover(|s| s.opacity(0.9)),
                         Variant::Primary => d.hover(|s| s.bg(accent_active)),
                         Variant::Danger => d.hover(|s| s.opacity(0.9)),
                         Variant::Secondary => {
@@ -360,6 +396,7 @@ impl RenderOnce for ActionButton {
                 h_flex()
                     .min_w_0()
                     .gap_1p5()
+                    .when(bbc && !compact, |d| d.gap_2())
                     .items_center()
                     .map(|d| {
                         if self.loading {

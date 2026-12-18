@@ -70,8 +70,8 @@ pub(super) fn preview(text: &str) -> SharedString {
 }
 
 impl SessionView {
-    /// Glide to transcript item `ix` (one of your messages).
-    fn glide_to_item(&mut self, ix: usize, cx: &mut Context<Self>) {
+    /// Jump from a rail mark or an activity lane to the corresponding item.
+    pub(super) fn glide_to_item(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.start_glide(Target::Row(ix + 1), cx);
     }
 

@@ -18,6 +18,36 @@ mod parts;
 pub use keys::bind_keys;
 pub(super) use keys::{TabList, TabListKind};
 
+const BRAND_HEIGHT: f32 = 52.;
+const DETAIL_ROW: f32 = 52.;
+/// Budget for search, footer and section label, plus a workspace and one
+/// session. The logo is the first thing to yield on short windows.
+pub(super) const BRANDED_NAV_HEIGHT: f32 = BRAND_HEIGHT + 48. + 56. + 44. + 2. * DETAIL_ROW;
+
+/// Keep an idle agent distinct from a successful one: no result is known
+/// until the session reports it. Live activity gets a soft outer ring.
+pub(super) fn status_light(color: Option<Hsla>) -> Div {
+    h_flex()
+        .flex_none()
+        .size(rems(14. / 16.))
+        .justify_center()
+        .rounded_full()
+        .when_some(color, |slot, tone| slot.bg(tone.opacity(0.14)))
+        .child(
+            div()
+                .size(rems(8. / 16.))
+                .rounded_full()
+                .map(|dot| match color {
+                    Some(tone) => dot.bg(tone),
+                    None => dot.border_1().border_color(ui::faint()),
+                }),
+        )
+}
+
+pub(super) fn working_color() -> Hsla {
+    if ui::bbc() { ui::info() } else { ui::accent() }
+}
+
 /// One tab as the sidebar draws it.
 #[derive(Clone)]
 pub(super) struct TabEntry {
@@ -51,7 +81,7 @@ impl TabEntry {
         if self.needs_you {
             ui::warning()
         } else if self.running {
-            ui::accent()
+            working_color()
         } else if self.shown {
             ui::fg()
         } else {
@@ -87,6 +117,13 @@ fn expanded_agent_status(running: bool, needs_you: bool, reduce_motion: bool) ->
     if !running && !needs_you {
         return None;
     }
+    if ui::bbc() {
+        return Some(status_light(Some(if needs_you {
+            ui::warning()
+        } else {
+            ui::info()
+        })));
+    }
     let slot = h_flex()
         .flex_none()
         .size(rems(12. / 16.))
@@ -107,6 +144,9 @@ fn expanded_agent_status(running: bool, needs_you: bool, reduce_motion: bool) ->
 
 /// A red dot in the same slot: the agent stopped, failing.
 fn failed_agent_status() -> Div {
+    if ui::bbc() {
+        return status_light(Some(ui::danger()));
+    }
     h_flex()
         .flex_none()
         .size(rems(12. / 16.))
@@ -136,7 +176,7 @@ impl SpaceEntry {
             ))
         } else if self.activity.working > 0 {
             Some((
-                ui::accent(),
+                working_color(),
                 language::text(cx, "workspace.sidebar.entry.working"),
             ))
         } else {
@@ -144,9 +184,8 @@ impl SpaceEntry {
         }
     }
 
-    /// Name, tab count and activity, for a tooltip.
-    pub fn tooltip(&self, cx: &App) -> SharedString {
-        let tabs = format!(
+    pub fn tab_count(&self, cx: &App) -> String {
+        format!(
             "{} {}",
             self.tabs,
             language::text(
@@ -157,7 +196,12 @@ impl SpaceEntry {
                     "workspace.tabs.other"
                 }
             )
-        );
+        )
+    }
+
+    /// Name, tab count and activity, for a tooltip.
+    pub fn tooltip(&self, cx: &App) -> SharedString {
+        let tabs = self.tab_count(cx);
         match self.dot(cx) {
             Some((_, what)) => format!("{} · {tabs} · {what}", self.name),
             None => format!("{} · {tabs}", self.name),
@@ -201,14 +245,19 @@ pub(super) fn saved_title(pane: &SavedPane, cx: &App) -> SharedString {
 
 impl Workspace {
     /// The left sidebar's content.
-    pub(super) fn render_tab_sidebar(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_tab_sidebar(
+        &self,
+        compact: bool,
+        show_brand: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Compact here is the effective one (also when the window is too
         // narrow), which the scroll anchor needs to pick the right list.
         self.tab_list.rail_shown.set(compact);
         if compact {
             self.render_compact_sidebar(self.sidebar_compact, cx)
         } else {
-            self.render_accordion_sidebar(cx)
+            self.render_accordion_sidebar(show_brand, cx)
         }
     }
 
@@ -520,6 +569,7 @@ impl Workspace {
             .flex_none()
             .p_2()
             .gap_1p5()
+            .when(ui::bbc(), |d| d.py_3().gap_2())
             .child(Self::new_tab_tile(
                 agent,
                 IconName::Bot,

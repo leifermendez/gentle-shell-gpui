@@ -203,6 +203,7 @@ impl Workspace {
                     .pr_2()
                     .gap_1p5()
                     .rounded_md()
+                    .map(parts::single_row)
                     .border_1()
                     .border_color(gpui_kit::transparent_black())
                     .focus_visible(|s| s.border_color(ui::petal()))
@@ -217,7 +218,7 @@ impl Workspace {
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
-                            .child(ui::section_label(label)),
+                            .child(parts::section_label(label)),
                     )
                     .when(can_create, |d| {
                         d.child(
@@ -311,6 +312,7 @@ impl Workspace {
                     .pr_2()
                     .gap_1p5()
                     .rounded_md()
+                    .map(parts::single_row)
                     .border_1()
                     .border_color(gpui_kit::transparent_black())
                     .focus_visible(|s| s.border_color(ui::petal()))
@@ -544,6 +546,7 @@ impl Workspace {
             .pr_2()
             .gap_1p5()
             .rounded_md()
+            .map(parts::single_row)
             .border_1()
             .border_color(gpui_kit::transparent_black())
             .focus_visible(|s| s.border_color(ui::petal()))
@@ -679,6 +682,7 @@ impl Workspace {
             .pl(rems(ASSIGNMENT_INDENT / 16.))
             .pr_2()
             .rounded_md()
+            .map(parts::single_row)
             .border_1()
             .border_color(gpui_kit::transparent_black())
             .focus_visible(|s| s.border_color(ui::petal()))

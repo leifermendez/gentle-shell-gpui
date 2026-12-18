@@ -65,6 +65,9 @@ const TITLE_CHARS: usize = 48;
 /// Requests a tab makes of its window.
 pub enum SessionEvent {
     OpenProviders,
+    /// Workspace tools invoked from this pane's activity header.
+    ToggleTerminal,
+    FocusChanges,
     /// An extension's `notify`, for the window's notification center.
     /// Warnings and errors are also toasted by the tab itself.
     Notice {
@@ -272,6 +275,9 @@ pub struct SessionView {
     /// The background job output on screen and its poll.
     job_output: agents::JobOutputView,
     todo: state::TodoIsland,
+    /// Local presentation only: switching views must not change the transcript.
+    diagram_open: bool,
+    diagram_end: Option<usize>,
     /// Bit, the summary mascot over the conversation: what its extension
     /// last published and where it was dragged, for as long as the tab runs.
     bit: Entity<crate::features::bit::BitMascot>,
@@ -566,6 +572,8 @@ impl SessionView {
             _agents_ticker: Task::ready(()),
             job_output: agents::JobOutputView::default(),
             todo: state::TodoIsland::default(),
+            diagram_open: false,
+            diagram_end: None,
             bit,
             git: state::GitStatus::default(),
             models: state::Models::default(),

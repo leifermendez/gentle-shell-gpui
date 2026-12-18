@@ -332,6 +332,14 @@ impl Workspace {
                 self.open_agent_activity(id, session, helper.clone(), window, cx);
             }
             SessionEvent::OpenProviders => self.open_providers(window, cx),
+            SessionEvent::ToggleTerminal => {
+                self.focus_pane(id, window, cx);
+                self.on_toggle_floating_terminal(&super::ToggleFloatingTerminal, window, cx);
+            }
+            SessionEvent::FocusChanges => {
+                self.focus_pane(id, window, cx);
+                self.on_focus_changes(&super::FocusChanges, window, cx);
+            }
             // A double Ctrl+C on the idle agent closes its pane as ⌘W does.
             SessionEvent::CloseRequested => self.close_pane(id, window, cx),
             SessionEvent::Reveal => self.reveal_pane(id, window, cx),

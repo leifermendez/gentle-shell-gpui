@@ -264,6 +264,10 @@ The desktop banner shows the centered BuilderBot symbol by default. Set `showTex
 
 ### Conversation — Streaming answers and live tool cards
 
+With **BBC Shell** or **BBC Shell Light**, choose **Diagram** above a conversation to see its activity by role. Each column is a transcript event, not an estimate of elapsed time. The latest page follows new events; browse earlier pages with the arrows or select a block to return to its place in chat. Local sessions also have shortcuts to the terminal and changes when the pane has room. The diagram uses the existing conversation; opening it never starts another agent.
+
+For the colors and type in use, expand **Brand kit** under **Settings → Appearance → Themes → Active theme**. Select a swatch to copy its hex value.
+
 Streaming Markdown, collapsible thinking, and tool cards (`Edit path +12 −3`, `Bash …`) with live output. ` ```mermaid ` blocks in an answer are drawn as diagrams (with the same on-demand diagram renderer as the file preview; until it is installed, the block shows as code with an Install button under it). A subagent run's line opens the Agents panel on that helper. Helper answers (`gentle-agents.result`) appear as Markdown cards titled with the agent and its status; background job notices show their label, exit code and output tail; the agent engine's review preflight, exploration budget and verification reminders get named cards.
 
 <details>

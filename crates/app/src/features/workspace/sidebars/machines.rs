@@ -164,7 +164,7 @@ impl Workspace {
                 .pt_3()
                 .pb_1()
                 .justify_between()
-                .child(ui::section_label(language::text(
+                .child(parts::section_label(language::text(
                     cx,
                     "workspace.machines.section",
                 )))
@@ -403,6 +403,7 @@ impl Workspace {
             .flex_none()
             .w_full()
             .h(rems(ROW / 16.))
+            .map(parts::single_row)
             .pl(rems(8. / 16.))
             .pr_2()
             .gap_1p5()
@@ -503,6 +504,7 @@ impl Workspace {
             }
             state => div()
                 .size(rems(6. / 16.))
+                .when(ui::bbc(), |d| d.size(rems(8. / 16.)))
                 .rounded_full()
                 .bg(match state {
                     MachineState::Connected => ui::success(),
@@ -523,6 +525,7 @@ impl Workspace {
             .pr_2()
             .gap_1p5()
             .rounded_md()
+            .map(parts::single_row)
             .cursor_pointer()
             .when(selected, |d| d.bg(ui::raised()))
             .when(!selected, |d| d.hover(|d| d.bg(ui::surface_hover())))
@@ -751,6 +754,7 @@ impl Workspace {
             .gap_1p5()
             .px_2()
             .rounded_md()
+            .map(parts::single_row)
             .cursor_pointer()
             .when(shown, |d| d.bg(ui::raised()))
             .when(!shown, |d| d.hover(|d| d.bg(ui::surface_hover())))
@@ -858,6 +862,7 @@ impl Workspace {
             .pr_2()
             .gap_1p5()
             .rounded_md()
+            .map(parts::single_row)
             .group("sidebar-remote-session")
             .cursor_pointer()
             .when(shown, |d| d.bg(ui::raised()))

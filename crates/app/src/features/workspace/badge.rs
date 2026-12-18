@@ -158,6 +158,37 @@ pub(super) fn workspace_avatar(mark: &Mark) -> Div {
     badge_tile(mark, 18., 5., 1)
 }
 
+/// Use a neutral monogram for an uncustomized BBC workspace. Keep the
+/// user's chosen logo, shape, color or icon when they have set one.
+pub(super) fn navigator_avatar(mark: &Mark, current: bool) -> Div {
+    if !ui::bbc() {
+        return workspace_avatar(mark);
+    }
+    if mark.badge.logo.is_some() || mark.badge.icon.is_some() || mark.badge.color.is_some() {
+        return badge_tile(mark, 32., 8., 1);
+    }
+    shaped(
+        h_flex()
+            .flex_none()
+            .size(rems(32. / 16.))
+            .justify_center()
+            .rounded(rems(8. / 16.))
+            .border_1()
+            .border_color(if current {
+                ui::border_strong()
+            } else {
+                ui::border()
+            })
+            .bg(if current { ui::surface() } else { ui::raised() })
+            .font_family(ui::mono())
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(rems(11. / 16.))
+            .text_color(if current { ui::fg() } else { ui::muted() })
+            .child(initials(&mark.name, 2)),
+        &mark.badge,
+    )
+}
+
 impl Workspace {
     /// Open the badge picker for workspace `index` at `position`.
     pub(super) fn open_badge_picker(

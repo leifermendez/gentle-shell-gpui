@@ -17,7 +17,11 @@ use crate::shared::language;
 use gpui_kit::component::scroll::ScrollableElement as _;
 
 impl Workspace {
-    pub(in super::super) fn render_accordion_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in super::super) fn render_accordion_sidebar(
+        &self,
+        show_brand: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let searching = self.searching(cx);
         let mut list = v_flex()
             .id("accordion-list")
@@ -26,7 +30,8 @@ impl Workspace {
             .overflow_y_scroll()
             .px_2()
             .pb_2()
-            .gap_px();
+            .gap_px()
+            .when(ui::bbc(), |d| d.gap_0p5());
         list = self
             .tab_list_keys(list, cx)
             .child(self.workspace_section(cx));
@@ -68,7 +73,8 @@ impl Workspace {
                 .pl(rems(4. / 16.))
                 .border_l_1()
                 .border_color(ui::border().opacity(0.6))
-                .gap_px();
+                .gap_px()
+                .when(ui::bbc(), |d| d.gap_0p5().border_color(ui::border()));
             if tabs.is_empty() && sessions.is_empty() {
                 guide = guide.child(Self::quiet_row(
                     language::text(cx, "workspace.sidebar.no_sessions"),
@@ -99,8 +105,20 @@ impl Workspace {
         list = list.children(elsewhere).children(bots).children(machines);
         v_flex()
             .size_full()
-            .pt_2()
-            .child(self.sidebar_search(cx))
+            .when(!show_brand, |d| d.pt_2())
+            .when(show_brand, |d| {
+                d.child(
+                    h_flex()
+                        .flex_none()
+                        .h(rems(BRAND_HEIGHT / 16.))
+                        .pl_4()
+                        .pr_2()
+                        .justify_between()
+                        .child(ui::brand_lockup())
+                        .child(self.sidebar_compact_button(false, cx)),
+                )
+            })
+            .child(self.sidebar_search(show_brand, cx))
             .child(
                 div()
                     .relative()

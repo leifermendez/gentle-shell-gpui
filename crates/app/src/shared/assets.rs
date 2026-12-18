@@ -376,6 +376,25 @@ bit_art!(
     "bit-tip-down",
 );
 
+const BRAND_FILES: &[(&str, &[u8])] = &[
+    (
+        "brand/builderbot-light.svg",
+        include_bytes!("../../assets/brand/builderbot-light.svg"),
+    ),
+    (
+        "brand/builderbot-dark.svg",
+        include_bytes!("../../assets/brand/builderbot-dark.svg"),
+    ),
+    (
+        "brand/builderbot-mark-light.svg",
+        include_bytes!("../../assets/brand/builderbot-mark-light.svg"),
+    ),
+    (
+        "brand/builderbot-mark-dark.svg",
+        include_bytes!("../../assets/brand/builderbot-mark-dark.svg"),
+    ),
+];
+
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
@@ -389,6 +408,7 @@ impl AssetSource for AppAssets {
         if let Some((_, bytes)) = PROVIDER_FILES
             .iter()
             .chain(BIT_FILES)
+            .chain(BRAND_FILES)
             .find(|(file, _)| *file == path)
         {
             return Ok(Some(Cow::Borrowed(bytes)));
@@ -404,6 +424,7 @@ impl AssetSource for AppAssets {
             PROVIDER_FILES
                 .iter()
                 .chain(BIT_FILES)
+                .chain(BRAND_FILES)
                 .filter(|(file, _)| file.starts_with(path))
                 .map(|(file, _)| SharedString::from(*file)),
         );

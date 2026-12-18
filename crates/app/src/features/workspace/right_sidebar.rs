@@ -800,9 +800,10 @@ impl Workspace {
             .gap_1()
             .py_2()
             .rounded_xl()
+            .when(ui::bbc(), |d| d.rounded(rems(8. / 16.)))
             .bg(ui::panel())
             .border_1()
-            .border_color(crate::shared::panel_borders::edge(cx))
+            .border_color(render::panel_edge(cx))
             .drag_over::<ShortcutDrag>(|style, _, _, _| style.bg(ui::petal().opacity(0.18)))
             .on_drop(cx.listener(move |this, drag: &ShortcutDrag, _, cx| {
                 this.move_shortcut(drag.0, placement, None, cx);

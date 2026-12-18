@@ -33,6 +33,11 @@ use crate::shared::themes::{self, Glass, Theme, mix};
 /// the platform blur shows through.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
+    /// The two built-in BuilderBot palettes use distinct panel and control edges.
+    pub bbc: bool,
+    pub control: Hsla,
+    pub primary: Hsla,
+    pub on_primary: Hsla,
     pub light: bool,
     pub window_bg: Hsla,
     pub panel: Hsla,
@@ -136,6 +141,20 @@ impl Palette {
         };
         let screen_c = black(tinted(0.055));
 
+        // The brand kit specifies surfaces directly. Resolve them before contrast
+        // adjustment, not by tinting white cards pink or lifting the dark canvas.
+        let bbc = t.source == themes::Source::Gentle
+            && matches!(t.name.as_str(), "BBC Shell" | "BBC Shell Light");
+        let pair = |light, dark| if t.light { light } else { dark };
+        let (window_c, panel_c, surface_c, hover_c, well_c, popover_c, screen_c) = if bbc {
+            let card = pair(0xffffff, 0x161b22);
+            (t.bg, card, card, pair(0xf7f8f9, 0x21262d), t.bg, card, t.bg)
+        } else {
+            (
+                window_c, panel_c, surface_c, hover_c, well_c, popover_c, screen_c,
+            )
+        };
+
         // Text colors, made to read on every backing text sits on. Glass
         // backings are taken at `INK_COVERAGE` over the worst backdrops, so
         // the theme's text keeps some glass under it, not just a wall.
@@ -187,6 +206,14 @@ impl Palette {
 
         let solid = |hex| color(hex, 1.);
         Self {
+            bbc,
+            control: solid(if bbc {
+                pair(0xe5e7eb, 0x30363d)
+            } else {
+                t.border
+            }),
+            primary: solid(if bbc { 0xdb2777 } else { accent }),
+            on_primary: solid(if bbc { 0xffffff } else { on_accent }),
             light: t.light,
             window_bg: color(window_c, window_a),
             panel: color(panel_c, panel_a),
@@ -194,7 +221,9 @@ impl Palette {
             surface_hover: color(hover_c, hover_a),
             raised: color(raised_c, raised_a),
             well: color(well_c, well_a),
-            border: if t.oled {
+            border: if bbc {
+                solid(t.border)
+            } else if t.oled {
                 solid(mix(t.bg, t.border, 0.6))
             } else {
                 color(
@@ -208,7 +237,11 @@ impl Palette {
                     },
                 )
             },
-            border_strong: solid(t.border),
+            border_strong: solid(if bbc {
+                pair(0xd5d8dc, 0x484f58)
+            } else {
+                t.border
+            }),
             input: solid(input),
             fg: solid(fg),
             muted: solid(muted),
@@ -232,16 +265,24 @@ impl Palette {
             popover: solid(popover_c),
             screen: solid(screen_c),
             scrollbar_hover: solid(mix(t.border, t.fg, 0.2)),
-            backdrop: color(
-                0x000000,
-                if t.oled {
-                    0.75
-                } else if t.light {
-                    0.25
+            backdrop: if bbc {
+                if t.light {
+                    color(0x111827, 0.32)
                 } else {
-                    0.44
-                },
-            ),
+                    color(0x010409, 0.6)
+                }
+            } else {
+                color(
+                    0x000000,
+                    if t.oled {
+                        0.75
+                    } else if t.light {
+                        0.25
+                    } else {
+                        0.44
+                    },
+                )
+            },
         }
     }
 }
@@ -273,6 +314,33 @@ pub fn well() -> Hsla {
 }
 pub fn border() -> Hsla {
     themes::palette(|p| p.border)
+}
+pub fn bbc() -> bool {
+    themes::palette(|p| p.bbc)
+}
+pub fn control_border() -> Hsla {
+    themes::palette(|p| p.control)
+}
+/// Filled actions and focus. Text and links use their own contrast-safe ink.
+pub fn primary() -> Hsla {
+    themes::palette(|p| p.primary)
+}
+pub fn brand_lockup() -> impl IntoElement {
+    brand_art(themes::palette(|p| p.light), false, 22.)
+}
+pub fn brand_art(light: bool, symbol: bool, height: f32) -> impl IntoElement {
+    let path = match (light, symbol) {
+        (true, false) => "brand/builderbot-light.svg",
+        (false, false) => "brand/builderbot-dark.svg",
+        (true, true) => "brand/builderbot-mark-light.svg",
+        (false, true) => "brand/builderbot-mark-dark.svg",
+    };
+    let aspect = if symbol { 30. / 38. } else { 493.67 / 88. };
+    gpui_kit::img(path)
+        .flex_none()
+        .h(rems(height / 16.))
+        .w(rems(height * aspect / 16.))
+        .max_w_full()
 }
 pub fn border_strong() -> Hsla {
     themes::palette(|p| p.border_strong)
@@ -379,6 +447,38 @@ static DEFAULT_MONO: OnceLock<SharedString> = OnceLock::new();
 /// The kit's default interface and monospace families.
 static KIT_FAMILIES: OnceLock<(SharedString, SharedString)> = OnceLock::new();
 
+/// Register the Latin subsets once per app. Cal Sans UI is used when installed;
+/// the mock's open-source fallback ships with the app, never fetched at runtime.
+struct BrandFonts(SharedString);
+impl gpui_kit::Global for BrandFonts {}
+
+fn brand_fonts(cx: &mut App) {
+    use std::borrow::Cow;
+    if cx.try_global::<BrandFonts>().is_some() {
+        return;
+    }
+    let family = if cx
+        .text_system()
+        .all_font_names()
+        .iter()
+        .any(|f| f == "Cal Sans UI")
+    {
+        "Cal Sans UI"
+    } else {
+        "Plus Jakarta Sans"
+    };
+    if cx
+        .text_system()
+        .add_fonts(vec![
+            Cow::Borrowed(include_bytes!("../../assets/brand/PlusJakartaSans.ttf")),
+            Cow::Borrowed(include_bytes!("../../assets/brand/GeistMono.ttf")),
+        ])
+        .is_ok()
+    {
+        cx.set_global(BrandFonts(family.into()));
+    }
+}
+
 /// The chosen code and terminal families, set by `apply_theme`; `None` is
 /// the default. Render code has no `cx` to ask, so they live here.
 static CODE_FONT: RwLock<Option<SharedString>> = RwLock::new(None);
@@ -452,6 +552,11 @@ fn resolve_default_mono(cx: &App) -> SharedString {
 
 /// The kit's interface family before any app font override.
 pub(crate) fn default_interface(cx: &App) -> SharedString {
+    if bbc()
+        && let Some(fonts) = cx.try_global::<BrandFonts>()
+    {
+        return fonts.0.clone();
+    }
     KIT_FAMILIES.get().map_or_else(
         || cx.theme().font_family.clone(),
         |(family, _)| family.clone(),
@@ -483,7 +588,14 @@ pub fn apply_theme(cx: &mut App) {
     use gpui_kit::component::{Theme as KitTheme, ThemeMode};
     let p = themes::palette(|p| *p);
     let scale = f32::from(cx.global::<themes::Themes>().interface_size) / 100.;
-    let fonts = cx.global::<themes::Themes>().fonts.clone();
+    let mut fonts = cx.global::<themes::Themes>().fonts.clone();
+    if p.bbc {
+        brand_fonts(cx);
+        if let Some(brand) = cx.try_global::<BrandFonts>() {
+            fonts.interface.get_or_insert_with(|| brand.0.clone());
+            fonts.code.get_or_insert_with(|| "Geist Mono".into());
+        }
+    }
     DEFAULT_MONO.get_or_init(|| resolve_default_mono(cx));
     store_font(&CODE_FONT, fonts.code.clone());
     store_font(&TERMINAL_FONT, fonts.terminal_family().cloned());
@@ -511,7 +623,7 @@ pub fn apply_theme(cx: &mut App) {
         c.foreground = p.fg;
         c.border = p.border;
         c.input = p.input;
-        c.ring = p.accent;
+        c.ring = p.primary;
         c.caret = p.accent_active;
         c.selection = p.selection;
         c.muted = p.surface;
@@ -529,15 +641,15 @@ pub fn apply_theme(cx: &mut App) {
         c.list_hover = p.surface_hover;
         c.list_active = p.raised;
         c.list_active_border = p.accent;
-        c.primary = p.accent;
+        c.primary = p.primary;
         c.primary_hover = p.accent_active;
         c.primary_active = p.accent_deep;
-        c.primary_foreground = p.on_accent;
+        c.primary_foreground = p.on_primary;
         // Buttons read their own tokens, not `primary`/`secondary`.
-        c.button_primary = p.accent;
+        c.button_primary = p.primary;
         c.button_primary_hover = p.accent_active;
         c.button_primary_active = p.accent_deep;
-        c.button_primary_foreground = p.on_accent;
+        c.button_primary_foreground = p.on_primary;
         c.button = p.surface;
         c.button_hover = p.surface_hover;
         c.button_active = p.raised;
@@ -561,7 +673,7 @@ pub fn apply_theme(cx: &mut App) {
         c.success = p.success;
         c.warning = p.warning;
         c.info = p.info;
-        c.link = p.accent;
+        c.link = if p.bbc { p.info } else { p.accent };
         c.link_hover = p.accent_active;
         c.scrollbar = clear;
         c.scrollbar_thumb = p.border_strong;
@@ -574,9 +686,13 @@ pub fn apply_theme(cx: &mut App) {
         c.title_bar = clear;
         // Tern has no rule under the title bar; panes start right below it.
         c.title_bar_border = clear;
-        c.overlay = color(0x000000, if p.light { 0.3 } else { 0.48 });
+        c.overlay = if p.bbc {
+            p.backdrop
+        } else {
+            color(0x000000, if p.light { 0.3 } else { 0.48 })
+        };
         c.switch = p.border_strong;
-        c.progress_bar = p.accent;
+        c.progress_bar = if p.bbc { p.info } else { p.accent };
         c.slider_bar = p.accent;
         c.skeleton = p.surface_hover;
         c.window_border = p.border_strong;
@@ -591,7 +707,7 @@ pub fn apply_theme(cx: &mut App) {
         theme.font_size = px(REM_AT_100 * scale);
         theme.mono_font_size = px(code_size * scale);
         theme.radius = px(8. * scale);
-        theme.radius_lg = px(12. * scale);
+        theme.radius_lg = px(if p.bbc { 14. } else { 12. } * scale);
     });
     // Windows only: the acrylic blur comes and goes with what shows through
     // (`themes::window_background`). After this update, so a window being
@@ -616,6 +732,7 @@ pub fn card() -> Div {
         .flex()
         .flex_col()
         .rounded_xl()
+        .when(bbc(), |d| d.rounded(rems(8. / 16.)))
         .bg(surface())
         .border_1()
         .border_color(border())
@@ -1014,6 +1131,46 @@ pub fn field() -> Div {
         .bg(well())
         .border_1()
         .border_color(input())
+        .when(bbc(), |d| {
+            d.h(rems(2.)).bg(surface()).border_color(control_border())
+        })
+}
+
+/// Elevation of a brand card, floating control or dialog. On the dark
+/// canvas flat cards use only the outline; no shadow layer is needed.
+#[derive(Clone, Copy)]
+pub enum Elevation {
+    Card,
+    Composer,
+    Floating,
+    Modal,
+}
+
+pub fn elevation(level: Elevation) -> Vec<BoxShadow> {
+    let light = themes::palette(|p| p.light);
+    let shadow = |y, blur, spread, opacity| BoxShadow {
+        color: color(if light { 0x101828 } else { 0 }, opacity),
+        offset: point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
+        inset: false,
+    };
+    match level {
+        Elevation::Card if !light => Vec::new(),
+        Elevation::Card => vec![shadow(1., 2., 0., 0.03)],
+        Elevation::Composer => vec![BoxShadow {
+            color: color(0, 0.4),
+            ..shadow(10., 30., -20., 1.)
+        }],
+        Elevation::Floating => vec![
+            shadow(12., 32., -8., if light { 0.18 } else { 0.6 }),
+            shadow(2., 6., 0., if light { 0.06 } else { 0.4 }),
+        ],
+        Elevation::Modal => vec![BoxShadow {
+            color: color(0, if light { 0.08 } else { 0.5 }),
+            ..shadow(10., 40., -10., 1.)
+        }],
+    }
 }
 
 /// The todo island's floating card: solid, a soft outline, a deep shadow and
@@ -1038,6 +1195,11 @@ pub fn island(cx: &App) -> Div {
             spread_radius: px(2.),
             inset: false,
         }])
+        .when(bbc(), |d| {
+            d.rounded(rems(14. / 16.))
+                .border_color(border())
+                .shadow(elevation(Elevation::Floating))
+        })
 }
 
 /// A tooltip that stands off the UI behind it: the stock tooltip with the
@@ -1348,6 +1510,7 @@ fn segmented_options(
         .gap(px(2.))
         .rounded_lg()
         .bg(well())
+        .when(bbc(), |d| d.bg(raised()))
         .border_1()
         .border_color(border())
         .children(options.enumerate().map(|(i, (icon, label))| {
@@ -1386,9 +1549,16 @@ fn segmented_options(
                         .text_color(muted())
                         .hover(|d| d.bg(surface_hover()).text_color(fg()))
                 })
+                .when(active && bbc(), |d| {
+                    d.bg(surface())
+                        .border_color(border())
+                        .shadow(elevation(Elevation::Card))
+                })
                 .on_click(move |_, window, cx| on_select(&i, window, cx))
                 .when_some(icon, |d, icon| {
-                    d.child(Icon::new(icon).xsmall().text_color(if active {
+                    d.child(Icon::new(icon).xsmall().text_color(if active && bbc() {
+                        fg()
+                    } else if active {
                         accent()
                     } else {
                         faint()
@@ -2481,6 +2651,44 @@ mod tests {
             transparency,
             blur: 0.,
             opacity: 0.,
+        }
+    }
+
+    #[test]
+    fn bbc_surfaces_and_controls_keep_the_brandkit_edges_at_any_opacity() {
+        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
+        for (name, bg, card, edge, control, selected) in [
+            (
+                "BBC Shell Light",
+                0xfbfbfc,
+                0xffffff,
+                0xe8eaed,
+                0xe5e7eb,
+                0xd5d8dc,
+            ),
+            (
+                "BBC Shell",
+                0x0d1117,
+                0x161b22,
+                0x30363d,
+                0x30363d,
+                0x484f58,
+            ),
+        ] {
+            let t = catalog.iter().find(|t| t.name == name).unwrap();
+            let p = Palette::new(t, clear_at(1.));
+            assert_eq!(p, Palette::new(t, clear_at(0.)));
+            for (actual, expected) in [
+                (p.window_bg, bg),
+                (p.panel, card),
+                (p.surface, card),
+                (p.border, edge),
+                (p.control, control),
+                (p.border_strong, selected),
+                (p.primary, 0xdb2777),
+            ] {
+                assert_eq!(actual, Hsla::from(rgb(expected)), "{name}");
+            }
         }
     }
 

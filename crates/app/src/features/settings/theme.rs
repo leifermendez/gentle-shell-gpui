@@ -783,6 +783,7 @@ impl SettingsView {
                         .child(active.display_name().to_string()),
                 )
                 .child(div().text_xs().text_color(ui::muted()).child(kind))
+                .when(ui::bbc(), |card| card.child(self.brandkit(cx)))
                 // Full card width: measures it for the page's miniatures.
                 .child(self.measure_previews(cx)),
         )
