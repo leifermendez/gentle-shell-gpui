@@ -59,6 +59,7 @@ Four static passes covered the working tree: file inventory and byte-for-byte du
 | `crates/app/assets/brand/GeistMono.ttf` | Render code, paths and numeric metadata using the supplied Latin subset. |
 | `crates/app/assets/brand/PlusJakartaSans.ttf` | Provide the offline Latin fallback when Cal Sans UI is absent. |
 | `crates/app/assets/brand/OFL.txt` | Preserve licensing and attribution for both embedded typefaces. |
+| `crates/app/assets/factory/*.svg` | Supply the chat mock's scalable status nodes, tool glyphs, actions and run links for the GPUI icon atlas. |
 | `crates/app/assets/providers/LICENSE` | Preserve redistribution terms for provider marks. |
 | `crates/app/assets/providers/*.svg` | Identify the named provider in the desktop interface. |
 | `crates/app/src/platform/desktop_entry/icon-v1.png` | Identify the app in the Linux desktop launcher. |

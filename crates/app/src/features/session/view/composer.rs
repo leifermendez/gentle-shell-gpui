@@ -13,7 +13,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputToken, Textarea};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -416,8 +416,10 @@ impl SessionView {
         let weak = cx.entity().downgrade();
         div()
             .min_w_0()
-            .text_size(rems(14. / 16.))
-            .when(card, |d| d.min_h(rems(46. / 16.)))
+            .text_size(rems(if card { 15. } else { 14. } / 16.))
+            // The card's top inset supplies the first 6 px of the 52 px
+            // input. Keep the rest a minimum so multi-line drafts can grow.
+            .when(card, |d| d.min_h(rems((52. - 6.) / 16.)))
             .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
@@ -429,6 +431,7 @@ impl SessionView {
             .child(
                 Textarea::new(&self.composer)
                     .appearance(false)
+                    .aria_label(language::text(cx, "session.composer.message"))
                     .when(card, |field| {
                         field
                             .text_size(rems(15. / 16.))
@@ -593,13 +596,113 @@ impl SessionView {
             .right(out)
             .border_1()
             .border_color(if self.composer_focused {
-                ui::primary()
+                ui::input()
             } else {
                 ui::border_strong()
             })
             .bg(ui::surface())
             .rounded(rems(14. / 16.))
             .shadow(ui::elevation(ui::Elevation::Composer))
+    }
+
+    /// These shortcuts are alternate entry points to the slash menu. They
+    /// complete a command for editing, never submit it or replace a draft.
+    fn card_shortcuts(
+        &self,
+        width: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Button> {
+        const NAMES: [&str; 3] = ["pickup", "daily", "retry"];
+        // Avoid merging the whole slash menu (including every skill) on
+        // streamed updates for sessions without these extensions.
+        if !self
+            .commands
+            .iter()
+            .any(|(name, _)| NAMES.contains(&name.as_str()))
+            && !self
+                .desktop
+                .sections()
+                .extension_commands()
+                .iter()
+                .any(|c| NAMES.contains(&c.name.as_str()))
+        {
+            return Vec::new();
+        }
+        // Reserve both insets, attachment, action, context and usage, and
+        // a usable model/effort group (including the intervening gaps).
+        let rem = window.rem_size();
+        let mut free = width - rems((22. + 30. + 112. + 110. + 180.) / 16.).to_pixels(rem);
+        let commands = self.commands();
+        let mut buttons = Vec::new();
+        for name in NAMES {
+            let Some(command) = commands.iter().find(|c| c.name == name && !c.is_soon()) else {
+                continue;
+            };
+            let slash = format!("/{name}");
+            let retry = name == "retry";
+            let label: SharedString = if retry {
+                name.into()
+            } else {
+                slash.clone().into()
+            };
+            let mut run = window.text_style().to_run(label.len());
+            run.font.family = ui::mono();
+            run.font.weight = FontWeight::MEDIUM;
+            let text = window.text_system().shape_line(
+                label.clone(),
+                ui::code_rems(11.).to_pixels(rem),
+                &[run],
+                None,
+            );
+            // Two 8 px insets, icon, inner gap and the toolbar gap.
+            free -= text.width + rems((16. + 12. + 6. + 10.) / 16.).to_pixels(rem);
+            if free < px(0.) {
+                break;
+            }
+            let tip = if command.description.is_empty() {
+                slash.clone()
+            } else {
+                format!("{slash} · {}", command.description)
+            };
+            buttons.push(
+                Button::new(name)
+                    .ghost()
+                    .small()
+                    .h(rems(26. / 16.))
+                    .px_2()
+                    .rounded(rems(8. / 16.).to_pixels(rem))
+                    .bg(ui::raised())
+                    .accessibility_label(slash)
+                    .tooltip(tip)
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .font_family(ui::mono())
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(ui::code_rems(11.))
+                            .text_color(ui::fg())
+                            .child(ui::factory_icon(
+                                if retry { "retry" } else { "bolt" },
+                                12.,
+                                ui::muted(),
+                            ))
+                            .child(label),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.backend.is_ready()
+                            && this.composer.read(cx).value().is_empty()
+                            && this
+                                .commands()
+                                .iter()
+                                .any(|c| c.name == name && !c.is_soon())
+                        {
+                            this.pick_command(name, window, cx);
+                        }
+                    })),
+            );
+        }
+        buttons
     }
 
     /// The composer in the chosen input style, and for Prompt the status
@@ -610,21 +713,21 @@ impl SessionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<AnyElement>) {
-        let empty = self.composer.read(cx).value().trim().is_empty()
-            && self.attachments.is_empty()
-            && self.files.is_empty();
+        let draft = self.composer.read(cx).value();
+        let empty = draft.trim().is_empty() && self.attachments.is_empty() && self.files.is_empty();
         let busy = self.busy();
         let ready = self.backend.is_ready();
         let style = crate::features::session::input_style::style(cx);
         let card = style == InputStyle::Card;
         let width = self.pane_width.get();
         let max = super::super::chat_width::cap(COMPOSER_MAX, cx);
-        let narrow = width < f32::from(rems(NARROW / 16.).to_pixels(rem_size));
+        let available = super::composer_width(width, rem_size, max);
+        let narrow =
+            (if card { available } else { px(width) }) < rems(NARROW / 16.).to_pixels(rem_size);
         // Leave the model and context controls their usual budget before
         // adding the action label and the wider gaps in the card.
-        let roomy = card
-            && super::composer_width(width, rem_size, max)
-                >= rems((NARROW + 80.) / 16.).to_pixels(rem_size);
+        let roomy = card && available >= rems((NARROW + 80.) / 16.).to_pixels(rem_size);
+        let show_shortcuts = roomy && ready && empty && draft.is_empty() && self.pasted.is_empty();
         let stop_now = self.stoppable() && empty;
         let send_tip: SharedString = if busy {
             language::text(cx, "session.composer.steer").into()
@@ -640,13 +743,19 @@ impl SessionView {
                 let button = if stop_now {
                     Button::new("stop")
                         .border_color(ui::control_border())
-                        .icon(Icon::new(IconName::Square))
+                        .child(ui::factory_icon("stop", 14., ui::muted()))
+                        .accessibility_label(language::text(cx, "session.composer.stop"))
                         .tooltip(stop_tip(cx))
                         .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
                 } else {
                     Button::new("send")
                         .primary()
-                        .icon(Icon::new(IconName::ArrowUp))
+                        .child(
+                            Icon::new(IconName::ArrowUp)
+                                .size(rems(14. / 16.))
+                                .text_color(cx.theme().primary_foreground),
+                        )
+                        .accessibility_label(send_tip.clone())
                         .tooltip(send_tip)
                         .disabled(empty || !ready)
                         .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
@@ -661,9 +770,14 @@ impl SessionView {
                             } else {
                                 language::text(cx, "session.composer.send")
                             };
-                            button.h(rems(40. / 16.)).px_4().label(label)
+                            button
+                                .h(rems(40. / 16.))
+                                .px_4()
+                                .child(div().text_sm().child(label))
                         } else {
-                            button.size(rems(if narrow { 32. } else { 40. } / 16.))
+                            button
+                                .px_0()
+                                .size(rems(if narrow { 32. } else { 40. } / 16.))
                         }
                     })
                     .into_any_element()
@@ -693,22 +807,24 @@ impl SessionView {
         // When the legacy limit chips are on the activity line, the plan
         // chip has nothing to add: one number, never the same percent twice.
         let legacy_chips_shown = !collapse && !self.extension.rate_limits.is_empty();
+        let attach_tip = language::text(cx, "session.composer.attach_tooltip");
         let attach = Button::new("attach")
             .ghost()
             .xsmall()
             .text_color(ui::muted())
-            .when(card, |b| {
-                b.small()
-                    .size(rems(if collapse { 24. } else { 30. } / 16.))
-                    .text_color(ui::faint())
+            .map(|b| {
+                if card {
+                    b.px_0()
+                        .size(rems(if collapse { 24. } else { 30. } / 16.))
+                        .child(ui::factory_icon("clip", 16., ui::muted()))
+                } else if style == InputStyle::Soft {
+                    b.icon(Icon::new(IconName::Plus))
+                } else {
+                    b.icon(Icon::new(IconName::Paperclip))
+                }
             })
-            // Soft opens with a +, as its round controls do.
-            .icon(Icon::new(if style == InputStyle::Soft {
-                IconName::Plus
-            } else {
-                IconName::Paperclip
-            }))
-            .tooltip(language::text(cx, "session.composer.attach_tooltip"))
+            .accessibility_label(attach_tip.clone())
+            .tooltip(attach_tip)
             .disabled(!ready)
             .on_click(cx.listener(|this, _, window, cx| this.pick_attachments(window, cx)));
         // The model, effort and plan chips every style keeps together.
@@ -717,18 +833,13 @@ impl SessionView {
             .flex_shrink(1.)
             .gap_1p5()
             .items_center()
-            .when(card, |d| d.flex_1().flex_wrap())
+            .when(card, |d| d.flex_1().flex_wrap().justify_end())
             .child(
                 div()
                     .min_w_0()
                     .flex_shrink(1.)
                     .overflow_hidden()
-                    .when(card, |d| {
-                        d.max_w_full()
-                            .rounded_lg()
-                            .py(rems(3. / 16.))
-                            .bg(ui::raised())
-                    })
+                    .when(card, |d| d.max_w_full())
                     .child(self.render_model_picker(narrow, cx)),
             )
             .when(
@@ -826,15 +937,28 @@ impl SessionView {
                             .child(text)
                             .child(
                                 row()
+                                    .min_h(rems(40. / 16.))
+                                    .text_xs()
+                                    .text_color(ui::muted())
                                     .pl_1p5()
                                     .pr_1()
                                     .when(collapse, |d| d.gap_1())
                                     .when(roomy, |d| d.gap_2p5())
                                     .child(attach)
+                                    .when(show_shortcuts, |d| {
+                                        d.children(self.card_shortcuts(available, window, cx))
+                                    })
                                     .child(controls)
-                                    .children(ring)
-                                    .children(usage)
-                                    .child(action),
+                                    .child(
+                                        h_flex()
+                                            .flex_none()
+                                            .gap_1p5()
+                                            .when(collapse, |d| d.gap_1())
+                                            .when(roomy, |d| d.gap_2p5())
+                                            .children(ring)
+                                            .children(usage)
+                                            .child(action),
+                                    ),
                             ),
                     ),
             ),

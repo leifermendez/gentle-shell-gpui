@@ -44,6 +44,7 @@ mod permissions;
 mod plan_limits;
 mod rail;
 mod review;
+mod run_panel;
 mod session_details;
 mod slash_menu;
 mod todo_board;
@@ -931,7 +932,6 @@ impl SessionView {
         backend_ms
             .map(Duration::from_millis)
             .or_else(|| span.and_then(|s| s.took))
-            .filter(|d| d.as_millis() >= 50)
     }
 
     fn toggle(&mut self, key: usize, cx: &mut Context<Self>) {
@@ -986,10 +986,19 @@ impl SessionView {
                 ix += 1;
                 continue;
             };
+            // Keep a short sequence (e.g. Read, Edit, Bash) visible as one
+            // stack of rows. Invisible assistant items don't count as calls.
+            const INLINE_STEPS: usize = 3;
+            let summarize = items[run.clone()]
+                .iter()
+                .filter(|item| steps::groupable(item))
+                .nth(INLINE_STEPS)
+                .is_some();
             let open = self.expanded.contains(&group_key(run.start));
             let mut touched = false;
             for member in run.clone() {
                 let group = match (member == run.start, open) {
+                    _ if !summarize => None,
                     (true, false) => Some(GroupRow::Summary),
                     (true, true) => Some(GroupRow::Open),
                     (false, false) => Some(GroupRow::Hidden),
@@ -1552,13 +1561,14 @@ impl SessionView {
         // Live thoughts read along; finished ones fold away. A click flips either.
         let open = live != self.expanded.contains(&key);
         let elapsed = self.live.thinking.get(&(ix, block_ix)).map(Span::elapsed);
-        let chevron = Icon::new(if open {
-            IconName::ChevronDown
+        let chevron = if open {
+            ui::factory_icon("down", 14., ui::faint()).into_any_element()
         } else {
-            IconName::ChevronRight
-        })
-        .xsmall()
-        .text_color(ui::faint());
+            Icon::new(IconName::ChevronRight)
+                .xsmall()
+                .text_color(ui::faint())
+                .into_any_element()
+        };
         v_flex()
             .w_full()
             .gap_1p5()
@@ -1580,15 +1590,7 @@ impl SessionView {
                     } else {
                         language::text(cx, "session.view.thought")
                     })
-                    .when_some(elapsed, |this, d| {
-                        this.child(
-                            div()
-                                .font_family(ui::mono())
-                                .text_size(ui::code_rems(12.))
-                                .text_color(ui::faint())
-                                .child(ui::format_duration(d.as_millis() as u64)),
-                        )
-                    }),
+                    .when_some(elapsed, |this, d| this.child(clock(d))),
             )
             .when(open, |this| {
                 // Trimmed once per change of the item, not per frame.
@@ -1916,7 +1918,8 @@ impl SessionView {
         let above = (!span.is_empty() && self.list.group(span.start) == Some(GroupRow::Open))
             || (0..span.start).rev().find(visible).is_some_and(folded);
         let below = (span.end..items.len()).find(visible).is_some_and(folded);
-        row.rounded_lg()
+        row.max_w(rems(820. / 16.))
+            .rounded_lg()
             .border_1()
             .border_color(ui::border())
             .when(above, |d| d.rounded_t(px(0.)))
@@ -1932,14 +1935,7 @@ impl SessionView {
         fold: Option<(usize, bool)>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let failed = spec.status == ToolStatus::Failed;
-        let icon = if failed { IconName::CircleX } else { spec.icon };
-        let icon_color = if failed { ui::danger() } else { ui::faint() };
-        let icon = Icon::new(icon)
-            .small()
-            .text_color(icon_color)
-            .into_any_element();
-        self.step_row(("step", ix), spec, icon, duration, fold, cx)
+        self.step_row(("step", ix), spec, duration, fold, cx)
             .w_full()
             .when(!matches!(fold, Some((_, true))), |row| {
                 self.tool_line_frame(row, ix..ix + 1)
@@ -1960,26 +1956,18 @@ impl SessionView {
         self.step_row(
             ("tool", ix),
             spec,
-            Icon::new(spec.icon)
-                .small()
-                .text_color(ui::champagne())
-                .into_any_element(),
             None,
             foldable.then(|| (out_key, self.expanded.contains(&out_key))),
             cx,
         )
     }
 
-    /// The row both a step's quiet line and a card's header build from:
-    /// icon, title, chip, subject, +n/−n, duration and chevron, so the two
-    /// can't drift. The callers pass their differences: `icon` (the quiet
-    /// line tones failure), `duration`, and `fold` — a toggling row's key
-    /// and whether its chevron points up.
+    /// A tool's quiet line and its unfolded header share the same columns.
+    /// The leading icon identifies the tool; the trailing one shows status.
     fn step_row(
         &self,
         id: (&'static str, usize),
         spec: &CardSpec,
-        icon: AnyElement,
         duration: Option<Duration>,
         fold: Option<(usize, bool)>,
         cx: &mut Context<Self>,
@@ -1993,17 +1981,22 @@ impl SessionView {
             id.1,
         );
         let running = spec.status == ToolStatus::Running;
+        // Language badges belong in the expanded card. Keep helper names
+        // on their line as those rows can open the Agents panel directly.
+        let chip = spec
+            .chip
+            .as_ref()
+            .filter(|_| !matches!(fold, Some((_, false))) || matches!(spec.icon, IconName::Users));
+        let title = spec.title.clone();
+        let subject = spec.subject.clone();
         h_flex()
             .id(id)
             .debug_selector(|| format!("step-row:{}:{}", spec.title, spec.subject))
+            .tooltip(move |window, cx| ui::tooltip(format!("{title} {subject}")).build(window, cx))
             .px_3()
-            .py_2()
-            .gap_2()
+            .gap_2p5()
             .min_w_0()
-            // The 10 px gaps at reading width give way to the path
-            // and the status icons in a split pane.
             .min_h(rems(38. / 16.))
-            .gap_x(relative(10. / COMPOSER_MAX))
             .bg(if running {
                 ui::surface().blend(ui::info().opacity(0.05))
             } else {
@@ -2015,22 +2008,20 @@ impl SessionView {
                     .hover(|s| s.bg(ui::surface_hover()))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(key, cx)))
             })
-            .child(icon)
+            .child(tool_glyph(spec.icon))
             .child(
                 div()
                     .min_w(rems(52. / 16.))
                     .flex_shrink(1.)
                     .max_w(relative(0.4))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
+                    .truncate()
                     .font_family(ui::mono())
                     .text_size(ui::code_rems(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if running { ui::info() } else { ui::fg() })
                     .child(spec.title.clone()),
             )
-            .when_some(spec.chip.clone(), |this, chip| {
+            .when_some(chip.cloned(), |this, chip| {
                 let chip = ui::chip(chip, ui::info());
                 this.child(chip.min_w_0().max_w(relative(0.16)).truncate())
             })
@@ -2042,6 +2033,7 @@ impl SessionView {
                     .get(&id.1)
                     .and_then(|tool| tool.found.clone());
                 let subject = div()
+                    .min_w_0()
                     .max_w_full()
                     .truncate()
                     .font_family(ui::mono())
@@ -2055,6 +2047,7 @@ impl SessionView {
                     div()
                         .id(path_id)
                         .debug_selector(|| format!("tool-path:{}", spec.subject))
+                        .min_w_0()
                         .max_w_full()
                         .cursor_pointer()
                         .font_family(cx.theme().font_family.clone())
@@ -2080,33 +2073,33 @@ impl SessionView {
                     .flex_1()
                     .min_w_0()
                     .when(!spec.subject.is_empty(), |d| d.min_w(relative(0.15)))
+                    .gap_1p5()
+                    .overflow_hidden()
+                    .font_family(ui::mono())
+                    .text_size(ui::code_rems(12.))
                     .child(inner)
+                    .when_some(spec.added, |row, n| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .max_w(relative(0.25))
+                                .truncate()
+                                .text_color(ui::success())
+                                .child(format!("+{n}")),
+                        )
+                    })
+                    .when_some(spec.removed, |row, n| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .max_w(relative(0.25))
+                                .truncate()
+                                .text_color(ui::danger())
+                                .child(format!("−{n}")),
+                        )
+                    })
             })
-            .when_some(spec.added, |this, n| {
-                this.child(
-                    div()
-                        .font_family(ui::mono())
-                        .text_size(ui::code_rems(12.))
-                        .text_color(ui::success())
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(format!("+{n}")),
-                )
-            })
-            .when_some(spec.removed, |this, n| {
-                this.child(
-                    div()
-                        .font_family(ui::mono())
-                        .text_size(ui::code_rems(12.))
-                        .text_color(ui::danger())
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(format!("−{n}")),
-                )
-            })
-            .when_some(duration, |this, d| {
+            .when_some(duration.filter(|_| !running), |this, d| {
                 this.child(
                     div()
                         .font_family(ui::mono())
@@ -2127,21 +2120,16 @@ impl SessionView {
                 )
             })
             .when(spec.status == ToolStatus::Done, |d| {
-                d.child(
-                    Icon::new(IconName::Check)
-                        .xsmall()
-                        .text_color(ui::success()),
-                )
+                d.child(ui::factory_icon("check", 14., ui::success()))
             })
-            .when_some(fold, |this, (_, up)| {
+            .when(spec.status == ToolStatus::Failed, |d| {
+                d.child(ui::factory_icon("error", 14., ui::danger()))
+            })
+            .when(matches!(fold, Some((_, true))), |this| {
                 this.child(
-                    Icon::new(if up {
-                        IconName::ChevronUp
-                    } else {
-                        IconName::ChevronDown
-                    })
-                    .xsmall()
-                    .text_color(ui::faint()),
+                    Icon::new(IconName::ChevronUp)
+                        .xsmall()
+                        .text_color(ui::faint()),
                 )
             })
     }
@@ -2376,8 +2364,8 @@ impl Focusable for SessionView {
 
 impl SessionView {
     /// The summary line of the run of finished steps that starts at item
-    /// `start`, a quiet step line itself: per kind of step its icon (toned
-    /// like the steps') and a count in words, then the run's total time
+    /// `start`, a quiet step line itself: per kind of step its icon
+    /// and a count in words, then the run's total time
     /// and a chevron (up when `open`). A click folds or unfolds the run.
     fn run_line(&self, start: usize, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let items = &self.transcript.items;
@@ -2405,7 +2393,7 @@ impl SessionView {
                 separator.into_iter().chain([h_flex()
                     .gap_2()
                     .flex_shrink_0()
-                    .child(Icon::new(icon).small().text_color(ui::faint()))
+                    .child(tool_glyph(icon))
                     .child(div().text_color(ui::muted()).child(label))
                     .into_any_element()])
             })
@@ -2414,7 +2402,6 @@ impl SessionView {
             .id(("run", start))
             .w_full()
             .px_3()
-            .py_2()
             .gap_2p5()
             .min_w_0()
             .cursor_pointer()
@@ -2430,7 +2417,8 @@ impl SessionView {
                     .overflow_hidden()
                     .gap_2()
                     .whitespace_nowrap()
-                    .text_size(rems(14. / 16.))
+                    .font_family(ui::mono())
+                    .text_size(ui::code_rems(12.))
                     .children(parts),
             )
             .when(!took.is_zero(), |this| {
@@ -2439,18 +2427,19 @@ impl SessionView {
                         .font_family(ui::mono())
                         .text_size(ui::code_rems(12.))
                         .text_color(ui::faint())
+                        .min_w_0()
+                        .truncate()
                         .child(ui::format_duration(took.as_millis() as u64)),
                 )
             })
-            .child(
-                Icon::new(if open {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                })
-                .xsmall()
-                .text_color(ui::faint()),
-            )
+            .child(if open {
+                Icon::new(IconName::ChevronUp)
+                    .xsmall()
+                    .text_color(ui::faint())
+                    .into_any_element()
+            } else {
+                ui::factory_icon("down", 14., ui::faint()).into_any_element()
+            })
     }
 
     /// One row of the transcript list; `cx.processor` calls it for the
@@ -2685,14 +2674,11 @@ impl Render for SessionView {
         }
         // Where the task list shows (Configuration › Appearance).
         let todo_look = self.todo_style_now(rem_size, cx);
+        let task_column =
+            super::todo_style::style(cx) == TodoStyle::Panel && self.todo_panel_has_content();
         // The event grid fills the whole pane. Give a visible task panel
         // its own column so it can never cover the newest event or pager.
         let todo_floats = !diagram && self.todo_panel_floats(rem_size);
-        // The issue card docks below the todo island, and steps aside with it
-        // while a surface is expanded.
-        let work_card = (!surface_open)
-            .then(|| self.render_work_card(rem_size, todo_look == TodoStyle::Island, cx))
-            .flatten();
         let main = v_flex()
             .relative()
             .flex_1()
@@ -2766,6 +2752,7 @@ impl Render for SessionView {
                 None => main.child(
                     div()
                         .id("transcript")
+                        .debug_selector(|| "transcript-viewport".into())
                         .relative()
                         .flex_1()
                         .min_h_0()
@@ -2859,7 +2846,7 @@ impl Render for SessionView {
                                 // Its bottom corners follow the pane's.
                                 .rounded_b_xl()
                         })
-                        .pb_2()
+                        .pb(rems(14. / 16.))
                         .child(
                             // The `@` menu opens over the composer, above it.
                             v_flex()
@@ -2882,31 +2869,36 @@ impl Render for SessionView {
                 )
                 .children(strip)
             })
-            // The Todos island floats over the top of the conversation, where
-            // an expanded surface keeps its header controls (collapse among
-            // them): it steps aside while one is expanded.
             .when_some(
                 (!surface_open && todo_look == TodoStyle::Line)
                     .then(|| self.render_todo_line_bar(narrow, cx))
                     .flatten(),
                 |this, list| this.child(list),
             )
-            .when_some(
-                (!surface_open && todo_look == TodoStyle::Island)
-                    .then(|| self.render_todo_island(rem_size, cx))
-                    .flatten(),
-                |this, island| this.child(island),
-            )
-            .children(work_card)
             // A wide pane keeps the conversation centered: the task panel
             // floats over its right side.
             .when(todo_floats, |d| {
                 d.children(self.render_todo_panel(rem_size, true, cx))
-            })
-            .children(self.genui.render_templates(self.live_slots.cover(), cx))
-            // Last, so it lies over the conversation and the composer both.
-            // No `occlude()`: a drop anywhere on the tab must still reach it.
-            .children(veil.then(|| self.render_drop_veil(cx)));
+            });
+
+        let finish = move |this: &mut Self, show_run: bool, cx: &mut Context<Self>| {
+            let island = !surface_open && !show_run && todo_look == TodoStyle::Island;
+            let mut card = (!surface_open)
+                .then(|| this.render_work_card(rem_size, island, show_run, cx))
+                .flatten();
+            let pill = island
+                .then(|| this.render_todo_island(rem_size, cx))
+                .flatten();
+            let main = main
+                .when_some(pill, |d, pill| {
+                    d.pt(rems(todo_island::TODO_INSET / 16.)).child(pill)
+                })
+                .when(!show_run, |d| d.children(card.take()))
+                .children(this.genui.render_templates(this.live_slots.cover(), cx))
+                // Last, above both the conversation and the composer.
+                .children(veil.then(|| this.render_drop_veil(cx)));
+            (main, card)
+        };
 
         h_flex()
             .key_context(CONTEXT)
@@ -2921,16 +2913,46 @@ impl Render for SessionView {
             .size_full()
             .map(|row| {
                 if show_header {
+                    // Resolve both columns in the same layout pass. If a
+                    // second frame inserted the run panel, the first pointer
+                    // event could land on a message that just moved.
+                    let session = cx.entity();
                     row.child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.activity_header(rem_size, cx))
-                            .child(main),
+                        container_query(move |size, _, cx| {
+                            let scale = f32::from(rem_size) / 16.;
+                            let width = f32::from(size.width);
+                            let show_run = !surface_open
+                                && !task_column
+                                && gentle_core::chat_width::fits_run_column(width, scale);
+                            let chat = width / scale
+                                - if show_run {
+                                    gentle_core::chat_width::RUN_WIDTH
+                                } else {
+                                    0.
+                                };
+                            session.update(cx, |this, cx| {
+                                let (main, card) = finish(this, show_run, cx);
+                                let activity = this.run_activity();
+                                h_flex()
+                                    .size_full()
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .child(this.activity_header(chat, &activity, cx))
+                                            .child(main),
+                                    )
+                                    .when(show_run, |row| {
+                                        row.child(this.run_panel(&activity, card, cx))
+                                    })
+                            })
+                        })
+                        .flex_1()
+                        .min_w_0(),
                     )
                 } else {
-                    row.child(main)
+                    row.child(finish(self, false, cx).0)
                 }
             })
             .when(!todo_floats, |d| {
@@ -3383,6 +3405,20 @@ fn tool_icon(name: &str) -> IconName {
             IconName::Globe
         }
         _ => IconName::Wrench,
+    }
+}
+
+/// Use the same file, edit and terminal glyphs on individual and grouped calls.
+fn tool_glyph(icon: IconName) -> AnyElement {
+    let color = ui::faint();
+    match icon {
+        IconName::FileText => ui::factory_icon("read", 14., color).into_any_element(),
+        IconName::FilePen => ui::factory_icon("edit", 14., color).into_any_element(),
+        IconName::CodeXml => ui::factory_icon("bash", 14., color).into_any_element(),
+        _ => Icon::new(icon)
+            .xsmall()
+            .text_color(color)
+            .into_any_element(),
     }
 }
 

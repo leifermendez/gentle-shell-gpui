@@ -14,15 +14,15 @@ mod compact;
 mod keys;
 mod machines;
 mod parts;
+mod timeline;
 
 pub use keys::bind_keys;
 pub(super) use keys::{TabList, TabListKind};
 
-const BRAND_HEIGHT: f32 = 52.;
-const DETAIL_ROW: f32 = 52.;
-/// Budget for search, footer and section label, plus a workspace and one
-/// session. The logo is the first thing to yield on short windows.
-pub(super) const BRANDED_NAV_HEIGHT: f32 = BRAND_HEIGHT + 48. + 56. + 44. + 2. * DETAIL_ROW;
+const BRAND_HEIGHT: f32 = 58.;
+/// Search, footer, one workspace, one heading and one session. The logo
+/// yields on short windows; the list itself scrolls.
+pub(super) const BRANDED_NAV_HEIGHT: f32 = BRAND_HEIGHT + 40. + 48. + 34. + 24. + 54.;
 
 /// Keep an idle agent distinct from a successful one: no result is known
 /// until the session reports it. Live activity gets a soft outer ring.
@@ -242,6 +242,22 @@ impl Workspace {
     /// following another machine's session list under that machine.
     /// They come in the order they are drawn ([`tab_order`]).
     pub(super) fn sidebar_tabs(&self, index: usize, cx: &App) -> Vec<TabEntry> {
+        let mut entries = self.tab_entries(index, cx);
+        entries.retain(|entry| {
+            self.tab_machine(&self.spaces[index].tabs[entry.index].state, cx)
+                .is_none()
+        });
+        entries
+    }
+
+    pub(super) fn factory_visible(&self) -> bool {
+        self.tab_layout == TabLayout::Vertical && !self.tab_list.rail_shown.get()
+    }
+
+    /// All tabs, including machine tabs so numbered shortcuts can still
+    /// reach them. Sorting here keeps keyboard, range selection and paint
+    /// on the same order without moving any tab in its workspace.
+    pub(super) fn tab_entries(&self, index: usize, cx: &App) -> Vec<TabEntry> {
         let Some(space) = self.spaces.get(index) else {
             return Vec::new();
         };
@@ -307,17 +323,15 @@ impl Workspace {
             })
             .map(Some)
             .collect();
-        // Another machine's tabs list under it, not here; `entries` stays
-        // indexed by tab, as the display order reads it.
-        for (entry, tab) in entries.iter_mut().zip(&space.tabs) {
-            if self.tab_machine(&tab.state, cx).is_some() {
-                *entry = None;
-            }
-        }
-        self.tab_display_order(index, cx)
+        let mut ordered: Vec<_> = self
+            .base_tab_order(index, cx)
             .into_iter()
             .filter_map(|i| entries.get_mut(i)?.take())
-            .collect()
+            .collect();
+        if self.factory_visible() {
+            ordered.sort_by_key(TabEntry::group);
+        }
+        ordered
     }
 
     /// The expanded Workspaces rows. Palette and rail navigation keep every
@@ -467,11 +481,6 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A tab's kind icon in its state's tone.
-    pub(super) fn tab_icon(tab: &TabEntry) -> Icon {
-        Icon::new(tab.kind.icon()).small().text_color(tab.tone())
-    }
-
     /// A New workspace button: the workspace switcher, like Search
     /// workspaces, its tooltip with the switcher's shortcut.
     pub(super) fn new_workspace_button(
@@ -495,44 +504,5 @@ impl Workspace {
     /// Open the workspace switcher, where workspaces are made and removed.
     pub(super) fn open_workspace_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(Category::Workspaces, window, cx);
-    }
-
-    /// New agent and new terminal, at the foot of the sidebar.
-    pub(super) fn new_tab_tiles(
-        &self,
-        (agent, terminal): (&'static str, &'static str),
-        cx: &mut Context<Self>,
-    ) -> Div {
-        h_flex()
-            .flex_none()
-            .px_2()
-            .py_3()
-            .gap_2()
-            .child(Self::new_tab_tile(
-                agent,
-                IconName::Bot,
-                language::text(cx, "workspace.pane_kind.agent").into(),
-                ui::with_action_keys(
-                    &language::text(cx, "workspace.menu.new_agent_tab"),
-                    &NewTab,
-                    None,
-                    cx,
-                ),
-                cx.listener(|this, _, window, cx| this.on_new_tab(&NewTab, window, cx)),
-            ))
-            .child(Self::new_tab_tile(
-                terminal,
-                IconName::SquareTerminal,
-                language::text(cx, "workspace.pane_kind.terminal").into(),
-                ui::with_action_keys(
-                    &language::text(cx, "workspace.menu.new_terminal_tab"),
-                    &NewTerminalTab,
-                    None,
-                    cx,
-                ),
-                cx.listener(|this, _, window, cx| {
-                    this.on_new_terminal_tab(&NewTerminalTab, window, cx)
-                }),
-            ))
     }
 }

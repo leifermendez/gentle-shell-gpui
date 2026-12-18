@@ -348,16 +348,18 @@ provider_icons! {
 /// Bit's art (`assets/bit`): the mascot's body, one per state, drawn as a
 /// picture in its own colors, and its eyes, single-color shapes the view tints
 /// with the theme's ink (`features::bit`).
-macro_rules! bit_art {
-    ($($file:literal),* $(,)?) => {
-        const BIT_FILES: &[(&str, &[u8])] = &[$((
-            concat!("bit/", $file, ".svg"),
-            include_bytes!(concat!("../../assets/bit/", $file, ".svg")),
+macro_rules! svg_files {
+    ($name:ident, $dir:literal, $($file:literal),* $(,)?) => {
+        const $name: &[(&str, &[u8])] = &[$((
+            concat!($dir, "/", $file, ".svg"),
+            include_bytes!(concat!("../../assets/", $dir, "/", $file, ".svg")),
         ),)*];
     };
 }
 
-bit_art!(
+svg_files!(
+    BIT_FILES,
+    "bit",
     "bit-body",
     "bit-body-failed",
     "bit-body-idle",
@@ -374,6 +376,28 @@ bit_art!(
     "bit-task",
     "bit-tip",
     "bit-tip-down",
+);
+
+macro_rules! factory_icons {
+    ($($file:literal),* $(,)?) => {
+        svg_files!(FACTORY_FILES, "factory", $($file),*);
+
+        /// Use a static key in GPUI's per-size SVG atlas.
+        pub fn factory_path(name: &str) -> &'static str {
+            match name {
+                $($file => concat!("factory/", $file, ".svg"),)*
+                _ => {
+                    debug_assert!(false, "Unknown factory icon: {name}");
+                    "factory/dot.svg"
+                }
+            }
+        }
+    };
+}
+
+factory_icons!(
+    "bash", "bolt", "branch", "chat", "check", "clip", "clock", "done", "dot", "down", "edit",
+    "error", "folder", "pause", "person", "pr", "read", "retry", "spin", "stop",
 );
 
 const BRAND_FILES: &[(&str, &[u8])] = &[
@@ -409,6 +433,7 @@ impl AssetSource for AppAssets {
             .iter()
             .chain(BIT_FILES)
             .chain(BRAND_FILES)
+            .chain(FACTORY_FILES)
             .find(|(file, _)| *file == path)
         {
             return Ok(Some(Cow::Borrowed(bytes)));
@@ -425,6 +450,7 @@ impl AssetSource for AppAssets {
                 .iter()
                 .chain(BIT_FILES)
                 .chain(BRAND_FILES)
+                .chain(FACTORY_FILES)
                 .filter(|(file, _)| file.starts_with(path))
                 .map(|(file, _)| SharedString::from(*file)),
         );

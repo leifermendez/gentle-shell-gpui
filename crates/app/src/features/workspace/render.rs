@@ -124,11 +124,12 @@ impl Workspace {
         )
         .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
             if event.click_count() == 2 {
-                let width = match side {
-                    Side::Tabs => &mut this.tabs_sidebar_width,
-                    Side::Files => &mut this.files_sidebar_width,
-                };
-                *width = gentle_core::workspaces::SIDEBAR_DEFAULT_WIDTH;
+                match side {
+                    Side::Tabs => this.tabs_sidebar_width = FACTORY_SIDEBAR_WIDTH,
+                    Side::Files => {
+                        this.files_sidebar_width = gentle_core::workspaces::SIDEBAR_DEFAULT_WIDTH
+                    }
+                }
                 this.schedule_save(cx);
                 cx.notify();
             }

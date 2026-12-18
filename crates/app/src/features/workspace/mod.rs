@@ -165,6 +165,7 @@ actions!(
 
 // Both compact rails follow the right activity bar's width.
 const COMPACT_SIDEBAR_WIDTH: f32 = right_sidebar::ACTIVITY_BAR_WIDTH;
+const FACTORY_SIDEBAR_WIDTH: f32 = 300.;
 
 /// What the window tells whoever embeds things in it (the sidebar's owner).
 pub enum WorkspaceEvent {
@@ -738,7 +739,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let saved = workspaces::load();
-        let layout_profiles = LayoutProfiles::from_saved(&saved);
+        let mut layout_profiles = LayoutProfiles::from_saved(&saved);
+        // Only seed a new Expanded profile. Even a saved 260 px width may
+        // have been chosen deliberately, and the Files dock is independent.
+        if saved.presentation.is_none() {
+            layout_profiles.expanded.tabs_width = FACTORY_SIDEBAR_WIDTH;
+        }
         let presentation = layout_profiles.current().clone();
         let mut restored = Vec::new();
         let spaces: Vec<Space> = saved

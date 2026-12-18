@@ -7,7 +7,7 @@ use gentle_core::transcript::{
     lanes::{self, Role},
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -39,40 +39,37 @@ fn status(state: ToolStatus, cx: &App) -> (String, Hsla) {
 }
 
 impl SessionView {
-    pub(super) fn activity_header(&self, rem: Pixels, cx: &mut Context<Self>) -> Div {
-        let width = self.pane_width.get() * 16. / f32::from(rem);
+    pub(super) fn activity_header(
+        &self,
+        width: f32,
+        activity: &gentle_core::run_panel::RunActivity<'_>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let local = !self.is_remote() && self.canvas.is_none();
-        let full = width >= if local { 680. } else { 450. };
+        let full = width
+            >= if local {
+                gentle_core::chat_width::FULL_HEADER_WIDTH
+            } else {
+                450.
+            };
         let tools = local && width >= 330.;
         let mut tabs = h_flex()
             .flex_none()
-            .gap(px(2.))
-            .p(px(3.))
+            .gap(rems(2. / 16.))
+            .p(rems(2. / 16.))
             .bg(ui::raised())
             .rounded_lg()
             .border_1()
             .border_color(ui::border());
         for (id, icon, title) in [
-            (
-                "activity-chat",
-                IconName::MessageSquare,
-                "session.lanes.chat",
-            ),
+            ("activity-chat", Some("chat"), "session.lanes.chat"),
             (
                 "activity-terminal",
-                IconName::SquareTerminal,
+                Some("bash"),
                 "workspace.pane_kind.terminal",
             ),
-            (
-                "activity-changes",
-                IconName::FileDiff,
-                "files.tree.tab.changes",
-            ),
-            (
-                "activity-diagram",
-                IconName::Workflow,
-                "genui.diagram.title",
-            ),
+            ("activity-changes", Some("read"), "files.tree.tab.changes"),
+            ("activity-diagram", None, "genui.diagram.title"),
         ] {
             if !tools && matches!(id, "activity-terminal" | "activity-changes") {
                 continue;
@@ -83,18 +80,50 @@ impl SessionView {
                 _ => false,
             };
             let title = text(cx, title);
+            let ink = if selected { ui::fg() } else { ui::faint() };
+            let icon = icon.map_or_else(
+                || {
+                    Icon::new(IconName::Workflow)
+                        .size(rems(14. / 16.))
+                        .text_color(ink)
+                },
+                |name| ui::factory_icon(name, 14., ink),
+            );
+            let label = full && id != "activity-diagram";
+            let count = self.git.snapshot.as_ref().map_or(0, |s| s.files.len());
             tabs = tabs.child(
-                ActionButton::new(id)
-                    .ghost()
-                    .icon(icon)
+                h_flex()
+                    .id(id)
                     .debug_selector(move || id.into())
-                    .when(full, |d| d.label(title.clone()))
-                    .tooltip(title)
+                    .flex_none()
+                    .justify_center()
+                    .gap(rems(6. / 16.))
+                    .rounded(rems(8. / 16.))
+                    .cursor_pointer()
+                    .text_size(rems(14. / 16.))
+                    .text_color(ink)
+                    .whitespace_nowrap()
+                    .child(icon)
+                    .when(label, |d| d.px_3().child(title.clone()))
+                    .when(!label, |d| d.w(rems(30. / 16.)))
+                    .when(label && id == "activity-changes" && count > 0, |d| {
+                        d.child(
+                            div()
+                                .font_family(ui::mono())
+                                .text_size(ui::code_rems(11.))
+                                .child(count.to_string()),
+                        )
+                    })
+                    .tooltip(move |window, cx| ui::tooltip(title.clone()).build(window, cx))
                     .h(rems(30. / 16.))
+                    .when(!selected, |d| {
+                        d.hover(|s| s.bg(ui::surface_hover()).text_color(ui::fg()))
+                    })
                     .when(selected, |d| {
                         d.bg(ui::surface())
+                            .border_1()
                             .border_color(ui::border())
-                            .text_color(ui::fg())
+                            .shadow(ui::elevation(ui::Elevation::Card))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| match id {
                         "activity-terminal" => cx.emit(SessionEvent::ToggleTerminal),
@@ -107,25 +136,47 @@ impl SessionView {
                     })),
             );
         }
-        let mut header = v_flex()
+        let (state, tone) = if self.needs_you() || self.desktop.sections().question_pending() {
+            ("person", ui::warning())
+        } else if self.busy() || self.is_running_shell() {
+            ("spin", ui::info())
+        } else if activity
+            .recent
+            .last()
+            .is_some_and(|s| s.status == ToolStatus::Failed)
+        {
+            ("error", ui::danger())
+        } else if !self.todo.tasks.is_empty()
+            && todo_view::Progress::of(&self.todo.tasks).finished()
+        {
+            ("done", ui::success())
+        } else {
+            ("clock", ui::faint())
+        };
+        v_flex()
             .w_full()
             .min_w_0()
             .flex_none()
             .gap_2()
             .bg(ui::panel())
+            .border_b_1()
+            .border_color(ui::border())
             .py_3()
             .px(if full { rems(1.5) } else { rems(0.75) })
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap_2()
+                    .gap(rems(10. / 16.))
+                    .when(width >= 330., |row| {
+                        row.child(ui::factory_icon(state, 18., tone))
+                    })
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_lg()
+                            .text_size(rems(18. / 16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(ui::fg())
                             .child(
@@ -135,51 +186,10 @@ impl SessionView {
                             ),
                     )
                     .child(tabs),
-            );
-        let tasks = &self.todo.tasks;
-        if !tasks.is_empty() {
-            let progress = todo_view::Progress::of(tasks);
-            let current = todo_view::current(tasks);
-            header = header.child(
-                h_flex()
-                    .min_w_0()
-                    .gap_2()
-                    .items_center()
-                    .text_xs()
-                    .text_color(ui::faint())
-                    .when(width >= 480. && tasks.len() <= 16, |row| {
-                        row.child(h_flex().gap(px(3.)).children(tasks.iter().map(|task| {
-                            let (w, color) = match task.status.as_str() {
-                                "done" | "dropped" => (14., ui::success()),
-                                "in_progress" => (22., ui::info()),
-                                "blocked" => (14., ui::warning()),
-                                _ => (14., ui::border()),
-                            };
-                            div()
-                                .w(rems(w / 16.))
-                                .h(rems(4. / 16.))
-                                .rounded_full()
-                                .bg(color)
-                        })))
-                    })
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(ui::mono())
-                            .child(progress.label()),
-                    )
-                    .when_some(current, |d, task| {
-                        d.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(ui::muted())
-                                .child(gentle_core::text::first_line(&task.title, 100)),
-                        )
-                    }),
-            );
-        }
-        header
+            )
+            .when(!self.diagram_open, |d| {
+                d.child(self.run_progress(activity, cx))
+            })
     }
 
     pub(super) fn render_lanes(&self, rem: Pixels, cx: &mut Context<Self>) -> Div {

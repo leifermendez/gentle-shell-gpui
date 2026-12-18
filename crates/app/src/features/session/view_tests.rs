@@ -6962,7 +6962,18 @@ fn a_path_the_agent_just_wrote_shows_in_its_answer(cx: &mut TestAppContext) {
 fn activity_lanes_follow_the_pane_and_preserve_chat(cx: &mut TestAppContext) {
     use gentle_core::transcript::{Block, Item};
     let (view, cx) = rooted_tab(cx);
+    cx.update(|_, cx| {
+        super::todo_style::set_test_style(gentle_core::todo_view::TodoStyle::Island, cx)
+    });
     view.update(cx, |view, cx| {
+        view.apply_todo(
+            vec![gentle_core::tools::TodoTask {
+                title: "Implement".into(),
+                status: "in_progress".into(),
+                note: None,
+            }],
+            cx,
+        );
         view.transcript.items = (0..16)
             .map(|i| Item::Assistant {
                 blocks: vec![Block::Text(format!("reply {i}"))],
@@ -6988,6 +6999,20 @@ fn activity_lanes_follow_the_pane_and_preserve_chat(cx: &mut TestAppContext) {
         assert!(drawn(cx, "activity-diagram"));
         let button = cx.debug_bounds("activity-diagram").unwrap();
         let pane = cx.debug_bounds(super::view::DROP_TARGET).unwrap();
+        let run = cx.debug_bounds("run-panel");
+        assert_eq!(run.is_some(), width == 1440.);
+        if let Some(run) = run {
+            assert!(!drawn(cx, "todo-island-checklist"));
+            assert_eq!(run.size.width, px(340.));
+            assert!(
+                pane.right() <= run.left(),
+                "the run column must not cover chat"
+            );
+        } else {
+            let tasks = cx.debug_bounds("todo-island-checklist").unwrap();
+            let messages = cx.debug_bounds("transcript-viewport").unwrap();
+            assert!(tasks.bottom() <= messages.top(), "tasks overlap chat");
+        }
         assert!(
             button.left() >= pane.left()
                 && button.right() <= pane.right()
@@ -6996,6 +7021,7 @@ fn activity_lanes_follow_the_pane_and_preserve_chat(cx: &mut TestAppContext) {
         );
         click(cx, "activity-diagram");
         assert!(drawn(cx, "lane-item-15"));
+        assert!(!drawn(cx, "run-panel"));
         if width > 1000. {
             click(cx, "lanes-back");
             assert!(!drawn(cx, "lane-item-15"));
@@ -7016,6 +7042,7 @@ fn full_width_gives_the_conversation_the_pane(cx: &mut TestAppContext) {
     use gentle_core::transcript::{Block, Item};
 
     let (view, cx) = rooted_tab(cx);
+    cx.update(|_, cx| super::chat_width::set_test_width(ChatWidth::Reading, cx));
     cx.simulate_resize(gpui_kit::size(px(1600.), px(900.)));
     view.update_in(cx, |view, _, cx| {
         view.transcript.items.push(Item::Assistant {
@@ -7047,9 +7074,9 @@ fn full_width_gives_the_conversation_the_pane(cx: &mut TestAppContext) {
     assert!(reading <= px(760.), "the reading column: {reading:?}");
 
     cx.update(|_, cx| super::chat_width::set_test_width(ChatWidth::Full, cx));
-    let (full, _) = widths(cx);
+    let (full, current_pane) = widths(cx);
     assert!(
-        full > px(1400.) && full < pane,
+        full > reading && current_pane == pane && full > pane - px(110.) && full < pane,
         "the pane less its margins: {full:?}"
     );
 

@@ -1326,6 +1326,11 @@ impl Workspace {
         self.close_popups(window, cx);
         self.set_tab_layout(TabLayout::Vertical, cx);
         self.set_sidebar_compact(false, cx);
+        if target == THIS_MACHINE {
+            self.tab_list.show_local_bots = true;
+        }
+        self.tab_search
+            .update(cx, |state, cx| state.set_value("", window, cx));
         self.bots
             .focus_handle(&Row::Header(target.clone()).focus_key(), cx)
             .focus(window, cx);

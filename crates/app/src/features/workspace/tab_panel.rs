@@ -185,40 +185,6 @@ impl Workspace {
         self.with_reordered_tabs(space, |tabs| move_by(tabs, id, direction), cx);
     }
 
-    /// One of the sidebar footer's two new-tab tiles: a `surface` button the
-    /// height of a field with its icon and label;
-    /// the tooltip names the tab and its shortcut.
-    pub(super) fn new_tab_tile(
-        id: &'static str,
-        icon: IconName,
-        label: SharedString,
-        tooltip: SharedString,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> impl IntoElement {
-        h_flex()
-            .id(id)
-            .flex_1()
-            .min_w_0()
-            .h(rems(32. / 16.))
-            .px_2()
-            .gap_1p5()
-            .justify_center()
-            .rounded(rems(8. / 16.))
-            .border_1()
-            .border_color(ui::control_border())
-            .bg(ui::surface())
-            .cursor_pointer()
-            .font_weight(FontWeight::MEDIUM)
-            .text_size(rems(14. / 16.))
-            .text_color(ui::fg())
-            .hover(|s| s.bg(ui::surface_hover()))
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .on_click(on_click)
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(Icon::new(icon).small())
-            .child(div().min_w_0().truncate().child(label))
-    }
-
     /// Pin, rename, move and close one tab of the shown workspace. Sidebar
     /// rows keep Move up / Move down; horizontal tabs use `compact` to omit
     /// them.

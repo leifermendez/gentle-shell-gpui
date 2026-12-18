@@ -191,9 +191,46 @@ pub fn control_border() -> Hsla {
 pub fn primary() -> Hsla {
     themes::palette(|p| p.primary)
 }
-pub fn brand_lockup() -> impl IntoElement {
-    brand_art(themes::palette(|p| p.light), false, 22.)
+
+/// Selected activity rows and the labels on them (the factory's bluebg/blueon).
+pub fn blue_bg() -> Hsla {
+    themes::palette(|p| {
+        if p.light {
+            color(0xdbeafe, 1.)
+        } else {
+            color(0x2563eb, 0.2)
+        }
+    })
 }
+
+pub fn blue_on() -> Hsla {
+    themes::palette(|p| if p.light { color(0x1e3a8a, 1.) } else { p.info })
+}
+
+pub fn factory_icon(name: &'static str, size: f32, color: Hsla) -> Icon {
+    Icon::empty()
+        .path(super::assets::factory_path(name))
+        .size(rems(size / 16.))
+        .text_color(color)
+}
+
+pub fn brand_lockup() -> impl IntoElement {
+    brand_art(themes::palette(|p| p.light), false, 20.)
+}
+
+/// A color SVG cannot use the monochrome icon atlas. Rasterize its paths at
+/// the actual physical size instead of minifying a fixed texture in the GPU.
+/// Bound the cache even when the user changes monitors or interface zoom.
+#[derive(Default)]
+struct BrandImages(std::collections::VecDeque<BrandImage>);
+impl gpui_kit::Global for BrandImages {}
+
+struct BrandImage {
+    path: &'static str,
+    size: gpui_kit::Size<gpui_kit::DevicePixels>,
+    image: std::sync::Arc<gpui_kit::RenderImage>,
+}
+
 pub fn brand_art(light: bool, symbol: bool, height: f32) -> impl IntoElement {
     let path = match (light, symbol) {
         (true, false) => "brand/builderbot-light.svg",
@@ -202,11 +239,60 @@ pub fn brand_art(light: bool, symbol: bool, height: f32) -> impl IntoElement {
         (false, true) => "brand/builderbot-mark-dark.svg",
     };
     let aspect = if symbol { 30. / 38. } else { 493.67 / 88. };
-    gpui_kit::img(path)
-        .flex_none()
-        .h(rems(height / 16.))
-        .w(rems(height * aspect / 16.))
-        .max_w_full()
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let scale = window.scale_factor();
+            let mut target = bounds;
+            // Keep the mark proportional even in a very narrow sidebar.
+            target.size.height = target.size.height.min(target.size.width / aspect);
+            target.origin.y += (bounds.size.height - target.size.height) / 2.;
+            let size = target.size.to_device_pixels(scale);
+            if size.width.0 <= 0 || size.height.0 <= 0 {
+                return;
+            }
+            target.origin = target.origin.map(|p| (p * scale).round() / scale);
+            target.size = size.map(|p| px(p.0 as f32 / scale));
+            let cached = cx.try_global::<BrandImages>().and_then(|cache| {
+                cache
+                    .0
+                    .iter()
+                    .find(|entry| entry.path == path && entry.size == size)
+            });
+            let image = if let Some(entry) = cached {
+                entry.image.clone()
+            } else {
+                let Ok(Some(bytes)) = cx.asset_source().load(path) else {
+                    return;
+                };
+                let renderer = cx.svg_renderer();
+                let Ok(svg) = renderer.parse_svg(&bytes) else {
+                    return;
+                };
+                let Ok(image) = renderer.render_parsed(&svg, gpui_kit::SvgSize::ExactSize(size))
+                else {
+                    return;
+                };
+                let cache = &mut cx.default_global::<BrandImages>().0;
+                cache.push_back(BrandImage {
+                    path,
+                    size,
+                    image: image.clone(),
+                });
+                if cache.len() > 12
+                    && let Some(old) = cache.pop_front()
+                {
+                    cx.drop_image(old.image, Some(window));
+                }
+                image
+            };
+            let _ = window.paint_image(target, target, Default::default(), image, 0, false);
+        },
+    )
+    .flex_none()
+    .h(rems(height / 16.))
+    .w(rems(height * aspect / 16.))
+    .max_w_full()
 }
 pub fn border_strong() -> Hsla {
     themes::palette(|p| p.border_strong)
@@ -312,8 +398,8 @@ static DEFAULT_MONO: OnceLock<SharedString> = OnceLock::new();
 /// The kit's default interface and monospace families.
 static KIT_FAMILIES: OnceLock<(SharedString, SharedString)> = OnceLock::new();
 
-/// Register the Latin subsets once per app. Cal Sans UI is used when installed;
-/// the mock's open-source fallback ships with the app, never fetched at runtime.
+/// Only the open-source fallback and Geist Mono are distributed. A local
+/// design build can register a private copy of Cal Sans UI beside the exe.
 struct BrandFonts(SharedString);
 impl gpui_kit::Global for BrandFonts {}
 
@@ -322,12 +408,18 @@ fn brand_fonts(cx: &mut App) {
     if cx.try_global::<BrandFonts>().is_some() {
         return;
     }
-    let family = if cx
+    let installed = cx
         .text_system()
         .all_font_names()
         .iter()
-        .any(|f| f == "Cal Sans UI")
-    {
+        .any(|f| f == "Cal Sans UI");
+    #[cfg(debug_assertions)]
+    let installed = installed
+        || std::env::current_exe()
+            .ok()
+            .and_then(|exe| std::fs::read(exe.with_file_name("CalSansUI.ttc")).ok())
+            .is_some_and(|bytes| cx.text_system().add_fonts(vec![Cow::Owned(bytes)]).is_ok());
+    let family = if installed {
         "Cal Sans UI"
     } else {
         "Plus Jakarta Sans"
@@ -1000,7 +1092,8 @@ pub fn elevation(level: Elevation) -> Vec<BoxShadow> {
         Elevation::Card => vec![shadow(1., 2., 0., 0.03)],
         Elevation::Composer => vec![BoxShadow {
             color: color(0, 0.4),
-            ..shadow(10., 30., -20., 1.)
+            // GPUI's shader takes Gaussian sigma, half the CSS blur radius.
+            ..shadow(10., 15., -20., 1.)
         }],
         Elevation::Floating => vec![
             shadow(12., 32., -8., if light { 0.18 } else { 0.6 }),

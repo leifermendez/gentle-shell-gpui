@@ -319,7 +319,7 @@ pub struct SessionView {
     live_layer: Entity<crate::shared::overlay::LiveLayer>,
     /// What the window was last told about: see [`SessionEvent::ChromeChanged`].
     chrome: Option<Chrome>,
-    /// The pane's own width, measured each frame; narrow layouts adapt to it.
+    /// The chat's own width, measured each frame; narrow layouts adapt to it.
     pane_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// Files are being dragged over this tab: it wears its drop veil. Written
     /// in two places: [`SessionView::follow_file_drag`], from every drag move
@@ -785,8 +785,17 @@ impl SessionView {
         if let Some(at) = &self.remote {
             return format!("{} · {}", at.title, at.machine_name);
         }
-        self.named_title()
-            .unwrap_or_else(|| ui::split_path(&self.cwd).1)
+        self.named_title().map_or_else(
+            || ui::split_path(&self.cwd).1,
+            |title| {
+                let caption = gentle_core::text::session_caption(&title);
+                if caption.len() == title.len() {
+                    title
+                } else {
+                    caption.to_owned()
+                }
+            },
+        )
     }
 
     /// What the conversation is about, when something says so: the session's

@@ -361,13 +361,13 @@ impl SessionView {
         cx.notify();
     }
 
-    /// The card, docked below the todo island (`below_island`: the island is
-    /// drawn), at the island's edge: top-right in a wide pane, centered in a
-    /// narrow one.
+    /// In the factory column the issue actions scroll with the timeline.
+    /// On a smaller pane keep the floating card below the task island.
     pub(super) fn render_work_card(
         &mut self,
         rem_size: Pixels,
         below_island: bool,
+        in_run: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.ensure_work(cx);
@@ -389,23 +389,26 @@ impl SessionView {
             v_flex()
                 .id("work-card")
                 .debug_selector(|| "work-card".into())
-                .absolute()
-                .top(rems(top / 16.))
-                .left(rems(todo_left(pane, w) / 16.))
-                .w(rems(w / 16.))
+                .when(in_run, |d| d.w_full().flex_none())
+                .when(!in_run, |d| {
+                    d.absolute()
+                        .top(rems(top / 16.))
+                        .left(rems(todo_left(pane, w) / 16.))
+                        .w(rems(w / 16.))
+                        .shadow(vec![BoxShadow {
+                            color: ui::backdrop().opacity(0.28),
+                            offset: point(px(0.), px(10.)),
+                            blur_radius: px(30.),
+                            spread_radius: px(1.),
+                            inset: false,
+                        }])
+                })
                 .overflow_hidden()
                 .rounded(rems(14. / 16.))
                 .bg(ui::popover_bg())
                 .border_1()
                 .border_color(ui::border())
                 .occlude()
-                .shadow(vec![BoxShadow {
-                    color: ui::backdrop().opacity(0.28),
-                    offset: point(px(0.), px(10.)),
-                    blur_radius: px(30.),
-                    spread_radius: px(1.),
-                    inset: false,
-                }])
                 .child(self.render_work_chips(subject, ready, cx))
                 .when(ready, |d| d.child(self.render_work_header(number, cx)))
                 .when(ready && !folded, |d| {
