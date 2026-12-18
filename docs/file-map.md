@@ -12,7 +12,6 @@ Four static passes covered the working tree: file inventory and byte-for-byte du
 | --- | --- |
 | 618 Rust files at review time | All had a path to a source, test, build or vendored entry point. Keep them. This includes conditional modules; a declaration does not prove runtime use. |
 | `docs/.DS_Store` | Finder metadata, not an app input. Removal candidate for repository hygiene, not a RAM saving. |
-| `crates/app/assets/bit/bit-{bolt,eye,gear,progress,refresh,task,tip,tip-down}.svg` | Registered in [assets.rs](../crates/app/src/shared/assets.rs), but no direct SVG path found in [Bit's view](../crates/app/src/features/bit/view.rs). Button IDs are not image paths. Check dynamic loading and every mascot state before retiring any of these. |
 | `icon.svg` and `icon-512.png` in `crates/server/web/` and `packaging/icons/` | Identical pairs with different consumers. Keep both while the phone client and desktop packaging use their own directories. |
 | Tests, licenses, workflows, examples and platform files | Not all are referenced by the desktop binary. Check test discovery, distribution and legal requirements separately. |
 
@@ -52,9 +51,6 @@ Four static passes covered the working tree: file inventory and byte-for-byte du
 | `README.md` | Introduce the app, its capabilities and installation paths. |
 | `SECURITY.md` | Direct vulnerability reports to the appropriate channel. |
 | `crates/app/Cargo.toml` | Configure the GPUI desktop binary and platform dependencies. |
-| `crates/app/assets/bit/bit-body*.svg` | Draw the mascot body for the indicated activity state. |
-| `crates/app/assets/bit/bit-eyes*.svg` | Tint the mascot expression independently of the body. |
-| `crates/app/assets/bit/*.svg` | Bundled Bit decoration; verify use before removal as noted above. |
 | `crates/app/assets/brand/builderbot-*.svg` | Render the sidebar lockup and the brand sheet's light and dark lockups and marks. |
 | `crates/app/assets/brand/GeistMono.ttf` | Render code, paths and numeric metadata using the supplied Latin subset. |
 | `crates/app/assets/brand/PlusJakartaSans.ttf` | Provide the offline Latin fallback when Cal Sans UI is absent. |

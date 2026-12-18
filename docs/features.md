@@ -196,7 +196,7 @@ The card reads again when a turn ends, and every 30 seconds while a check is sti
 
 ### Cursor Agent — Cursor's own agent in a tab, with your Cursor sign-in and models
 
-A tab that runs [Cursor Agent](https://cursor.com/cli) the way Zed does, over the Agent Client Protocol (ACP). Open it from a workspace's **+** menu (**New Cursor Agent**) or ⌘K → Cursor Agent; it works in that folder. It is Cursor's agent, not Gentle Shell's engine: it uses Cursor's models, your Cursor plan and its own tools, and Gentle Shell's tab features (fork, review, the todo board, plan usage, Bit) don't apply to it.
+A tab that runs [Cursor Agent](https://cursor.com/cli) the way Zed does, over the Agent Client Protocol (ACP). Open it from a workspace's **+** menu (**New Cursor Agent**) or ⌘K → Cursor Agent; it works in that folder. It is Cursor's agent, not Gentle Shell's engine: it uses Cursor's models, your Cursor plan and its own tools, and Gentle Shell's tab features (fork, review, the todo board, plan usage) don't apply to it.
 
 - **Conversation.** Type in the box and press Enter. Its answer streams in as Markdown, its reasoning in a quiet line, and each tool call as a card with its status, kind, output and the files it edits (`+added -removed`). A plan it reports shows as a list that updates in place. **Stop** (the square in the header) cancels the turn; **New session** (the arrow) starts over.
 - **Permissions.** When it wants to run something it asks first: a card names the tool call and offers the agent's own choices (Allow, Allow always, Reject…). **Dismiss** cancels the turn.

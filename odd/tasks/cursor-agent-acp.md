@@ -22,7 +22,7 @@ User requests, verbatim:
 - **S5** Model and mode pickers from the `configOptions` (`mode`, `model`) `session/new` returns, switched with `session/set_config_option { sessionId, configId, value }` (`session/set_model` was removed from ACP).
 - **S6** Sign-in ("ok como seguimis visualmente aparece iniciar sesion o algo ?"): signed in, no sign-in screen; not signed in, the tab shows a "Sign in to Cursor" card whose button runs `cursor-agent login` in the integrated terminal, then retries.
 - **S7** Providers screen (".... no veo que aparece"): a new "External agents" section at the end lists Cursor with `signed in` or a Sign in button. Cursor's credentials are its own and never go to `auth.json`.
-- **S8** Pi-only features (fork, review, todo board, plan usage, Bit) do not show in an ACP tab.
+- **S8** Pi-only features (fork, review, todo board, plan usage) do not show in an ACP tab.
 - **S9** No regression: Pi tabs keep working; the existing suites pass.
 - **S10** Without `cursor-agent` installed, the tab says how to install it.
 

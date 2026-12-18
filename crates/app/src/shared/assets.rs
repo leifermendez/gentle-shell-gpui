@@ -345,9 +345,6 @@ provider_icons! {
     Ling => "ling-color", true;
 }
 
-/// Bit's art (`assets/bit`): the mascot's body, one per state, drawn as a
-/// picture in its own colors, and its eyes, single-color shapes the view tints
-/// with the theme's ink (`features::bit`).
 macro_rules! svg_files {
     ($name:ident, $dir:literal, $($file:literal),* $(,)?) => {
         const $name: &[(&str, &[u8])] = &[$((
@@ -356,27 +353,6 @@ macro_rules! svg_files {
         ),)*];
     };
 }
-
-svg_files!(
-    BIT_FILES,
-    "bit",
-    "bit-body",
-    "bit-body-failed",
-    "bit-body-idle",
-    "bit-body-waiting",
-    "bit-bolt",
-    "bit-eye",
-    "bit-eyes",
-    "bit-eyes-closed",
-    "bit-eyes-up",
-    "bit-eyes-x",
-    "bit-gear",
-    "bit-progress",
-    "bit-refresh",
-    "bit-task",
-    "bit-tip",
-    "bit-tip-down",
-);
 
 macro_rules! factory_icons {
     ($($file:literal),* $(,)?) => {
@@ -431,7 +407,6 @@ impl AssetSource for AppAssets {
         }
         if let Some((_, bytes)) = PROVIDER_FILES
             .iter()
-            .chain(BIT_FILES)
             .chain(BRAND_FILES)
             .chain(FACTORY_FILES)
             .find(|(file, _)| *file == path)
@@ -448,7 +423,6 @@ impl AssetSource for AppAssets {
         paths.extend(
             PROVIDER_FILES
                 .iter()
-                .chain(BIT_FILES)
                 .chain(BRAND_FILES)
                 .chain(FACTORY_FILES)
                 .filter(|(file, _)| file.starts_with(path))
