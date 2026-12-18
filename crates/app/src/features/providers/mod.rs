@@ -4,6 +4,7 @@
 //! machine, with its own helper and credentials (`remote::open_login`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gentle_core::backend::Backend;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -34,6 +35,7 @@ pub enum ProvidersEvent {
 
 /// The other machine whose credentials the screen is about: a tab follows
 /// one of its sessions.
+#[derive(Clone)]
 pub(crate) struct OnMachine {
     /// Its key fingerprint.
     pub fingerprint: String,
@@ -61,7 +63,11 @@ pub struct ProvidersView {
     pending_logout: Option<ProviderInfo>,
     helper: Option<login::Helper>,
     error: Option<String>,
-    providers: Vec<ProviderInfo>,
+    providers: Arc<[ProviderInfo]>,
+    /// Only a pending catalogue request owns a deadline, never an OAuth flow.
+    loading: Option<Task<()>>,
+    local_cwd: Option<PathBuf>,
+    local_home: Option<PathBuf>,
     filter: Entity<InputState>,
     /// The custom-provider form: any OpenAI-compatible endpoint.
     custom: Option<custom::Custom>,
@@ -230,7 +236,10 @@ impl ProvidersView {
             pending_logout: None,
             helper: None,
             error: None,
-            providers: Vec::new(),
+            providers: Arc::default(),
+            loading: None,
+            local_cwd: None,
+            local_home: None,
             filter,
             custom: None,
             name,

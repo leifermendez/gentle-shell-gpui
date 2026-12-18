@@ -4,6 +4,8 @@
 //! a flow.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gentle_core::list_nav;
 use gentle_core::login_options::default_option;
@@ -37,16 +39,95 @@ impl Helper {
 
 type Started = anyhow::Result<(Helper, async_channel::Receiver<LoginMessage>)>;
 
+const LIST_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// One read-only snapshot for quick reopen. Never cache a process, a prompt,
+/// a secret, or another machine's provider list.
+struct LocalCatalog {
+    cwd: PathBuf,
+    home: PathBuf,
+    at: Instant,
+    rows: Arc<[ProviderInfo]>,
+}
+
+impl Global for LocalCatalog {}
+
 impl ProvidersView {
+    fn wait_for_list(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        self.loading = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LIST_TIMEOUT).await;
+            let _ = this.update(cx, |this, cx| {
+                // Cancel the old listener before allowing another attempt.
+                this._io = Task::ready(());
+                this.load_failed(language::text(cx, "providers.error.timeout"), cx);
+            });
+        }));
+    }
+
+    fn load_failed(&mut self, message: String, cx: &mut Context<Self>) {
+        self.loading = None;
+        self.helper = None;
+        self.error = Some(message);
+        cx.notify();
+    }
+
+    pub(super) fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading.is_some() {
+            return;
+        }
+        self._io = Task::ready(());
+        self.helper = None;
+        self.providers = Arc::default();
+        self.flow = None;
+        self.clear_inputs(window, cx);
+        self.pending_logout = None;
+        self.custom_key = None;
+        self.error = None;
+        if let Some((machine, _)) = &self.machine {
+            self.start_on_machine(machine.clone(), window, cx);
+        } else if let Some(cwd) = &self.local_cwd {
+            self.start(cwd.clone(), window, cx);
+        }
+        cx.notify();
+    }
+
+    fn preview(&mut self, home: PathBuf, cx: &mut Context<Self>) {
+        self.providers = cx
+            .try_global::<LocalCatalog>()
+            .filter(|last| {
+                self.local_cwd.as_ref() == Some(&last.cwd)
+                    && home == last.home
+                    && last.at.elapsed() < Duration::from_secs(60)
+            })
+            .map(|last| last.rows.clone())
+            .unwrap_or_default();
+        self.local_home = Some(home);
+        if !self.providers.is_empty() {
+            cx.notify();
+        }
+    }
+
     /// Resolving the launcher can wait on the login-shell PATH probe, and
     /// spawning starts Node: both run on the background executor.
     pub(super) fn start(&mut self, cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.local_cwd = Some(cwd.clone());
+        self.wait_for_list(cx);
         self._io = cx.spawn_in(window, async move |this, cx| {
+            let homes = cx
+                .background_executor()
+                .spawn(async { pi_rpc::resolve_homes() })
+                .await;
+            if this
+                .update(cx, |this, cx| this.preview(homes.agent.clone(), cx))
+                .is_err()
+            {
+                return;
+            }
             let started = cx
                 .background_executor()
                 .spawn(async move {
-                    pi_rpc::resolve_backend(&cwd)
-                        .and_then(|spec| LoginHelper::spawn(&spec, &pi_rpc::resolve_homes()))
+                    pi_rpc::resolve_backend(&cwd).and_then(|spec| LoginHelper::spawn(&spec, &homes))
                 })
                 .await
                 .map(|(helper, rx)| (Helper::Here(helper), rx));
@@ -76,6 +157,7 @@ impl ProvidersView {
         };
         let unoffered = language::text(cx, "providers.machine.unoffered").replace("{}", &name);
         let silent = language::text(cx, "providers.machine.silent").replace("{}", &name);
+        self.wait_for_list(cx);
         self._io = cx.spawn_in(window, async move |this, cx| {
             let started = remote::open_login(target, unoffered, silent, cx)
                 .await
@@ -88,25 +170,28 @@ impl ProvidersView {
     /// providers and apply what it says until it ends or the screen goes.
     async fn listen(started: Started, this: WeakEntity<Self>, cx: &mut AsyncWindowContext) {
         let rx = this.update(cx, |this, cx| {
-            cx.notify();
-            match started {
+            match started.and_then(|(helper, rx)| {
+                helper.request(&LoginRequest::List)?;
+                Ok((helper, rx))
+            }) {
                 Ok((helper, rx)) => {
-                    let _ = helper.request(&LoginRequest::List);
                     this.helper = Some(helper);
                     Some(rx)
                 }
                 Err(error) => {
-                    this.error = Some(format!("{error:#}"));
+                    this.load_failed(format!("{error:#}"), cx);
                     None
                 }
             }
         });
         let Ok(Some(rx)) = rx else { return };
-        while let Ok(message) = rx.recv().await {
-            if this
-                .update_in(cx, |this, window, cx| this.handle(message, window, cx))
-                .is_err()
-            {
+        loop {
+            let message = rx.recv().await.unwrap_or(LoginMessage::Exited);
+            let keep = this.update_in(cx, |this, window, cx| {
+                this.handle(message, window, cx);
+                this.helper.is_some()
+            });
+            if !matches!(keep, Ok(true)) {
                 break;
             }
         }
@@ -124,7 +209,18 @@ impl ProvidersView {
         }
         match message {
             LoginMessage::Ready => {}
-            LoginMessage::Providers(list) => self.providers = list,
+            LoginMessage::Providers(list) => {
+                self.loading = None;
+                self.providers = list.into();
+                if let (Some(cwd), Some(home)) = (&self.local_cwd, &self.local_home) {
+                    cx.set_global(LocalCatalog {
+                        cwd: cwd.clone(),
+                        home: home.clone(),
+                        at: Instant::now(),
+                        rows: self.providers.clone(),
+                    });
+                }
+            }
             LoginMessage::Prompt { id, prompt } => {
                 if self.answer_custom_key(id, &prompt) {
                     cx.notify();
@@ -174,8 +270,14 @@ impl ProvidersView {
                     flow.finished = Some(Ok(()));
                     flow.prompt = None;
                 }
+                if self.machine.is_none() && cx.has_global::<LocalCatalog>() {
+                    cx.remove_global::<LocalCatalog>();
+                }
                 if let Some(helper) = &self.helper {
-                    let _ = helper.request(&LoginRequest::List);
+                    match helper.request(&LoginRequest::List) {
+                        Ok(()) => self.wait_for_list(cx),
+                        Err(error) => self.load_failed(format!("{error:#}"), cx),
+                    }
                 }
                 // This computer's Claude sign-in, only when it changed here.
                 if self.machine.is_none() {
@@ -183,18 +285,17 @@ impl ProvidersView {
                 }
                 cx.emit(ProvidersEvent::Changed(self.machine_key()));
             }
-            LoginMessage::Error(message) => match &mut self.flow {
-                Some(flow) => {
+            LoginMessage::Error(message) if self.loading.is_some() => self.load_failed(message, cx),
+            LoginMessage::Error(message) => {
+                // A cancelled sign-in can report its rejection after the
+                // screen has already returned to a healthy provider list.
+                if let Some(flow) = &mut self.flow {
                     flow.finished = Some(Err(message));
                     flow.prompt = None;
                 }
-                None => self.error = Some(message),
-            },
+            }
             LoginMessage::Exited => {
-                self.helper = None;
-                if self.error.is_none() {
-                    self.error = Some(language::text(cx, "providers.error.helper_stopped"));
-                }
+                self.load_failed(language::text(cx, "providers.error.helper_stopped"), cx);
             }
         }
         cx.notify();
@@ -213,7 +314,7 @@ impl ProvidersView {
             oauth,
         };
         if let Err(error) = helper.request(&login) {
-            self.error = Some(format!("{error:#}"));
+            self.load_failed(format!("{error:#}"), cx);
             return;
         }
         self.flow = Some(Flow {
@@ -347,5 +448,65 @@ impl ProvidersView {
         }
         self.flow = None;
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, LoginMessage, ProviderInfo, ProvidersView};
+    use crate::features::providers::Mode;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn empty_reply_stops_loading_and_does_not_time_out(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = ProvidersView::blank(Mode::Manage, window, cx);
+            view.wait_for_list(cx);
+            view
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("providers-loading").is_some());
+        view.update_in(cx, |view, window, cx| {
+            view.handle(LoginMessage::Providers(Vec::new()), window, cx);
+        });
+        cx.executor().advance_clock(Duration::from_secs(30));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("providers-loading").is_none());
+        assert!(cx.debug_bounds("providers-retry").is_some());
+        view.read_with(cx, |view, _| assert!(view.error.is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn preview_is_local_to_one_workspace_and_home_until_credentials_change(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let (view, cx) =
+            cx.add_window_view(|window, cx| ProvidersView::blank(Mode::Login, window, cx));
+        view.update_in(cx, |view, window, cx| {
+            view.local_cwd = Some("project".into());
+            view.preview("home".into(), cx);
+            let row = ProviderInfo {
+                id: "sample".into(),
+                name: "Sample".into(),
+                configured: true,
+                source: Some("stored".into()),
+                oauth: None,
+                api_key: None,
+            };
+            view.handle(LoginMessage::Providers(vec![row]), window, cx);
+            view.preview("another-home".into(), cx);
+            assert!(view.providers.is_empty());
+            view.local_cwd = Some("other".into());
+            view.preview("home".into(), cx);
+            assert!(view.providers.is_empty());
+            view.local_cwd = Some("project".into());
+            view.preview("home".into(), cx);
+            assert_eq!(view.providers[0].id, "sample");
+            view.handle(LoginMessage::Done, window, cx);
+            view.preview("home".into(), cx);
+            assert!(view.providers.is_empty());
+        });
     }
 }

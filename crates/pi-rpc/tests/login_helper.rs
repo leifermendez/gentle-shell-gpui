@@ -341,6 +341,44 @@ fn today() -> Vec<String> {
     vec!["anthropic".to_string()]
 }
 
+#[test]
+fn listing_uses_only_the_model_modules_and_defers_device_settings_to_login() {
+    let Some(scratch) = Scratch::new("lean-list") else {
+        return;
+    };
+    let pi = write_pi(&scratch, None);
+    scratch.file("pi/dist/index.js", "throw new Error('full import');");
+    scratch.file("pi/dist/core/model-runtime.js", FAKE_PI);
+    scratch.file(
+        "pi/dist/config.js",
+        "export const getAgentDir = () => process.env.PI_CODING_AGENT_DIR;",
+    );
+    scratch.file(
+        "pi/dist/core/settings-manager.js",
+        "export const SettingsManager = { create() { throw new Error('unneeded settings'); } };",
+    );
+    let mut helper = Helper::spawn(&scratch, &pi, None);
+    // Desktop can queue the request before Node is ready to read stdin.
+    helper.send(json!({"type":"list"}));
+    helper.ready();
+    let response = helper.record("providers");
+    assert_eq!(ids(response["providers"].as_array().unwrap()), today());
+}
+
+#[test]
+fn incomplete_model_exports_fall_back_to_the_public_entry_point() {
+    let Some(scratch) = Scratch::new("partial-exports") else {
+        return;
+    };
+    let pi = write_pi(&scratch, None);
+    for module in ["config", "core/model-runtime", "core/settings-manager"] {
+        scratch.file(&format!("pi/dist/{module}.js"), "export {};");
+    }
+    let mut helper = Helper::spawn(&scratch, &pi, None);
+    helper.ready();
+    assert_eq!(ids(&helper.providers()), today());
+}
+
 // ---------------------------------------------------------------------------
 // A Shell that publishes the providers: NaN is offered
 // ---------------------------------------------------------------------------

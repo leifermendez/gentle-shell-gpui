@@ -65,6 +65,14 @@ pub(super) fn notice(icon: IconName, color: Hsla, text: String) -> Div {
 }
 
 impl ProvidersView {
+    fn retry_button(cx: &mut Context<Self>) -> impl IntoElement {
+        ActionButton::new("providers-retry")
+            .debug_selector(|| "providers-retry".into())
+            .small()
+            .label(language::text(cx, "providers.retry"))
+            .on_click(cx.listener(|this, _, window, cx| this.retry(window, cx)))
+    }
+
     /// The header's line: whose credentials these are.
     pub(crate) fn hint(&self, cx: &App) -> String {
         match (self.mode, &self.machine) {
@@ -92,7 +100,7 @@ impl Render for ProvidersView {
         let listing = self.flow.is_none()
             && self.custom.is_none()
             && self.pending_logout.is_none()
-            && !(self.error.is_some() && self.helper.is_none());
+            && self.error.is_none();
         let refused = self
             .machine
             .as_ref()
@@ -174,10 +182,12 @@ impl Render for ProvidersView {
                     )
                 })
                 .into_any_element()
-        } else if let Some(error) = &self.error
-            && self.helper.is_none()
-        {
-            notice(IconName::CircleAlert, ui::danger(), error.clone()).into_any_element()
+        } else if let Some(error) = &self.error {
+            v_flex()
+                .gap_3()
+                .child(notice(IconName::CircleAlert, ui::danger(), error.clone()))
+                .child(h_flex().child(Self::retry_button(cx)))
+                .into_any_element()
         } else if let Some(provider) = &self.pending_logout {
             v_flex()
                 .gap_3()
@@ -224,8 +234,9 @@ impl Render for ProvidersView {
             self.render_custom(cx)
         } else if let Some(flow) = &self.flow {
             self.render_flow(flow, cx).into_any_element()
-        } else if self.providers.is_empty() {
+        } else if self.providers.is_empty() && self.loading.is_some() {
             h_flex()
+                .debug_selector(|| "providers-loading".into())
                 .py_8()
                 .justify_center()
                 .gap_2()
@@ -234,10 +245,28 @@ impl Render for ProvidersView {
                 .child(Spinner::new().small().color(ui::accent()))
                 .child(language::text(cx, "providers.loading"))
                 .into_any_element()
+        } else if self.providers.is_empty() {
+            v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(ui::muted())
+                        .child(language::text(cx, "providers.empty.catalog")),
+                )
+                .child(h_flex().child(Self::retry_button(cx)))
+                .when(self.mode != Mode::Logout, |d| {
+                    d.child(self.render_custom_entry(cx))
+                })
+                .into_any_element()
         } else {
             self.render_list(cx).into_any_element()
         };
-        let flow_finished = self.flow.as_ref().map(|f| f.finished.is_some());
+        let flow_finished = self
+            .flow
+            .as_ref()
+            .filter(|_| self.error.is_none())
+            .map(|f| f.finished.is_some());
         let (backdrop, panel) = ui::workspace_screen(Some(640.));
         backdrop
             .occlude()
@@ -275,7 +304,16 @@ impl Render for ProvidersView {
                                     .truncate()
                                     .text_xs()
                                     .text_color(ui::muted())
-                                    .child(self.hint(cx)),
+                                    .child(
+                                        if listing
+                                            && self.loading.is_some()
+                                            && !self.providers.is_empty()
+                                        {
+                                            language::text(cx, "providers.refreshing")
+                                        } else {
+                                            self.hint(cx)
+                                        },
+                                    ),
                             )
                             .child(
                                 ActionButton::new("providers-close")

@@ -101,7 +101,7 @@ impl ProvidersView {
     }
 
     /// The way in: an endpoint of your own, with its base URL and API key.
-    fn render_custom_entry(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_custom_entry(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_1()
             .child(
@@ -161,6 +161,7 @@ impl ProvidersView {
                         .child(
                             ActionButton::new("provider-custom-add")
                                 .small()
+                                .disabled(self.loading.is_some())
                                 .icon(Icon::new(IconName::Plus))
                                 .label(language::text(cx, "providers.custom.add"))
                                 .on_click(
@@ -177,9 +178,6 @@ impl ProvidersView {
         index: usize,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let p = provider.clone();
-        let p2 = provider.clone();
-        let p3 = provider.clone();
         let status = provider
             .configured
             .then(|| match provider.source.as_deref() {
@@ -242,9 +240,11 @@ impl ProvidersView {
                     .flex_shrink_0()
                     .gap_1()
                     .when(self.mode != Mode::Logout && provider.oauth.is_some(), |d| {
+                        let p = provider.clone();
                         d.child(
                             ActionButton::new(SharedString::from(format!("oauth-{}", provider.id)))
                                 .small()
+                                .disabled(self.loading.is_some())
                                 .icon(Icon::new(IconName::LogIn))
                                 .label(language::text(cx, "providers.sign_in"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -256,16 +256,18 @@ impl ProvidersView {
                         self.mode != Mode::Logout
                             && provider.api_key.as_ref().is_some_and(|k| k.interactive),
                         |d| {
+                            let p = provider.clone();
                             d.child(
                                 ActionButton::new(SharedString::from(format!(
                                     "key-{}",
                                     provider.id
                                 )))
                                 .small()
+                                .disabled(self.loading.is_some())
                                 .icon(Icon::new(IconName::KeyRound))
                                 .label(language::text(cx, "providers.row.api_key"))
                                 .on_click(cx.listener(
-                                    move |this, _, window, cx| this.begin(&p2, false, window, cx),
+                                    move |this, _, window, cx| this.begin(&p, false, window, cx),
                                 )),
                             )
                         },
@@ -275,18 +277,20 @@ impl ProvidersView {
                             && provider.configured
                             && provider.source.as_deref() == Some("stored"),
                         |d| {
+                            let p = provider.clone();
                             d.child(
                                 ActionButton::new(SharedString::from(format!(
                                     "logout-{}",
                                     provider.id
                                 )))
                                 .small()
+                                .disabled(self.loading.is_some())
                                 .ghost()
                                 .icon(Icon::new(IconName::LogOut))
                                 .tooltip(language::text(cx, "providers.sign_out"))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
-                                        this.pending_logout = Some(p3.clone());
+                                        this.pending_logout = Some(p.clone());
                                         cx.notify();
                                     },
                                 )),

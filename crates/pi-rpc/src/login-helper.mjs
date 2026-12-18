@@ -8,7 +8,28 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const pkg = process.argv[2];
-const { ModelRuntime, SettingsManager, getAgentDir } = await import(pathToFileURL(join(pkg, "dist", "index.js")).href);
+const load = (path) => import(pathToFileURL(join(pkg, "dist", path)).href);
+
+// The barrel also loads Pi's terminal UI, extensions and tools. Prefer the
+// small entry points when present; older and bundled releases expose only
+// the public entry point. Never retry runtime creation against another home.
+async function loadPi() {
+	try {
+		const [{ ModelRuntime }, { getAgentDir }, { SettingsManager }] = await Promise.all([
+			load("core/model-runtime.js"),
+			load("config.js"),
+			load("core/settings-manager.js"),
+		]);
+		if (typeof ModelRuntime?.create === "function" && typeof getAgentDir === "function" &&
+			typeof SettingsManager?.create === "function") {
+			return { ModelRuntime, getAgentDir, SettingsManager };
+		}
+	} catch {
+		// Fall through to the public exports.
+	}
+	return load("index.js");
+}
+const { ModelRuntime, SettingsManager, getAgentDir } = await loadPi();
 
 const out = (record) => process.stdout.write(`${JSON.stringify(record)}\n`);
 const agentDir = getAgentDir();
@@ -18,7 +39,7 @@ const runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"
 const PROVIDERS_TIMEOUT_MS = 3_000;
 // Optional, and before `ready` so the first `list` already shows them.
 await registerNativeProviders(runtime, process.argv[3]);
-const settings = SettingsManager.create(process.cwd(), agentDir);
+let settings;
 const pending = new Map();
 let abort = new AbortController();
 let seq = 0;
@@ -118,7 +139,7 @@ async function login(provider, authType) {
 						);
 					}),
 			},
-			{ getDeviceId: () => settings.getOrCreateDeviceId() },
+			{ getDeviceId: () => (settings ??= SettingsManager.create(process.cwd(), agentDir)).getOrCreateDeviceId() },
 		);
 		out({ type: "done", provider });
 	} catch (error) {
