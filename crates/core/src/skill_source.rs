@@ -21,6 +21,9 @@ pub enum SkillScope {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SkillSource {
+    /// The local, versioned catalog supplied by BBC Shell.
+    BbcCommand,
+    BbcSkill,
     /// An installed package, by the spec it was installed from
     /// (`npm:pi-btw`, `git:github.com/owner/repo`).
     Package {
@@ -35,12 +38,45 @@ pub enum SkillSource {
     },
     /// Passed on the launch command line: the npm package whose files hold
     /// it when its path says so, else the folder holding it.
-    Launch { from: String },
+    Launch {
+        from: String,
+    },
     /// The backend does not say (older peers send no `sourceInfo`).
     Unknown,
 }
 
 impl SkillSource {
+    /// Require both Pi's extension provenance and the private install root;
+    /// a project skill with the same name must keep its own identity.
+    pub fn bundled(info: &Value, root: &Path, name: &str) -> Option<Self> {
+        if info["source"] != "extension:bbc-skills" || info["scope"] != "temporary" {
+            return None;
+        }
+        let relative = Path::new(info["path"].as_str()?).strip_prefix(root).ok()?;
+        let mut parts = relative.iter();
+        crate::version::stable_parts(parts.next()?.to_str()?)?;
+        for part in [
+            "node_modules",
+            "@bbcsoftwarefactory",
+            "cli",
+            "dist",
+            "bundle",
+        ] {
+            if parts.next()? != part {
+                return None;
+            }
+        }
+        let source = match parts.next()?.to_str()? {
+            "commands" => Self::BbcCommand,
+            "skills" => Self::BbcSkill,
+            _ => return None,
+        };
+        (parts.next()? == name.strip_prefix("skill:")?
+            && parts.next()? == "SKILL.md"
+            && parts.next().is_none())
+        .then_some(source)
+    }
+
     /// The source in a `get_commands` command's `sourceInfo`; `home` is the
     /// user's home folder, shown as `~`.
     pub fn from_info(info: &Value, home: Option<&Path>) -> Self {
@@ -112,6 +148,23 @@ mod tests {
 
     fn source(info: Value) -> SkillSource {
         SkillSource::from_info(&info, Some(Path::new("/home/ana")))
+    }
+
+    #[test]
+    fn a_project_or_a_different_catalog_cannot_claim_the_builtin_label() {
+        let root = Path::new("/private/bbc-skills");
+        let mut info = json!({
+            "source":"extension:bbc-skills", "scope":"temporary",
+            "path":"/private/bbc-skills/3.15.1/node_modules/@bbcsoftwarefactory/cli/dist/bundle/commands/daily/SKILL.md"
+        });
+        assert_eq!(
+            SkillSource::bundled(&info, root, "skill:daily"),
+            Some(SkillSource::BbcCommand)
+        );
+        assert!(SkillSource::bundled(&info, root, "skill:setup").is_none());
+        assert!(SkillSource::bundled(&info, Path::new("/other"), "skill:daily").is_none());
+        info["scope"] = json!("project");
+        assert!(SkillSource::bundled(&info, root, "skill:daily").is_none());
     }
 
     #[test]

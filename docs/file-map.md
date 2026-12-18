@@ -48,6 +48,10 @@ Four static passes covered the working tree: file inventory and byte-for-byte du
 | `CREDITS.md` | Supply contributor acknowledgements for About. |
 | `Cargo.lock` | Pin workspace dependency versions for reproducible builds. |
 | `Cargo.toml` | Define workspace membership, dependencies, patches and profiles. |
+| `crates/app/assets/bbc-skills/release.json` | Pin an offline BBC Skills release and the SHA-512 integrity of each npm archive. |
+| `crates/app/assets/bbc-skills/*.tgz` | Supply the original BBC CLI, CLI core and Tool Depot packages, including the command and skill catalog, without a network install. |
+| `crates/app/assets/bbc-skills/LICENSE` | Retain the upstream Apache 2.0 terms for the bundled packages. |
+| `crates/app/assets/bbc-skills/NOTICE` | Carry the upstream attribution with the private distribution. |
 | `README.md` | Introduce the app, its capabilities and installation paths. |
 | `SECURITY.md` | Direct vulnerability reports to the appropriate channel. |
 | `crates/app/Cargo.toml` | Configure the GPUI desktop binary and platform dependencies. |

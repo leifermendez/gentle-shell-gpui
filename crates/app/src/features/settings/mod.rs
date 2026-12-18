@@ -135,6 +135,7 @@ pub struct SettingsView {
     browsers: browser::Browsers,
     /// Engram's own update.
     engram: upgrade::EngramUpdate,
+    bbc_skills: upgrade::SkillsUpdate,
     brandkit_open: bool,
     /// Fonts: the open picker, its search and cursor.
     fonts: fonts::FontsUi,
@@ -301,6 +302,7 @@ impl SettingsView {
             devices: devices::Devices::default(),
             browsers: browser::Browsers::default(),
             engram: upgrade::EngramUpdate::default(),
+            bbc_skills: upgrade::SkillsUpdate::default(),
             brandkit_open: false,
             fonts: fonts::FontsUi::new(window, cx),
             keymap: keyboard::KeymapUi::new(window, cx),

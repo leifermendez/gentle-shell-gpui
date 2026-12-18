@@ -165,7 +165,7 @@ pub struct SlashCommand {
     pub terminal: bool,
     /// The backend or native catalog identifies this command as unavailable.
     pub pending: bool,
-    /// Where a skill comes from (`skill:` rows); `None` for anything else.
+    /// Where a skill comes from, including a built-in displayed by its short name.
     pub source: Option<SkillSource>,
 }
 
@@ -183,6 +183,7 @@ pub fn menu(
     pi: &[SlashCommand],
     extensions: &[SlashCommand],
     backend: &[(String, String)],
+    sources: &std::collections::HashMap<String, SkillSource>,
 ) -> Vec<SlashCommand> {
     let mut seen = std::collections::HashSet::new();
     let mut rows = Vec::new();
@@ -238,7 +239,47 @@ pub fn menu(
     for command in extensions {
         push(command.clone());
     }
+    // Use the same aliases in the palette, composer and on the wire. An existing
+    // command always wins; the skill remains reachable as `/skill:name`.
+    for row in rows.iter_mut().filter(|r| r.name.starts_with("skill:")) {
+        row.source = Some(
+            sources
+                .get(&row.name)
+                .cloned()
+                .unwrap_or(SkillSource::Unknown),
+        );
+        if row.source == Some(SkillSource::BbcCommand)
+            && let Some(short) = row.name.strip_prefix("skill:")
+            && !seen.contains(short)
+            && !hidden(short)
+            && route(short).is_none()
+        {
+            row.name.drain(.."skill:".len());
+        }
+    }
     rows
+}
+
+/// Pi expands the original skill, including its reference directory, only
+/// when the person actually invokes it. Never execute its arguments as shell.
+pub fn bundled_prompt(text: &str, rows: &[SlashCommand]) -> Option<String> {
+    let command = text.strip_prefix('/')?;
+    let name = command.split_whitespace().next()?;
+    if !command.starts_with(name)
+        || name.starts_with("skill:")
+        || !rows
+            .iter()
+            .any(|r| r.name == name && r.source == Some(SkillSource::BbcCommand) && !r.is_soon())
+    {
+        return None;
+    }
+    let args = command[name.len()..].trim_start();
+    let mut prompt = format!("/skill:{name}");
+    if !args.is_empty() {
+        prompt.push(' ');
+        prompt.push_str(args);
+    }
+    Some(prompt)
 }
 
 /// What submitting a Pi built-in the feed lists does in the app, once the
@@ -277,6 +318,36 @@ mod tests {
     }
 
     #[test]
+    fn built_in_aliases_expand_only_when_the_live_registry_has_no_conflict() {
+        let skills = [
+            ("skill:daily".into(), SkillSource::BbcCommand),
+            ("skill:setup".into(), SkillSource::BbcCommand),
+            ("skill:custom".into(), SkillSource::BbcSkill),
+        ]
+        .into();
+        let backend = ["setup", "skill:daily", "skill:setup", "skill:custom"]
+            .map(|name| (name.to_owned(), String::new()));
+        let rows = menu(&[], &[], &[], &backend, &skills);
+        assert!(rows.iter().any(|row| row.name == "daily"));
+        assert!(rows.iter().any(|row| row.name == "skill:setup"));
+        assert!(rows.iter().any(|row| row.name == "skill:custom"));
+        assert_eq!(
+            bundled_prompt("/daily\n--dry-run \"two words\"", &rows).as_deref(),
+            Some("/skill:daily --dry-run \"two words\"")
+        );
+        for text in [
+            "/setup",
+            "/daily-x",
+            "text /daily",
+            "/skill:daily",
+            "/custom",
+        ] {
+            assert!(bundled_prompt(text, &rows).is_none());
+        }
+        assert!(bundled_prompt("/daily", &[]).is_none());
+    }
+
+    #[test]
     fn the_menu_puts_the_apps_built_ins_first_and_wins_by_name() {
         let app = [("compact", "app compact"), ("copy", "app copy")];
         let feed = [pi("new", false), pi("compact", true), pi("model", true)];
@@ -284,7 +355,7 @@ mod tests {
             ("gentle:doctor".to_string(), "Doctor".to_string()),
             ("tree".to_string(), "pending".to_string()),
         ];
-        let menu = menu(&app, &feed, &[], &backend);
+        let menu = menu(&app, &feed, &[], &backend, &Default::default());
         let rows: Vec<(&str, &str, bool)> = menu
             .iter()
             .filter(|command| !soon(&command.name))
@@ -305,7 +376,7 @@ mod tests {
     #[test]
     fn without_the_feed_the_menu_is_the_apps_then_the_backends() {
         let backend = vec![("skill:x".to_string(), "X".to_string())];
-        let names: Vec<String> = menu(&[("copy", "c")], &[], &[], &backend)
+        let names: Vec<String> = menu(&[("copy", "c")], &[], &[], &backend, &Default::default())
             .into_iter()
             .map(|c| c.name)
             .collect();
@@ -321,6 +392,7 @@ mod tests {
             &[pi("tree", true)],
             &[],
             &[("tree".into(), "duplicate".into())],
+            &Default::default(),
         );
         assert_eq!(rows.iter().filter(|row| row.name == "tree").count(), 1);
         for (name, _) in SOON {
@@ -377,7 +449,13 @@ mod tests {
             source: None,
         });
         let backend = vec![("future:terminal".into(), "Registered".into())];
-        let rows = menu(&[], &[pi("future-builtin", false)], &extensions, &backend);
+        let rows = menu(
+            &[],
+            &[pi("future-builtin", false)],
+            &extensions,
+            &backend,
+            &Default::default(),
+        );
         let pending = |name: &str| rows.iter().find(|row| row.name == name).unwrap().is_soon();
         assert!(pending("gentle:future-terminal"));
         assert!(pending("future-builtin"));
@@ -407,7 +485,7 @@ mod tests {
             ("gentle:panel".into(), "Panel".into()),
         ];
         assert!(
-            menu(&[], &[], &[], &excluded)
+            menu(&[], &[], &[], &excluded, &Default::default())
                 .iter()
                 .all(|row| !hidden(&row.name))
         );

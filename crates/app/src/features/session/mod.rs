@@ -370,6 +370,9 @@ pub fn skill_source_text(source: &SkillSource, cx: &App) -> String {
         format!("{place} · {}", language::text(cx, key))
     };
     match source {
+        SkillSource::BbcCommand | SkillSource::BbcSkill => {
+            language::text(cx, "session.skill_source.bbc")
+        }
         SkillSource::Package { spec, scope } => scoped(spec, scope),
         SkillSource::Folder { dir, scope } => scoped(dir, scope),
         SkillSource::Launch { from } => format!(
@@ -933,22 +936,13 @@ impl SessionView {
     /// runs, then the session's Pi and extension commands. Unsupported user
     /// commands remain visible as SOON; internal channels are excluded.
     pub fn commands(&self) -> Vec<gentle_core::commands::SlashCommand> {
-        let mut rows = gentle_core::commands::menu(
+        gentle_core::commands::menu(
             builtins::BUILTINS,
             &self.desktop.sections().pi_commands(),
             &self.desktop.sections().extension_commands(),
             &self.commands,
-        );
-        // Every skill row says where it comes from, or that Pi did not say.
-        for row in rows.iter_mut().filter(|row| row.name.starts_with("skill:")) {
-            row.source = Some(
-                self.skill_sources
-                    .get(&row.name)
-                    .cloned()
-                    .unwrap_or(SkillSource::Unknown),
-            );
-        }
-        rows
+            &self.skill_sources,
+        )
     }
 
     /// The same availability policy used by the menus and direct submission.

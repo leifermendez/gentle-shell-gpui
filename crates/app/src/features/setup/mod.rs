@@ -7,6 +7,7 @@
 //! (`node/`, `npm-global/`, `bin/`); `apply_toolchain_path` puts them first
 //! on pi-rpc's search PATH, so sessions find them on every launch.
 
+pub mod bbc_skills;
 pub mod devices;
 mod extras;
 mod fetch;
@@ -592,22 +593,23 @@ fn managed_dirs() -> Vec<PathBuf> {
         return Vec::new();
     };
     let windows = cfg!(windows);
-    [
-        prefix_bin(&toolchain.join("node"), windows),
-        prefix_bin(&toolchain.join("npm-global"), windows),
-        toolchain.join("bin"),
-        maestro::toolchain_bin(&toolchain),
-        maestro::toolchain_java_bin(&toolchain),
-        // gentle-stream, so `/gentle:music` in a terminal tab finds it too.
-        toolchain.join("music").join("bin"),
-    ]
-    .into_iter()
-    // The Android SDK's tools, so agents can start emulators and use adb.
-    .chain(crate::features::devices::android_tool_dirs())
-    // agent-device, once "Agents can use devices" installed it.
-    .chain(devices::agent_bin_dir())
-    .filter(|dir| dir.is_dir())
-    .collect()
+    bbc_skills::bin_dir(&toolchain)
+        .into_iter()
+        .chain([
+            prefix_bin(&toolchain.join("node"), windows),
+            prefix_bin(&toolchain.join("npm-global"), windows),
+            toolchain.join("bin"),
+            maestro::toolchain_bin(&toolchain),
+            maestro::toolchain_java_bin(&toolchain),
+            // gentle-stream, so `/gentle:music` in a terminal tab finds it too.
+            toolchain.join("music").join("bin"),
+        ])
+        // The Android SDK's tools, so agents can start emulators and use adb.
+        .chain(crate::features::devices::android_tool_dirs())
+        // agent-device, once "Agents can use devices" installed it.
+        .chain(devices::agent_bin_dir())
+        .filter(|dir| dir.is_dir())
+        .collect()
 }
 
 /// Put the app's toolchain folders first on pi-rpc's search PATH (and, on

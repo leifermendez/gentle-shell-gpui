@@ -870,14 +870,20 @@ impl SessionView {
                     .collect();
                 // Where each skill comes from, for both menus.
                 let home = dirs::home_dir();
+                let catalog = crate::features::setup::bbc_skills::root();
                 this.skill_sources = data["commands"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter(|c| c["source"] == "skill")
                     .filter_map(|c| {
-                        let source = SkillSource::from_info(&c["sourceInfo"], home.as_deref());
-                        Some((c["name"].as_str()?.to_string(), source))
+                        let name = c["name"].as_str()?;
+                        let info = &c["sourceInfo"];
+                        let source = catalog
+                            .as_deref()
+                            .and_then(|root| SkillSource::bundled(info, root, name))
+                            .unwrap_or_else(|| SkillSource::from_info(info, home.as_deref()));
+                        Some((name.to_string(), source))
                     })
                     .collect();
                 // The window shows which skills an agent has (Architecture docs).
@@ -1521,6 +1527,13 @@ impl SessionView {
         steer: bool,
         cx: &mut Context<Self>,
     ) {
+        let text = if builtins::split_command(&text).is_some_and(|(name, _)| {
+            self.skill_sources.get(&format!("skill:{name}")) == Some(&SkillSource::BbcCommand)
+        }) {
+            gentle_core::commands::bundled_prompt(&text, &self.commands()).unwrap_or(text)
+        } else {
+            text
+        };
         let command = attachments::prompt_command(&text, &images, steer);
         for image in &images {
             self.image_cache.insert(image);

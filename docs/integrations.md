@@ -403,6 +403,16 @@ The app-level live check `live_review_changes_and_external_config` (`session/sta
 
 The window's model picker sends `set_model` and `set_thinking_level` with `SessionView::send_command(Value)`, which reports errors in the conversation and re-reads the model, the thinking level and the stats. It doesn't reload the conversation: a command that changes more than the model needs its own refresh.
 
+### BBC Skills (local agents)
+
+The desktop app owns `<app data>/toolchain/bbc-skills/<version>` and the `current` marker. On first launch it expands the bundled CLI, CLI core and Tool Depot there, offline. It does not install packages globally, run npm lifecycle scripts, edit Pi settings or copy skills into a project. Managed child processes get that release's `bbc` and `bbc-tool-depot` launchers on their PATH. In the private copy, Markdown instructions that would fetch the unversioned CLI through `npx` use `bbc` instead.
+
+The `bbc-skills.ts` extension adds the two catalog directories via Pi's `resources_discover` on Node 22.18 or later. It does not start a workflow or install hooks. Without a local catalog it contributes nothing. Only entries Pi reports from that extension and private directory receive the built-in badge. `commands/` entries use short names such as `/daily` and `/ticket` unless already taken; the app sends `/skill:daily` and its arguments to Pi. `skills/` entries keep `/skill:name`. The desktop does not provision remote hosts.
+
+**Settings → Updates → Built-in tools → BBC Skills** checks the public npm registry only on request. Installing the offered stable release downloads all three packages at that version, checks their SHA-512 digests against registry metadata and validates the staged catalog before switching `current`. Open a new local agent to use it. Existing releases stay available to running agents. A restart retains newer complete releases.
+
+To refresh the offline baseline, review the upstream release, update `crates/app/assets/bbc-skills/release.json` with its version and npm integrity values, then run `python scripts/bundle-bbc-skills.py` with npm and GitHub CLI available. Commit the three verified archives, lock and upstream license notices together.
+
 ### Events the app handles
 
 `gentle_core::transcript::Transcript::apply` builds the conversation (`agent_start`, `agent_settled`, `message_start`, `message_update` with its `assistantMessageEvent` `text_*`/`thinking_*`/`toolcall_start`, `message_end`, `tool_execution_start`/`_update`/`_end`, `compaction_start`/`_end`). On top of that, `events.rs` `handle_event` reacts to:

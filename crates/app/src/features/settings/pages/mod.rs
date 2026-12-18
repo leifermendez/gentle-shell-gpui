@@ -18,6 +18,7 @@ use super::{SettingsView, models, navigation::SettingsPage, snapshot::Snapshot};
 use crate::shared::{language, ui};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 impl SettingsView {
@@ -82,9 +83,13 @@ impl SettingsView {
             SettingsPage::Extensions => snapshot.map(|s| page_.child(self.packages_section(s, cx))),
             SettingsPage::UpdatesNews => Some(page_.child(self.changelog_section(cx))),
             SettingsPage::UpdatesApp => Some(page_.child(super::app::app_section(cx))),
-            SettingsPage::UpdatesTools => {
-                snapshot.map(|s| page_.child(updates::backend_updates_section(self, s, cx)))
-            }
+            SettingsPage::UpdatesTools => Some(
+                page_
+                    .child(self.skills_update_section(cx))
+                    .when_some(snapshot, |page, s| {
+                        page.child(updates::backend_updates_section(self, s, cx))
+                    }),
+            ),
             SettingsPage::AboutApp => Some(page_.child(about::about_section(cx))),
             SettingsPage::AboutCredits => Some(page_.child(about::credits_section(cx))),
             SettingsPage::AboutThirdParty => Some(page_.child(about::third_party_section(cx))),

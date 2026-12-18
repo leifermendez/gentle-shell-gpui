@@ -5586,6 +5586,29 @@ fn a_command_typed_in_full_still_opens_on_enter(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&tab.view, cx), "");
 }
 
+#[gpui::test]
+fn bundled_command_completes_short_and_sends_the_native_skill(cx: &mut TestAppContext) {
+    let (tab, cx) = slash_tab(&["skill:daily"], cx);
+    tab.view.update(cx, |view, _| {
+        view.skill_sources.insert(
+            "skill:daily".into(),
+            gentle_core::skill_source::SkillSource::BbcCommand,
+        );
+    });
+    type_in_composer(&tab.view, cx, "/dail");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(composer_text(&tab.view, cx), "/daily ");
+    assert_eq!(sent_prompts(&tab.view, cx), 0);
+    tab.view.update(cx, |view, cx| {
+        view.send_prompt("/daily my project".into(), cx);
+        assert_eq!(
+            view.live.pending.as_ref().unwrap().text,
+            "/skill:daily my project"
+        );
+    });
+}
+
 /// S3: picking a skill leaves its own `/skill:name` in the prompt as one
 /// inline reference marked for the composer, the caret after it for the
 /// instructions; nothing opens and nothing is sent.

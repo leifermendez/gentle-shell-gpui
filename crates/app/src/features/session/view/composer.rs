@@ -616,27 +616,47 @@ impl SessionView {
         const NAMES: [&str; 3] = ["pickup", "daily", "retry"];
         // Avoid merging the whole slash menu (including every skill) on
         // streamed updates for sessions without these extensions.
-        if !self
+        let bundled_daily = self.skill_sources.get("skill:daily")
+            == Some(&gentle_core::skill_source::SkillSource::BbcCommand);
+        let has_shortcuts = self
             .commands
             .iter()
             .any(|(name, _)| NAMES.contains(&name.as_str()))
-            && !self
+            || self
                 .desktop
                 .sections()
                 .extension_commands()
                 .iter()
-                .any(|c| NAMES.contains(&c.name.as_str()))
-        {
+                .any(|c| NAMES.contains(&c.name.as_str()));
+        if !has_shortcuts && !bundled_daily {
             return Vec::new();
         }
         // Reserve both insets, attachment, action, context and usage, and
         // a usable model/effort group (including the intervening gaps).
         let rem = window.rem_size();
         let mut free = width - rems((22. + 30. + 112. + 110. + 180.) / 16.).to_pixels(rem);
-        let commands = self.commands();
+        // With only the default shortcut, borrow its description directly.
+        let commands = if has_shortcuts {
+            self.commands()
+        } else {
+            Vec::new()
+        };
         let mut buttons = Vec::new();
         for name in NAMES {
-            let Some(command) = commands.iter().find(|c| c.name == name && !c.is_soon()) else {
+            let description = if has_shortcuts {
+                commands
+                    .iter()
+                    .find(|c| c.name == name && !c.is_soon())
+                    .map(|c| &c.description)
+            } else if name == "daily" {
+                self.commands
+                    .iter()
+                    .find(|(n, _)| n == "skill:daily")
+                    .map(|(_, d)| d)
+            } else {
+                None
+            };
+            let Some(description) = description else {
                 continue;
             };
             let slash = format!("/{name}");
@@ -660,10 +680,10 @@ impl SessionView {
             if free < px(0.) {
                 break;
             }
-            let tip = if command.description.is_empty() {
+            let tip = if description.is_empty() {
                 slash.clone()
             } else {
-                format!("{slash} · {}", command.description)
+                format!("{slash} · {description}")
             };
             buttons.push(
                 Button::new(name)

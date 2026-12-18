@@ -681,6 +681,93 @@ impl SettingsView {
     }
 }
 
+/// BBC Skills checks and installs are separate user actions. Neither needs
+/// a live session or runs as a side effect of opening Configuration.
+#[derive(Default)]
+pub(super) struct SkillsUpdate {
+    offer: Option<String>,
+    result: Option<&'static str>,
+    job: Option<Task<()>>,
+}
+
+impl SettingsView {
+    pub(super) fn skills_update_section(&self, cx: &mut Context<Self>) -> Div {
+        use super::layout::{actions, row, section};
+        let state = &self.bbc_skills;
+        let current = crate::features::setup::bbc_skills::active_version()
+            .unwrap_or_else(|| language::text(cx, "settings.bbc.unavailable"));
+        let label = if let Some(version) = &state.offer {
+            format!(
+                "{} {version}",
+                language::text(cx, "settings.updates.update_now")
+            )
+        } else {
+            language::text(cx, "settings.updates.check")
+        };
+        section(IconName::Zap, language::text(cx, "settings.bbc.title"))
+            .child(row(current, language::text(cx, "settings.bbc.description")))
+            .child(
+                actions().mt_2().child(
+                    ActionButton::new("bbc-skills-update")
+                        .small()
+                        .secondary()
+                        .loading(state.job.is_some())
+                        .disabled(state.job.is_some())
+                        .label(label)
+                        .on_click(cx.listener(|this, _, _, cx| this.update_skills(cx))),
+                ),
+            )
+            .children(
+                state
+                    .result
+                    .map(|key| upgrade_wait_note(&language::text(cx, key))),
+            )
+    }
+
+    fn update_skills(&mut self, cx: &mut Context<Self>) {
+        use crate::features::setup::bbc_skills;
+        if self.bbc_skills.job.is_some() {
+            return;
+        }
+        let offer = self.bbc_skills.offer.clone();
+        self.bbc_skills.result = None;
+        self.bbc_skills.job = Some(cx.spawn(async move |this, cx| {
+            let installing = offer.is_some();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match offer {
+                        Some(version) => bbc_skills::update(&version).map(|()| None),
+                        None => bbc_skills::check(),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let state = &mut this.bbc_skills;
+                state.job = None;
+                match result {
+                    Ok(next) => {
+                        state.offer = next;
+                        state.result = if installing {
+                            Some("settings.bbc.updated")
+                        } else if state.offer.is_none() {
+                            Some("settings.bbc.current")
+                        } else {
+                            None
+                        };
+                    }
+                    Err(error) => {
+                        eprintln!("BBC Skills: {error}");
+                        state.result = Some("settings.bbc.failed");
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+}
+
 /// Engram's update: running, how it ended, a failed skip.
 pub(super) struct EngramUpdate {
     upgrading: bool,
