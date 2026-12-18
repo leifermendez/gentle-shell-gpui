@@ -100,6 +100,8 @@ pub(super) struct HeaderKey {
 
 /// Display data derived once per change of an item, not per frame.
 pub(super) enum Prepared {
+    /// Parse BBC details only for visible rows. A new progress event replaces the cache.
+    Factory(OnceCell<Option<Box<gentle_core::bbc::Card>>>),
     /// A tool or shell card's data, built when its row first shows.
     Card(OnceCell<Option<CardSpec>>),
     /// A custom message's line count.
@@ -391,6 +393,9 @@ impl TranscriptList {
                 self.step_tight.remove(&ix);
             }
             let prepared = match item {
+                item if gentle_core::bbc::document(item).is_some() => {
+                    Some(Prepared::Factory(OnceCell::new()))
+                }
                 Item::Tool { .. } | Item::Shell { .. } => Some(Prepared::Card(OnceCell::new())),
                 Item::Custom { text, .. } => Some(Prepared::Lines(line_count(text))),
                 Item::CommandOutput { notices, .. } => Some(Prepared::Lines(

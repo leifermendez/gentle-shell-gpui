@@ -507,6 +507,8 @@ impl SessionView {
             // A language chosen later: the composer and the two pickers keep
             // the prompt they were made with until they are given the new one.
             cx.observe_global_in::<language::InterfaceLanguage>(window, |this, window, cx| {
+                // Factory projections contain localized field labels.
+                this.transcript.touch_all();
                 this.refresh_placeholders(window, cx)
             }),
         ];

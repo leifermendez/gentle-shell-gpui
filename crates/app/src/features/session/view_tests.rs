@@ -2651,6 +2651,86 @@ struct SizedSession {
     width: f32,
 }
 
+fn factory_history(
+    view: &mut SessionView,
+    cx: &mut Context<SessionView>,
+    block: Value,
+    actions: Value,
+) {
+    view.transcript.load_messages(&[
+        json!({"role":"assistant","content":[{"type":"toolCall","id":"factory","name":"bbc_view","arguments":{}}]}),
+        json!({"role":"toolResult","toolCallId":"factory","content":[{"type":"text","text":"BBC daily"}],
+            "details":{"bbc":{"schema":"bbc.view/v1","command":"daily","locale":"en","title":"Daily",
+                "blocks":[block],"actions":actions}}}),
+    ]);
+    view.sync_view(cx);
+    cx.notify();
+}
+
+#[gpui::test]
+fn factory_choices_only_fill_an_empty_draft(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    view.update(cx, |view,cx| factory_history(view,cx,
+        json!({"type":"header","text":"Report","fallback":"Report"}),
+        json!([{"kind":"choice","id":"decision","label":"Next step?","command":"bbc sweep apply",
+            "options":[{"value":"a","label":"Plan"},{"value":"b","label":"Stop"}]}])));
+    assert!(drawn(cx, "bbc-card-1"));
+    click(cx, "bbc-pick-1-0-0");
+    let initial = composer_text(&view, cx);
+    assert!(
+        initial.contains("Plan") && initial.contains("Next step?") && !initial.contains("apply")
+    );
+    click(cx, "bbc-pick-1-0-1");
+    assert_eq!(composer_text(&view, cx), initial);
+    type_in_composer(&view, cx, "My own draft");
+    click(cx, "bbc-pick-1-0-0");
+    assert_eq!(composer_text(&view, cx), "My own draft");
+    assert_eq!(sent_prompts(&view, cx), 0);
+}
+
+#[gpui::test]
+fn factory_tables_follow_split_width_and_interface_size(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let (root,cx) = cx.add_window_view(|window,cx| {
+        let session = cx.new(|cx| {
+            let mut view = SessionView::new(std::env::temp_dir(),None,window,cx,false);
+            view.backend.started = true;
+            factory_history(&mut view,cx,json!({"type":"table","columns":[
+                {"key":"issue","label":"Issue"},{"key":"owner","label":"Owner"},{"key":"status","label":"State"}],
+                "rows":[{"issue":"Fix","owner":"Team","status":"Open"}],"fallback":"Fix"}),json!([]));
+            view
+        });
+        SizedSession {session,width:700.}
+    });
+    for rem in [12.8, 16., 24.] {
+        cx.update(|window, _| window.set_rem_size(px(rem)));
+        for width in [700., 320.] {
+            root.update(cx, |root, cx| {
+                root.width = width;
+                root.session.update(cx, |view, cx| {
+                    view.pane_width.set(width);
+                    cx.notify();
+                });
+                cx.notify();
+            });
+            let selector = if width < 400. {
+                "bbc-table-true"
+            } else {
+                "bbc-table-false"
+            };
+            assert!(drawn(cx, selector), "{rem} / {width}");
+            let bounds = cx.debug_bounds(selector).unwrap();
+            assert!(
+                f32::from(bounds.left()) >= 0. && f32::from(bounds.right()) <= width,
+                "{bounds:?}"
+            );
+        }
+    }
+}
+
 impl gpui_kit::Render for SizedSession {
     fn render(
         &mut self,

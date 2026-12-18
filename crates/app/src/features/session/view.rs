@@ -33,6 +33,7 @@ mod cards;
 mod composer;
 mod dialogs;
 mod effort;
+mod factory;
 mod history_picker;
 mod lanes;
 mod links;
@@ -1364,7 +1365,13 @@ impl SessionView {
 
     // ── Transcript ─────────────────────────────────────────────────────────
 
-    fn render_item(&self, ix: usize, item: &Item, cx: &mut Context<Self>) -> AnyElement {
+    fn render_item(
+        &self,
+        ix: usize,
+        item: &Item,
+        rem_size: Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match item {
             Item::User { text, images } => {
                 let images: Vec<_> = images.iter().map(|i| self.image_cache.get(i)).collect();
@@ -1474,6 +1481,18 @@ impl SessionView {
                 self.genui.render_event(ix, details, cx)
             }
             Item::Tool { .. } | Item::Shell { .. } => {
+                if let Some(Prepared::Factory(cell)) = self.list.prepared(ix)
+                    && let Some(card) = cell.get_or_init(|| {
+                        gentle_core::bbc::parse(gentle_core::bbc::document(item)?, &|key| {
+                            language::text(cx, key)
+                        })
+                        .map(Box::new)
+                    })
+                {
+                    return self
+                        .render_factory(ix, card, rem_size, cx)
+                        .into_any_element();
+                }
                 let computed;
                 let spec = match self.list.prepared(ix) {
                     Some(Prepared::Card(cell)) => cell.get_or_init(|| card_spec(item, cx)),
@@ -2494,9 +2513,9 @@ impl SessionView {
                         .w_full()
                         .when(!self.step_collapsed(i, item), |d| d.gap(rems(8. / 16.)))
                         .child(self.run_line(i, true, cx))
-                        .child(self.render_item(i, item, cx))
+                        .child(self.render_item(i, item, window.rem_size(), cx))
                         .into_any_element(),
-                    _ => self.render_item(i, item, cx),
+                    _ => self.render_item(i, item, window.rem_size(), cx),
                 };
                 // Keyed by index: items animate in once, never again.
                 self.list

@@ -60,7 +60,12 @@ pub fn groupable(item: &Item) -> bool {
             status,
             images,
             ..
-        } => *status == ToolStatus::Done && images.is_empty() && name != crate::genui::TOOL,
+        } => {
+            *status == ToolStatus::Done
+                && images.is_empty()
+                && name != crate::genui::TOOL
+                && crate::bbc::document(item).is_none()
+        }
         _ => false,
     }
 }
