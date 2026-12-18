@@ -31,9 +31,7 @@ const RIGHT: f32 = 14.;
 const REACH: f32 = 12.;
 
 /// The theme's colors in the order series take them (`series_order`): the
-/// accent first, then always the hue farthest from those already used, so
-/// two roles of the same hue (Gentle's blue accent and info) never sit next
-/// to each other, in any theme.
+/// accent first, then always the hue farthest from those already used.
 fn series_palette(p: &ui::Palette) -> Vec<Hsla> {
     let roles = [
         p.accent,
@@ -700,20 +698,10 @@ mod tests {
     use super::series_palette;
     use crate::shared::{themes, ui};
 
-    /// The first four series differ by at least 30° of hue in every theme
-    /// the app ships (#590: Gentle drew series 1 and 2 in the same blue).
     #[test]
-    fn neighboring_series_differ_in_hue_in_every_shipped_theme() {
-        let glass = || themes::Glass {
-            transparency: 0.,
-            blur: 0.,
-            opacity: 0.,
-        };
-        let shipped = themes::load_catalog(Vec::new(), Vec::new())
-            .into_iter()
-            .chain(themes::example_themes());
-        for theme in shipped {
-            let colors = series_palette(&ui::Palette::new(&theme, glass()));
+    fn first_four_series_have_distinct_hues_in_both_themes() {
+        for theme in themes::load_catalog() {
+            let colors = series_palette(&ui::Palette::new(&theme));
             for (a, b) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
                 let d = (colors[a].h - colors[b].h).rem_euclid(1.);
                 let gap = d.min(1. - d) * 360.;

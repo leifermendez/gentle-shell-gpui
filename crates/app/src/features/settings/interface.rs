@@ -649,7 +649,6 @@ impl SettingsView {
                                 label: label.into(),
                                 thumb: layout_preview(&preview, CHOICE_PREVIEW, cx)
                                     .into_any_element(),
-                                trailing: None,
                             }
                         })
                         .collect(),
@@ -699,7 +698,6 @@ impl SettingsView {
                                     label: label.into(),
                                     thumb: layout_preview(&preview, CHOICE_PREVIEW, cx)
                                         .into_any_element(),
-                                    trailing: None,
                                 }
                             })
                             .collect(),

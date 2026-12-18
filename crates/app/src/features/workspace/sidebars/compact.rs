@@ -24,31 +24,13 @@ const GROUP_GAP: f32 = 6.;
 
 /// Compact tiles use the perimeter for both working and attention states.
 /// Attention takes priority: a steady warning outline, without a dot.
-fn compact_agent_status(running: bool, needs_you: bool, reduce_motion: bool) -> Option<Div> {
-    if ui::bbc() && (running || needs_you) {
-        return Some(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(rems(8. / 16.))
-                .border_1()
-                .border_color(if needs_you { ui::warning() } else { ui::info() }),
-        );
-    }
-    if needs_you {
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(rems(6. / 16.))
-                .border_1()
-                .border_color(ui::warning()),
-        )
-    } else if running {
-        Some(ui::tab_work_orbit(rems(6. / 16.), reduce_motion))
-    } else {
-        None
-    }
+fn compact_agent_status(color: Hsla) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(rems(8. / 16.))
+        .border_1()
+        .border_color(color)
 }
 
 impl Workspace {
@@ -86,7 +68,11 @@ impl Workspace {
                     .join("\n")
                     .into()
             };
-            let folded = (!open).then_some(&space.activity);
+            let folded_tone = if open {
+                None
+            } else {
+                activity_color(space.activity.working > 0, space.activity.needs_you > 0)
+            };
             let row = h_flex()
                 .id(("compact-workspace", index))
                 .relative()
@@ -95,26 +81,17 @@ impl Workspace {
                 .h(rems(TILE_HEIGHT / 16.))
                 .flex_none()
                 .justify_center()
-                .rounded_md()
-                .bg(color.opacity(0.12))
+                .rounded(rems(8. / 16.))
+                .bg(if space.current {
+                    ui::surface()
+                } else {
+                    ui::raised()
+                })
                 .border_1()
                 .border_color(if space.current {
-                    color
+                    ui::fg()
                 } else {
-                    gpui_kit::transparent_black()
-                })
-                .when(ui::bbc(), |d| {
-                    d.rounded(rems(8. / 16.))
-                        .bg(if space.current {
-                            ui::surface()
-                        } else {
-                            ui::raised()
-                        })
-                        .border_color(if space.current {
-                            ui::fg()
-                        } else {
-                            ui::border()
-                        })
+                    ui::border()
                 })
                 .hover(|d| d.bg(ui::surface_hover()))
                 .cursor_pointer()
@@ -138,21 +115,9 @@ impl Workspace {
                     }),
                 )
                 .child(space.mark.glyph(11., 2, color))
-                .children(folded.and_then(|activity| {
-                    compact_agent_status(
-                        activity.working > 0,
-                        activity.needs_you > 0,
-                        cx.reduce_motion(),
-                    )
-                }))
-                .when_some(folded.filter(|_| space.tabs > 0), |d, activity| {
-                    let tone = if activity.needs_you > 0 {
-                        ui::warning()
-                    } else if activity.working > 0 {
-                        working_color()
-                    } else {
-                        ui::muted()
-                    };
+                .children(folded_tone.map(compact_agent_status))
+                .when(!open && space.tabs > 0, |d| {
+                    let tone = folded_tone.unwrap_or_else(ui::muted);
                     d.child(
                         div()
                             .absolute()
@@ -210,15 +175,9 @@ impl Workspace {
                     {
                         number += 1;
                         let selected = tab.shown && pane.is_some() && pane == tab.pane;
-                        let color = if needs_you {
-                            ui::warning()
-                        } else if running {
-                            working_color()
-                        } else if selected {
-                            ui::fg()
-                        } else {
-                            ui::muted()
-                        };
+                        let tone = activity_color(running, needs_you);
+                        let color =
+                            tone.unwrap_or_else(|| if selected { ui::fg() } else { ui::muted() });
                         let tip: SharedString =
                             format!("{} · {} · {}", space.name, number, title).into();
                         list = list.child(
@@ -234,8 +193,7 @@ impl Workspace {
                                 .flex_none()
                                 .gap_px()
                                 .justify_center()
-                                .rounded_md()
-                                .when(ui::bbc(), |d| d.rounded(rems(8. / 16.)))
+                                .rounded(rems(8. / 16.))
                                 .cursor_pointer()
                                 .when(selected, |d| d.bg(ui::raised()))
                                 .hover(|d| d.bg(ui::surface_hover()))
@@ -252,11 +210,7 @@ impl Workspace {
                                         .text_color(color)
                                         .child(number.to_string()),
                                 )
-                                .children(compact_agent_status(
-                                    running,
-                                    needs_you,
-                                    cx.reduce_motion(),
-                                ))
+                                .children(tone.map(compact_agent_status))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Some(pane) = pane {
                                         this.reveal_pane(pane, window, cx);
@@ -292,8 +246,7 @@ impl Workspace {
                     .flex_none()
                     .gap_px()
                     .justify_center()
-                    .rounded_md()
-                    .when(ui::bbc(), |d| d.rounded(rems(8. / 16.)))
+                    .rounded(rems(8. / 16.))
                     .when(tab.shown, |d| d.bg(ui::raised()))
                     .hover(|d| d.bg(ui::surface_hover()))
                     .when(!self.popups_open(), |d| {
@@ -307,11 +260,7 @@ impl Workspace {
                             .text_color(tab.tone())
                             .child(number.to_string()),
                     )
-                    .children(compact_agent_status(
-                        tab.running,
-                        tab.needs_you,
-                        cx.reduce_motion(),
-                    ))
+                    .children(activity_color(tab.running, tab.needs_you).map(compact_agent_status))
                     .when_some(
                         tab.todo
                             .as_ref()

@@ -266,14 +266,14 @@ impl SettingsPage {
                 "settings-nav-appearance-themes",
                 "settings.nav.appearance.themes",
                 "settings.nav.appearance.themes.description",
-                "theme themes color colors dark light import share link library animated background backgrounds picture image photo wallpaper video movie custom fit cover contain tile position dim parallax drop gentle pi popular fondo fondos imagen paralaje",
+                "theme themes color colors bbc shell dark light brand kit brandkit claro oscuro marca",
             ),
             Self::AppearanceEffects => (
                 C::Appearance,
                 "settings-nav-appearance-effects",
                 "settings.nav.appearance.effects",
                 "settings.nav.appearance.effects.description",
-                "transparency window opacity blur glass contrast readable readability accessibility scene motion decorations typing kisses hearts particles panel borders border outline edge lines oled",
+                "motion genui animate unfocused typing kisses hearts particles panel borders border outline edge lines movimiento bordes",
             ),
             Self::AppearanceTerminal => (
                 C::Appearance,
@@ -834,10 +834,10 @@ mod tests {
     fn search_requires_all_terms_and_ignores_whitespace_and_case() {
         let text = english();
         let effects = SettingsPage::AppearanceEffects;
-        assert!(effects.matches_query("  WiNdOw   TRANSPARENCY  ", &text));
+        assert!(effects.matches_query("  PaNeL   BORDERS  ", &text));
         assert!(SettingsPage::NotificationsWater.matches_query("HYDRATION water", &text));
         assert!(SettingsPage::ModelsDefaults.matches_query("thinking effort", &text));
-        assert!(!effects.matches_query("blur no-such-option", &text));
+        assert!(!effects.matches_query("typing no-such-option", &text));
         assert!(!SettingsPage::Extensions.matches_query("theme", &text));
         for page in Category::Appearance.pages() {
             assert!(!page.matches_query("vim keys", &text));
@@ -866,10 +866,10 @@ mod tests {
             ("tower", SettingsPage::IntegrationsTower),
             ("terminal theme", SettingsPage::AppearanceTerminal),
             ("banner", SettingsPage::AppearanceTerminal),
-            ("scene motion", SettingsPage::AppearanceEffects),
-            ("blur", SettingsPage::AppearanceEffects),
-            ("theme library", SettingsPage::AppearanceThemes),
-            ("import theme", SettingsPage::AppearanceThemes),
+            ("genui motion", SettingsPage::AppearanceEffects),
+            ("typing kisses", SettingsPage::AppearanceEffects),
+            ("bbc light", SettingsPage::AppearanceThemes),
+            ("brand kit", SettingsPage::AppearanceThemes),
             ("font", SettingsPage::AppearanceTypography),
             ("reading desk", SettingsPage::AppearanceTypography),
             ("placement", SettingsPage::AppearanceTools),
@@ -899,7 +899,7 @@ mod tests {
         // Enter lands on the page that owns the setting, not on one that
         // only names it (Tool placement names every tool).
         for (query, owner) in [
-            ("blur", SettingsPage::AppearanceEffects),
+            ("panel borders", SettingsPage::AppearanceEffects),
             ("font", SettingsPage::AppearanceTypography),
             ("hydration", SettingsPage::NotificationsWater),
             ("vim keys", SettingsPage::KeyboardKeymap),

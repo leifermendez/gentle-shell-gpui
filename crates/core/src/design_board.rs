@@ -70,26 +70,6 @@ impl Swatch {
     }
 }
 
-/// How a theme's surfaces take the Transparency and Opacity sliders.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Surfaces {
-    Glass,
-    /// `"solid": true`: opaque in the theme's own colors.
-    Solid,
-    /// True black large surfaces, opaque.
-    Oled,
-}
-
-impl Surfaces {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Glass => "glass",
-            Self::Solid => "solid",
-            Self::Oled => "OLED",
-        }
-    }
-}
-
 /// The public tokens of `crate::shared::ui`, named as the functions are.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tokens {
@@ -178,8 +158,7 @@ impl Tokens {
 pub struct ThemeTokens {
     pub name: String,
     pub light: bool,
-    pub surfaces: Surfaces,
-    /// What shows through the glass, standing in for the desktop.
+    /// Ground behind the window when testing composited colors.
     pub backdrop: u32,
     /// The window's ground (`Palette::window_bg`).
     pub window: Swatch,
@@ -246,19 +225,8 @@ impl ThemeTokens {
     }
 }
 
-/// The Appearance sliders the board was resolved at.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GlassValues {
-    pub transparency: f32,
-    pub blur: f32,
-    pub opacity: f32,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Board {
-    pub glass: GlassValues,
-    /// Where the glass values come from, after them in the header.
-    pub glass_note: String,
     /// The command that rewrites the board.
     pub regenerate: String,
     pub themes: Vec<ThemeTokens>,
@@ -331,7 +299,6 @@ pub fn svg(board: &Board) -> String {
 }
 
 fn header(out: &mut String, board: &Board) {
-    let g = board.glass;
     let (title, body, code) = (
         r##"class="b t" fill="#f4f4f6""##,
         r##"fill="#b4b4bc""##,
@@ -339,7 +306,7 @@ fn header(out: &mut String, board: &Board) {
     );
     let _ = writeln!(
         out,
-        r#"<text x="{MARGIN}" y="34" {title}>Gentle Shell Desktop · design tokens</text>"#
+        r#"<text x="{MARGIN}" y="34" {title}>BBC Shell · design tokens</text>"#
     );
     text(
         out,
@@ -347,10 +314,7 @@ fn header(out: &mut String, board: &Board) {
         58,
         "",
         body,
-        &format!(
-            "Glass: transparency {:.2}, blur {:.2}, opacity {:.2} ({}). Glass is shown over each theme's own background.",
-            g.transparency, g.blur, g.opacity, board.glass_note
-        ),
+        "BBC Shell and BBC Shell Light use opaque surfaces.",
     );
     text(
         out,
@@ -373,7 +337,7 @@ fn band(out: &mut String, theme: &ThemeTokens, top: u32) {
         t.faint.paint("fill"),
     );
     let _ = writeln!(out, "<g>");
-    // The window: what shows through, then the glass.
+    // Draw the window on its ground.
     rect(
         out,
         (x, top, width, BAND),
@@ -383,11 +347,7 @@ fn band(out: &mut String, theme: &ThemeTokens, top: u32) {
     rect(out, (x, top, width, BAND), 14, &theme.window.paint("fill"));
 
     let mode = if theme.light { "light" } else { "dark" };
-    let mut meta = format!(
-        "{mode} · {} · window {}",
-        theme.surfaces.name(),
-        theme.window.value()
-    );
+    let mut meta = format!("{mode} · window {}", theme.window.value());
     if theme.window.percent() < 100 {
         let _ = write!(meta, " over #{:06x}", theme.backdrop);
     }
@@ -596,7 +556,6 @@ mod tests {
         ThemeTokens {
             name: "Test <&> 'theme'".into(),
             light: false,
-            surfaces: Surfaces::Glass,
             backdrop: 0x000000,
             window,
             tokens: Tokens {
@@ -691,18 +650,11 @@ mod tests {
     #[test]
     fn theme_names_are_escaped() {
         let board = Board {
-            glass: GlassValues {
-                transparency: 0.6,
-                blur: 0.,
-                opacity: 0.,
-            },
-            glass_note: "defaults".into(),
             regenerate: "make board".into(),
             themes: vec![theme(opaque(0), opaque(0))],
         };
         let svg = svg(&board);
         assert!(svg.contains("Test &lt;&amp;&gt; &apos;theme&apos;"));
         assert!(!svg.contains("<&>"));
-        assert!(svg.contains("transparency 0.60, blur 0.00, opacity 0.00"));
     }
 }

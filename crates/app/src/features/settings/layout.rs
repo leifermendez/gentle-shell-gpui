@@ -133,17 +133,7 @@ fn section_head(icon: IconName, title: SharedString, description: Option<SharedS
         .p_5()
         .gap_1()
         // A soft lift off the page, so groups read as cards.
-        .shadow(if ui::bbc() {
-            ui::elevation(ui::Elevation::Card)
-        } else {
-            vec![BoxShadow {
-                color: ui::backdrop().opacity(0.14),
-                offset: point(px(0.), px(2.)),
-                blur_radius: px(10.),
-                spread_radius: px(0.),
-                inset: false,
-            }]
-        })
+        .shadow(ui::elevation(ui::Elevation::Card))
         .child(
             h_flex()
                 .pb_3()

@@ -16,7 +16,7 @@ const fn hex(v: u32) -> Rgb {
 
 /// The active theme's default background, opaque. Only used where an opaque
 /// background is needed (inverse video, cursor text, OSC 11 replies); the
-/// default cell background stays transparent so the pane glass shows.
+/// default cell background stays transparent so the pane shows through.
 pub(crate) fn background_default() -> Rgb {
     themes::term(|t| hex(t.bg))
 }
@@ -110,7 +110,7 @@ pub(crate) fn foreground(color: Color, overrides: &Colors, dimmed: bool) -> Rgb 
     themes::term(|t| foreground_in(t, color, overrides, dimmed))
 }
 
-/// Cell background; `None` for the default background so the pane glass shows.
+/// Cell background; `None` lets the pane supply the default background.
 pub(crate) fn background(color: Color, overrides: &Colors) -> Option<Rgb> {
     match color {
         Color::Named(NamedColor::Background) => None,
@@ -131,7 +131,7 @@ pub(crate) fn hsla(rgb: Rgb) -> Hsla {
 
 #[cfg(test)]
 mod tests {
-    use super::{background, foreground_in, indexed_in, named_in, resolve_in};
+    use super::{background, foreground_in, hex, indexed_in, named_in, resolve_in};
     use crate::shared::themes::{self, TermColors};
     use alacritty_terminal::term::color::Colors;
     use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
@@ -140,77 +140,81 @@ mod tests {
         Rgb { r, g, b }
     }
 
-    fn theme(name: &str) -> TermColors {
-        let catalog = themes::load_catalog(Vec::new(), Vec::new());
-        TermColors::new(catalog.iter().find(|t| t.name == name).unwrap())
-    }
-
     #[test]
-    fn ansi_16_uses_gentleman_palette() {
-        let t = theme("Gentleman-Cute");
-        let none = Colors::default();
-        let named = |c| resolve_in(&t, Color::Named(c), &none);
-        assert_eq!(named(NamedColor::Red), rgb(0xff, 0x71, 0x8f));
-        assert_eq!(named(NamedColor::Green), rgb(0xb4, 0xe7, 0xc7));
-        assert_eq!(named(NamedColor::Yellow), rgb(0xf2, 0xb8, 0x6d));
-        assert_eq!(named(NamedColor::BrightYellow), rgb(0xe0, 0xc2, 0x7a));
-        assert_eq!(named(NamedColor::Blue), rgb(0xa9, 0xc7, 0xee));
-        assert_eq!(named(NamedColor::Magenta), rgb(0xf0, 0x95, 0xc8));
-        assert_eq!(named(NamedColor::Cyan), rgb(0xc4, 0xda, 0xf6));
-        assert_eq!(named(NamedColor::White), rgb(0xf6, 0xef, 0xf3));
-        assert_eq!(named(NamedColor::BrightBlack), rgb(0x76, 0x61, 0x6b));
-        // Indexed 0–15 are the same table.
-        assert_eq!(
-            resolve_in(&t, Color::Indexed(1), &none),
-            rgb(0xff, 0x71, 0x8f)
-        );
-        assert_eq!(named_in(&t, NamedColor::Foreground), rgb(0xf6, 0xef, 0xf3));
-    }
+    fn named_and_indexed_colors_follow_both_terminal_palettes() {
+        use NamedColor::*;
 
-    #[test]
-    fn other_themes_swap_the_table() {
-        let t = theme("Dracula");
         let none = Colors::default();
-        assert_eq!(
-            resolve_in(&t, Color::Named(NamedColor::Red), &none),
-            rgb(0xff, 0x55, 0x55)
-        );
-        assert_eq!(named_in(&t, NamedColor::Background), rgb(0x28, 0x2a, 0x36));
-        assert_eq!(indexed_in(&t, 12), rgb(0xd6, 0xac, 0xff));
+        for theme in themes::load_catalog() {
+            let t = TermColors::new(&theme);
+            let expected = |dark, light| hex(if theme.light { light } else { dark });
+            assert_eq!(named_in(&t, Foreground), expected(0xc9d1d9, 0x111827));
+            assert_eq!(named_in(&t, Background), expected(0x0d1117, 0xfbfbfc));
+            for (index, color, dark, light) in [
+                (0, Black, 0x484f58, 0x1f2937),
+                (1, Red, 0xff7b72, 0xdc2626),
+                (2, Green, 0x3fb950, 0x15803d),
+                (3, Yellow, 0xd29922, 0xb45309),
+                (4, Blue, 0x58a6ff, 0x2563eb),
+                (5, Magenta, 0xdb2777, 0xdb2777),
+                (6, Cyan, 0x39c5cf, 0x0e7490),
+                (7, White, 0xb1bac4, 0x4b5563),
+                (8, BrightBlack, 0x6e7681, 0x6b7280),
+                (9, BrightRed, 0xffa198, 0xef4444),
+                (10, BrightGreen, 0x56d364, 0x16a34a),
+                (11, BrightYellow, 0xe3b341, 0xd97706),
+                (12, BrightBlue, 0x79c0ff, 0x3b82f6),
+                (13, BrightMagenta, 0xf778ba, 0xbe185d),
+                (14, BrightCyan, 0x56d4dd, 0x0891b2),
+                (15, BrightWhite, 0xffffff, 0x111827),
+            ] {
+                for input in [Color::Named(color), Color::Indexed(index)] {
+                    assert_eq!(
+                        resolve_in(&t, input, &none),
+                        expected(dark, light),
+                        "{} {input:?}",
+                        theme.name
+                    );
+                }
+            }
+        }
     }
 
     #[test]
     fn xterm_256_cube_and_grays() {
-        let t = theme("Gentleman-Cute");
-        assert_eq!(indexed_in(&t, 16), rgb(0, 0, 0));
-        assert_eq!(indexed_in(&t, 196), rgb(255, 0, 0));
-        assert_eq!(indexed_in(&t, 46), rgb(0, 255, 0));
-        assert_eq!(indexed_in(&t, 21), rgb(0, 0, 255));
-        assert_eq!(indexed_in(&t, 231), rgb(255, 255, 255));
-        assert_eq!(indexed_in(&t, 110), rgb(135, 175, 215));
-        assert_eq!(indexed_in(&t, 232), rgb(8, 8, 8));
-        assert_eq!(indexed_in(&t, 255), rgb(238, 238, 238));
+        for theme in themes::load_catalog() {
+            let t = TermColors::new(&theme);
+            assert_eq!(indexed_in(&t, 16), rgb(0, 0, 0));
+            assert_eq!(indexed_in(&t, 196), rgb(255, 0, 0));
+            assert_eq!(indexed_in(&t, 46), rgb(0, 255, 0));
+            assert_eq!(indexed_in(&t, 21), rgb(0, 0, 255));
+            assert_eq!(indexed_in(&t, 231), rgb(255, 255, 255));
+            assert_eq!(indexed_in(&t, 110), rgb(135, 175, 215));
+            assert_eq!(indexed_in(&t, 232), rgb(8, 8, 8));
+            assert_eq!(indexed_in(&t, 255), rgb(238, 238, 238));
+        }
     }
 
     #[test]
     fn truecolor_and_overrides() {
-        let t = theme("Gentleman-Cute");
         let mut colors = Colors::default();
-        assert_eq!(
-            resolve_in(&t, Color::Spec(rgb(1, 2, 3)), &colors),
-            rgb(1, 2, 3)
-        );
         colors[1] = Some(rgb(9, 9, 9));
-        assert_eq!(
-            resolve_in(&t, Color::Named(NamedColor::Red), &colors),
-            rgb(9, 9, 9)
-        );
-        assert_eq!(resolve_in(&t, Color::Indexed(1), &colors), rgb(9, 9, 9));
+        for theme in themes::load_catalog() {
+            let t = TermColors::new(&theme);
+            assert_eq!(
+                resolve_in(&t, Color::Spec(rgb(1, 2, 3)), &colors),
+                rgb(1, 2, 3)
+            );
+            assert_eq!(
+                resolve_in(&t, Color::Named(NamedColor::Red), &colors),
+                rgb(9, 9, 9)
+            );
+            assert_eq!(resolve_in(&t, Color::Indexed(1), &colors), rgb(9, 9, 9));
+        }
     }
 
     #[test]
     fn default_background_is_transparent_and_dim_darkens() {
-        let t = theme("Gentleman-Cute");
         let none = Colors::default();
         assert_eq!(
             background(Color::Named(NamedColor::Background), &none),
@@ -220,10 +224,14 @@ mod tests {
             background(Color::Spec(rgb(1, 2, 3)), &none),
             Some(rgb(1, 2, 3))
         );
-        let dimmed = foreground_in(&t, Color::Named(NamedColor::Red), &none, true);
-        assert!(dimmed.r < 0xff);
-        let dim_true = foreground_in(&t, Color::Spec(rgb(30, 60, 90)), &none, true);
-        assert_eq!(dim_true, rgb(20, 40, 60));
+        for theme in themes::load_catalog() {
+            let t = TermColors::new(&theme);
+            let red = Color::Named(NamedColor::Red);
+            let dimmed = foreground_in(&t, red, &none, true);
+            assert!(dimmed.r < foreground_in(&t, red, &none, false).r);
+            let dim_true = foreground_in(&t, Color::Spec(rgb(30, 60, 90)), &none, true);
+            assert_eq!(dim_true, rgb(20, 40, 60));
+        }
         assert_eq!(
             super::foreground(Color::Spec(rgb(30, 60, 90)), &none, true),
             rgb(20, 40, 60)

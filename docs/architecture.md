@@ -93,7 +93,7 @@ crates/
 │       │   └── app_update/  updates/  welcome/  genui/  diagnostics/  canvas/  tower/  review/  agents_dock/  acp/
 │       ├── platform/            # OS integration: single instance, agent command shims, Dock and window icons, installed editors, power state, whether a terminal's shell is idle, the system's trash
 │       └── shared/              # pieces used by several features, with no logic of their own:
-│                                # ui, overlay (live indicators' layer), floating, themes, backdrop (theme scenes), assets, banner, surge, pane, gentle_state, qr
+│                                # ui, overlay (live indicators' layer), floating, themes, backdrop (Agent UI motion and rasterization), assets, banner, surge, pane, gentle_state, qr
 ├── core/                        # shared pure logic (gentle-core)
 ├── pi-rpc/
 └── server/                      # gentle-shell-server: host (sessions, clients, relay), bridge (stdio), service (start, stop, systemd)

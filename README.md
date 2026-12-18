@@ -67,7 +67,7 @@ If the agent engine helps you, consider supporting its author through <a href="h
 The app does not reimplement the agent engine ([gentle-shell](https://github.com/Gentleman-Programming/gentle-shell)). Each agent tab starts `gentle-shell --mode rpc` and talks to it over Pi's [RPC protocol](https://pi.dev/docs/latest/rpc), so the engine's persona, ODD, its agents, permissions, Engram memory, review, skills and every extension run unchanged. The screens the engine draws in the terminal are rebuilt natively from the same files and events.
 
 - **Native, not a webview**: built in Rust with [GPUI](https://gpui.rs) and [GPUI Kit](https://github.com/longbridge/gpui-kit), for macOS, Windows and Linux.
-- **Tern's layout**: translucent glass chrome, tabs in the title bar, a centered composer and tool calls as cards.
+- **Tern's layout**: opaque panels, tabs in the title bar, a centered composer and tool calls as cards.
 - **Same authority as the terminal**: the app asks your questions with `ask_user_question` dialogs and shows each helper's live activity.
 
 <details>
@@ -280,8 +280,7 @@ flowchart LR
 
 Your existing agent engine setup (home, models, profiles, sign-ins, permission mode, persona, MCP and packages) in one Configuration screen, plus the app's own look.
 
-- **Themes and glass**: the built-in themes, your Pi themes and popular terminal schemes, with transparency, opacity and interface size.
-- **Animated backgrounds**: live scenes behind the glass (13 ship, from koi ponds to neon rain), or ask an agent to write one.
+- **BBC Shell**: choose dark or light under Appearance → Themes. Both modes apply to the workspace and terminal.
 - **Music (♪)**: endless music composed live by gentle-stream, from lo-fi to chiptune.
 - **Water reminder**: every so often, pixel drops fill a glass to remind you to drink some water.
 

@@ -10,7 +10,7 @@
 //! whose folder holds its own (`remote_machines::place_sessions`), where
 //! opening it gives a tab attached to it and its × stops it.
 
-use super::parts::{INDENT, ROW};
+use super::parts::INDENT;
 use super::*;
 use crate::features::remote::{
     self, MachineState, SavedMachine, SessionRef, StartTerminal, TerminalInfo,
@@ -400,9 +400,7 @@ impl Workspace {
         let tip: SharedString = language::text(cx, "workspace.sidebar.other_folders_tip").into();
         let header = h_flex()
             .id("sidebar-other-folders")
-            .flex_none()
             .w_full()
-            .h(rems(ROW / 16.))
             .map(parts::single_row)
             .pl(rems(8. / 16.))
             .pr_2()
@@ -503,8 +501,7 @@ impl Workspace {
                 ui::spinner(gpui_kit::component::Size::XSmall, ui::muted()).into_any_element()
             }
             state => div()
-                .size(rems(6. / 16.))
-                .when(ui::bbc(), |d| d.size(rems(8. / 16.)))
+                .size(rems(8. / 16.))
                 .rounded_full()
                 .bg(match state {
                     MachineState::Connected => ui::success(),
@@ -518,13 +515,10 @@ impl Workspace {
         h_flex()
             .id(("sidebar-machine", ix))
             .debug_selector(|| format!("sidebar-machine-{ix}"))
-            .flex_none()
             .w_full()
-            .h(rems(ROW / 16.))
             .pl(rems(8. / 16.))
             .pr_2()
             .gap_1p5()
-            .rounded_md()
             .map(parts::single_row)
             .cursor_pointer()
             .when(selected, |d| d.bg(ui::raised()))
@@ -749,11 +743,9 @@ impl Workspace {
         let close_tip = language::text(cx, "terminal.relay.end");
         h_flex()
             .id(id)
-            .h(rems(ROW / 16.))
             .min_w_0()
             .gap_1p5()
             .px_2()
-            .rounded_md()
             .map(parts::single_row)
             .cursor_pointer()
             .when(shown, |d| d.bg(ui::raised()))
@@ -834,12 +826,10 @@ impl Workspace {
         )
         .replace("{}", &named)
         .into();
-        // The same slot as a tab's: a spinner while it works, an amber dot
-        // while it waits for you, a red one once it stopped failing.
-        let indicator = match status.as_ref().map(|status| status.tone) {
-            Some(Tone::Working) => super::expanded_agent_status(true, false, cx.reduce_motion()),
-            Some(Tone::Waiting) => super::expanded_agent_status(false, true, cx.reduce_motion()),
-            Some(Tone::Error) => Some(super::failed_agent_status()),
+        let tone = match status.as_ref().map(|status| status.tone) {
+            Some(Tone::Working) => Some(ui::info()),
+            Some(Tone::Waiting) => Some(ui::warning()),
+            Some(Tone::Error) => Some(ui::danger()),
             Some(Tone::Quiet) | None => None,
         };
         let title = at.title.clone();
@@ -855,13 +845,10 @@ impl Workspace {
         let (machine, session) = (at.machine.clone(), at.session.clone());
         h_flex()
             .id(SharedString::from(format!("sidebar-remote-session-{key}")))
-            .flex_none()
             .w_full()
-            .h(rems(ROW / 16.))
             .pl(rems((6. + INDENT - 14.) / 16.))
             .pr_2()
             .gap_1p5()
-            .rounded_md()
             .map(parts::single_row)
             .group("sidebar-remote-session")
             .cursor_pointer()
@@ -891,7 +878,7 @@ impl Workspace {
                     .text_color(if open { ui::fg() } else { ui::muted() })
                     .child(title),
             )
-            .children(indicator)
+            .when_some(tone, |d, color| d.child(status_light(Some(color))))
             .child(
                 div()
                     .id(SharedString::from(format!(

@@ -1,5 +1,5 @@
 //! Render: the full-window frame with its glow, the banner writing itself in
-//! (green once everything required is ready), the heading, the install
+//! (popping in once ready), the heading, the install
 //! sequence, and the footer. ↵ is the main button.
 
 use crate::shared::button::ActionButton;
@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{AFTER_INTRO, WelcomeView, finale};
-use crate::shared::banner::{Palette, WRITE, banner};
+use crate::shared::banner::{WRITE, banner};
 use crate::shared::language;
 use crate::shared::ui;
 use crate::shared::ui::ScrollArea as _;
@@ -23,10 +23,8 @@ const BANNER_SCALE: f32 = 2.6;
 
 impl WelcomeView {
     fn render_banner(&self, ready: bool) -> AnyElement {
-        let mut config = self.banner;
+        let config = self.banner;
         if ready {
-            // Everything required is in place: the rose blooms green.
-            config.palette = Palette::Green;
             return ui::pop_in(
                 "welcome-banner-ready",
                 div().child(banner(config, BANNER_SCALE, 1.)),

@@ -50,14 +50,7 @@ impl Grid {
         reduced: 2,
         min_tile: 160.,
     };
-    /// The theme library: 4 per row, then 2. A tile keeps the theme's pane,
-    /// its composer and its terminal colors readable from 136 px.
-    pub const THEME: Grid = Grid {
-        preferred: 4,
-        reduced: 2,
-        min_tile: 136.,
-    };
-    /// Four choices (a background's fit, the panel borders, the tool
+    /// Four choices (the panel borders, the tool
     /// destinations): 4 per row, then 2; a framed miniature reads from 120 px.
     pub const QUAD: Grid = Grid {
         preferred: 4,
@@ -66,8 +59,6 @@ impl Grid {
     };
     /// Every grid on the Workspace page.
     pub const WORKSPACE: [Grid; 3] = [Grid::INPUT, Grid::TASK_LIST, Grid::PAIR];
-    /// Every grid on the Themes page (the library, the background's fit).
-    pub const THEMES: [Grid; 2] = [Grid::THEME, Grid::QUAD];
     /// Every grid on the Visual effects page (the panel borders).
     pub const EFFECTS: [Grid; 1] = [Grid::QUAD];
     /// Every grid on the Tool placement page (the four destinations).
@@ -137,23 +128,15 @@ mod tests {
 
     #[test]
     fn the_other_pages_need_their_own_grids() {
-        // A theme tile keeps its pane and composer readable from 136 px; four
-        // choices (background fit, panel borders, tool destinations) from 120.
-        assert_eq!(Grid::THEME.width(4), 4. * 136. + 3. * GAP);
-        assert_eq!(Grid::THEME.width(2), 2. * 136. + GAP);
+        // Two BBC modes side by side, or stacked below the pair's width.
+        assert_eq!(fit(328., &[Grid::PAIR]), Fit::Spacious);
+        assert_eq!(fit(327.9, &[Grid::PAIR]), Fit::Compact);
         assert_eq!(Grid::QUAD.width(4), 4. * 120. + 3. * GAP);
         assert_eq!(Grid::QUAD.width(2), 2. * 120. + GAP);
-        for grid in [Grid::THEME, Grid::QUAD] {
-            assert_eq!(grid.columns(Fit::Spacious), Some(4));
-            assert_eq!(grid.columns(Fit::Constrained), Some(2));
-            assert_eq!(grid.columns(Fit::Compact), None);
-        }
+        assert_eq!(Grid::QUAD.columns(Fit::Spacious), Some(4));
+        assert_eq!(Grid::QUAD.columns(Fit::Constrained), Some(2));
+        assert_eq!(Grid::QUAD.columns(Fit::Compact), None);
 
-        // Themes: the library is the widest need (568, then 280).
-        assert_eq!(fit(568., &Grid::THEMES), Fit::Spacious);
-        assert_eq!(fit(567.9, &Grid::THEMES), Fit::Constrained);
-        assert_eq!(fit(280., &Grid::THEMES), Fit::Constrained);
-        assert_eq!(fit(279.9, &Grid::THEMES), Fit::Compact);
         // Visual effects and Tool placement: four choices (504, then 248).
         for page in [Grid::EFFECTS, Grid::TOOLS] {
             assert_eq!(fit(504., &page), Fit::Spacious);
@@ -162,7 +145,7 @@ mod tests {
             assert_eq!(fit(247.9, &page), Fit::Compact);
         }
         // Every page shows every column in the widest Configuration.
-        for page in [&Grid::THEMES[..], &Grid::EFFECTS, &Grid::TOOLS] {
+        for page in [&[Grid::PAIR], &Grid::EFFECTS, &Grid::TOOLS] {
             assert_eq!(fit(666., page), Fit::Spacious);
         }
     }

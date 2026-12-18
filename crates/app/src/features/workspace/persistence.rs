@@ -207,14 +207,6 @@ impl Workspace {
             .or_else(|| tab.leaves().iter().find_map(session))
     }
 
-    /// What the theme's scene reads of the shown tab's conversation
-    /// (`g.app`); the defaults when the tab has no agent.
-    pub fn scene_app(&self, cx: &App) -> crate::shared::backdrop::AppState {
-        self.shown_session()
-            .map(|session| session.read(cx).scene_app())
-            .unwrap_or_default()
-    }
-
     /// Build the current workspace's first unbuilt tab holding an agent when
     /// no built tab has one, so [`Self::active_session`] finds it.
     pub(super) fn ensure_agent_built(&mut self, window: &mut Window, cx: &mut Context<Self>) {

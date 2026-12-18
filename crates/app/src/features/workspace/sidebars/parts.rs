@@ -7,26 +7,22 @@ use crate::shared::language;
 
 /// A row, as tall as a Files tree row.
 pub(super) const ROW: f32 = 26.;
-/// A tab row's indent under its workspace row: the chevron and its gap, so
-/// the tab's icon lines up with the workspace's badge.
+/// The indent for single-line entries beneath a group.
 pub(super) const INDENT: f32 = 22.;
 
 /// Single-line entries beneath groups (split panes, machines and bots).
 pub(super) fn single_row(row: Stateful<Div>) -> Stateful<Div> {
-    row.when(ui::bbc(), |d| {
-        d.flex_none().h(rems(32. / 16.)).rounded(rems(8. / 16.))
-    })
+    row.flex_none().h(rems(32. / 16.)).rounded(rems(8. / 16.))
 }
 
 pub(super) fn section_label(label: impl Into<SharedString>) -> Div {
-    ui::section_label(label).when(ui::bbc(), |d| {
-        d.min_w_0()
-            .truncate()
-            .font_family(ui::mono())
-            .font_weight(FontWeight::MEDIUM)
-            .text_size(rems(11. / 16.))
-            .text_color(ui::muted())
-    })
+    ui::section_label(label)
+        .min_w_0()
+        .truncate()
+        .font_family(ui::mono())
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(rems(11. / 16.))
+        .text_color(ui::muted())
 }
 
 fn subtitle(text: String, color: Hsla) -> Div {
@@ -52,8 +48,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .justify_center()
-            .rounded_md()
-            .when(ui::bbc(), |d| d.rounded(rems(8. / 16.)))
+            .rounded(rems(8. / 16.))
             .cursor_pointer()
             .text_color(ui::muted())
             .hover(|d| d.bg(ui::surface_hover()))
@@ -95,13 +90,7 @@ impl Workspace {
                 ui::field()
                     .flex_1()
                     .min_w_0()
-                    .h(rems(30. / 16.))
-                    .when(ui::bbc(), |d| {
-                        d.h(rems(32. / 16.))
-                            .rounded(rems(8. / 16.))
-                            .bg(ui::surface())
-                            .border_color(ui::control_border())
-                    })
+                    .rounded(rems(8. / 16.))
                     // The field's own Cut/Copy/Paste menu is the only one.
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .child(Icon::new(IconName::Search).small().text_color(ui::faint()))
@@ -145,9 +134,9 @@ impl Workspace {
     pub(super) fn workspace_section(&self, cx: &mut Context<Self>) -> Div {
         h_flex()
             .px_2()
-            .pt_2()
-            .pb_1()
-            .when(ui::bbc(), |d| d.flex_none().pt(rems(14. / 16.)).pb_1p5())
+            .flex_none()
+            .pt(rems(14. / 16.))
+            .pb_1p5()
             .justify_between()
             .child(section_label(language::text(
                 cx,
@@ -211,21 +200,15 @@ impl Workspace {
                             .min_w_0()
                             .font_weight(FontWeight::MEDIUM)
                             .line_height(rems(18. / 16.))
-                            .child(self.tab_title(tab, 14., ui::fg(), cx)),
+                            .child(self.tab_title(tab, cx)),
                     )
                     .child(subtitle(detail, tone.unwrap_or_else(ui::muted))),
             )
     }
 
     /// The shown tab is raised; multi-selected tabs also get a ring.
-    pub(super) fn tab_row(
-        &self,
-        tab: &TabEntry,
-        indent: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn tab_row(&self, tab: &TabEntry, cx: &mut Context<Self>) -> AnyElement {
         let tip = tab.tooltip(cx);
-        let bbc = ui::bbc();
         let selected = self.is_tab_selected(tab.space, tab.id);
         let id = tab.id;
         let close_tip: SharedString = format!(
@@ -244,17 +227,10 @@ impl Workspace {
             .child(self.track_tab_row(tab.id, TabListKind::Accordion))
             .flex_none()
             .w_full()
-            .h(rems(ROW / 16.))
-            .pl(rems((6. + indent) / 16.))
-            .pr_2()
-            .gap_1p5()
-            .rounded_md()
-            .when(bbc, |d| {
-                d.h(rems(DETAIL_ROW / 16.))
-                    .pl_2()
-                    .gap_2()
-                    .rounded(rems(8. / 16.))
-            })
+            .h(rems(DETAIL_ROW / 16.))
+            .px_2()
+            .gap_2()
+            .rounded(rems(8. / 16.))
             // Every row keeps the ring's width so none shifts when selected.
             .border_1()
             .border_color(gpui_kit::transparent_black())
@@ -270,34 +246,10 @@ impl Workspace {
             .when(!self.popups_open(), |d| {
                 d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
-            .when(tab.shown && !bbc, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(rems(6. / 16.))
-                        .bottom(rems(6. / 16.))
-                        .w(px(2.))
-                        .rounded_full()
-                        .bg(ui::petal()),
-                )
-            })
-            .map(|d| {
-                if bbc {
-                    d.child(self.session_label(tab, cx))
-                } else {
-                    d.child(Self::tab_icon(tab)).child(self.tab_title(
-                        tab,
-                        ui::SIDEBAR_TEXT_SIZE,
-                        if tab.shown { ui::fg() } else { ui::muted() },
-                        cx,
-                    ))
-                }
-            })
+            .child(self.session_label(tab, cx))
             .when(tab.pinned, |d| {
                 d.child(Icon::new(IconName::Pin).xsmall().text_color(ui::faint()))
             })
-            .when(!bbc, |d| d.children(tab.status_dot(cx.reduce_motion())))
             .when_some(
                 tab.todo
                     .as_ref()
@@ -315,17 +267,13 @@ impl Workspace {
                     div()
                         .flex_none()
                         .font_family(ui::mono())
-                        .text_size(ui::code_rems(ui::SIDEBAR_METADATA_SIZE))
-                        .text_color(ui::faint())
-                        .when(bbc, |d| {
-                            d.px_1()
-                                .rounded(rems(4. / 16.))
-                                .bg(ui::raised())
-                                .border_1()
-                                .border_color(ui::border())
-                                .text_size(rems(11. / 16.))
-                                .text_color(ui::muted())
-                        })
+                        .px_1()
+                        .rounded(rems(4. / 16.))
+                        .bg(ui::raised())
+                        .border_1()
+                        .border_color(ui::border())
+                        .text_size(rems(11. / 16.))
+                        .text_color(ui::muted())
                         .child(tab.panes.to_string()),
                 )
             })
@@ -395,28 +343,24 @@ impl Workspace {
             .enumerate()
             .map(|(index, (pane, title, kind, running, needs_you))| {
                 let selected = entry.shown && pane.is_some() && pane == entry.pane;
-                let color = if needs_you {
-                    ui::warning()
-                } else if running {
-                    working_color()
-                } else {
-                    ui::muted()
-                };
+                let tone = activity_color(running, needs_you);
                 h_flex()
                     .id(SharedString::from(format!(
                         "sidebar-split-{tab_id}-{index}"
                     )))
                     .relative()
-                    .h(rems(ROW / 16.))
                     .pl(rems(30. / 16.))
                     .pr_2()
                     .gap_1p5()
-                    .rounded_md()
                     .map(single_row)
                     .cursor_pointer()
                     .when(selected, |d| d.bg(ui::raised()))
                     .hover(|d| d.bg(ui::surface_hover()))
-                    .child(Icon::new(kind.icon()).small().text_color(color))
+                    .child(
+                        Icon::new(kind.icon())
+                            .small()
+                            .text_color(tone.unwrap_or_else(ui::muted)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -426,11 +370,7 @@ impl Workspace {
                             .text_color(ui::fg())
                             .child(title),
                     )
-                    .children(expanded_agent_status(
-                        running,
-                        needs_you,
-                        cx.reduce_motion(),
-                    ))
+                    .when_some(tone, |d, color| d.child(status_light(Some(color))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(pane) = pane {
                             this.reveal_pane(pane, window, cx);
@@ -465,7 +405,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let tip = space.tooltip(cx);
-        let bbc = ui::bbc();
         let index = space.index;
         let name = space.name.clone();
         h_flex()
@@ -473,16 +412,14 @@ impl Workspace {
             .relative()
             .flex_none()
             .w_full()
-            .h(rems(ROW / 16.))
+            .h(rems(DETAIL_ROW / 16.))
             .pl(rems(4. / 16.))
             .pr_2()
             .gap_1p5()
-            .rounded_md()
-            .when(bbc, |d| d.h(rems(DETAIL_ROW / 16.)).rounded(rems(8. / 16.)))
+            .rounded(rems(8. / 16.))
             .cursor_pointer()
-            .when(space.current, |d| d.bg(ui::raised()))
-            .when(bbc && space.current, |d| {
-                d.child(
+            .when(space.current, |d| {
+                d.bg(ui::raised()).child(
                     div()
                         .absolute()
                         .left(rems(-8. / 16.))
@@ -515,8 +452,7 @@ impl Workspace {
                     h_flex()
                         .id(("workspace-chevron", index))
                         .flex_none()
-                        .h(rems(ROW / 16.))
-                        .when(bbc, |d| d.h_full())
+                        .h_full()
                         .px_1()
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -540,8 +476,7 @@ impl Workspace {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .gap_1p5()
-                    .when(bbc, |d| d.gap_2p5())
+                    .gap_2p5()
                     .when(
                         !self.renaming_workspace(index, WorkspaceMenuSource::SidebarRow),
                         |d| {
@@ -554,7 +489,7 @@ impl Workspace {
                     .map(|d| {
                         if self.renaming_workspace(index, WorkspaceMenuSource::SidebarRow) {
                             d.child(self.workspace_rename_input(cx))
-                        } else if bbc {
+                        } else {
                             d.child(
                                 v_flex()
                                     .flex_1()
@@ -571,40 +506,10 @@ impl Workspace {
                                     )
                                     .child(subtitle(space.tab_count(cx), ui::muted())),
                             )
-                        } else {
-                            d.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(rems(ui::SIDEBAR_TEXT_SIZE / 16.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if space.current { ui::fg() } else { ui::muted() })
-                                    .child(space.name.clone()),
-                            )
                         }
                     })
                     .when_some(space.dot(cx), |d, (color, _)| {
-                        if bbc {
-                            return d.child(status_light(Some(color)));
-                        }
-                        d.child(
-                            div()
-                                .size(rems(6. / 16.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(color),
-                        )
-                    })
-                    .when(!bbc, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .font_family(ui::mono())
-                                .text_size(ui::code_rems(ui::SIDEBAR_METADATA_SIZE))
-                                .text_color(ui::faint())
-                                .child(space.tabs.to_string()),
-                        )
+                        d.child(status_light(Some(color)))
                     }),
             )
             .child(

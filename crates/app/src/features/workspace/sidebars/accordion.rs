@@ -1,6 +1,6 @@
 //! Accordion: every workspace is a group that opens in place, several at
-//! once, with its tabs on an indent guide; the shown tab carries the accent
-//! marker. A tab of another workspace opens it. While searching, every
+//! once, with its tabs on an indent guide and the shown tab raised.
+//! A tab of another workspace opens it. While searching, every
 //! workspace with a match opens. After its tabs come this machine's
 //! sessions no tab holds whose folder is in it, detached; those in no
 //! workspace's folder list after the workspaces.
@@ -10,7 +10,7 @@ use super::parts::INDENT;
 use gentle_core::remote_machines::Placement;
 
 /// Tallest one workspace's tab list grows in the Accordion (at 100%)
-/// while other workspaces are listed: about a dozen rows.
+/// while other workspaces are listed.
 const GROUP_MAX_HEIGHT: f32 = 360.;
 use super::*;
 use crate::shared::language;
@@ -30,8 +30,7 @@ impl Workspace {
             .overflow_y_scroll()
             .px_2()
             .pb_2()
-            .gap_px()
-            .when(ui::bbc(), |d| d.gap_0p5());
+            .gap_0p5();
         list = self
             .tab_list_keys(list, cx)
             .child(self.workspace_section(cx));
@@ -72,9 +71,8 @@ impl Workspace {
                 .ml(rems(10. / 16.))
                 .pl(rems(4. / 16.))
                 .border_l_1()
-                .border_color(ui::border().opacity(0.6))
-                .gap_px()
-                .when(ui::bbc(), |d| d.gap_0p5().border_color(ui::border()));
+                .border_color(ui::border())
+                .gap_0p5();
             if tabs.is_empty() && sessions.is_empty() {
                 guide = guide.child(Self::quiet_row(
                     language::text(cx, "workspace.sidebar.no_sessions"),
@@ -82,7 +80,7 @@ impl Workspace {
                 ));
             }
             for tab in &tabs {
-                guide = guide.child(self.tab_row(tab, INDENT - 14., cx));
+                guide = guide.child(self.tab_row(tab, cx));
                 if tab.panes > 1 {
                     guide = guide.children(self.split_sidebar_rows(tab, cx));
                 }

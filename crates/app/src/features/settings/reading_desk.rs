@@ -1,8 +1,8 @@
 //! Configuration › Appearance › Reading Desk: a collapsible specimen of the
 //! fonts. It draws the applied fonts, or the family under the open picker's
 //! cursor and any size being typed, only inside this panel: trying a font
-//! here never applies, saves or re-renders anything else. The tiles follow the theme library's cards: a framed preview
-//! in the theme's own terminal colors over a caption row.
+//! here never applies, saves or re-renders anything else. Each tile shows a
+//! framed preview in the active theme's terminal colors over a caption row.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -125,8 +125,7 @@ fn desk_tiles(fonts: &Fonts, default_interface: &SharedString, zoom: f32, cx: &A
         )))
 }
 
-/// The theme card's frame: a preview well over a caption naming the slot,
-/// its family and its size.
+/// A preview well over a caption naming the slot, its family and its size.
 fn tile(spec: &Spec, glyphs: &'static str, accessory: Option<Div>, preview: Div, bg: Hsla) -> Div {
     let zoom = spec.zoom;
     let caption = h_flex()
@@ -270,7 +269,7 @@ fn terminal_tile(spec: Spec) -> Div {
     let fg = solid(t.fg);
     let preview = v_flex()
         .child(line([
-            run("~/studio ", solid(t.ansi[4])),
+            run("~/bbc ", solid(t.ansi[4])),
             run("main ", solid(t.ansi[5])),
             run("❯ ", ui::accent()),
             run("git diff --stat", fg),
@@ -284,7 +283,7 @@ fn terminal_tile(spec: Spec) -> Div {
             run(" desk.rs    |  4 ", fg),
             run("++++", solid(t.ansi[2])),
         ]));
-    // The theme cards' swatches, in the glyph band where they never clip.
+    // Terminal colors in the glyph band where they never clip.
     let swatches = h_flex().flex_none().gap_1().children(
         t.ansi[..8]
             .iter()

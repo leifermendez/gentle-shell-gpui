@@ -77,18 +77,14 @@ impl Workspace {
         } else if elsewhere.working > 0 {
             (
                 language::text(cx, "workspace.chip.working"),
-                Some(sidebars::working_color()),
+                Some(ui::info()),
             )
         } else {
             (language::text(cx, "workspace.chip.switch"), None)
         };
-        let tip = if space.is_some() {
+        let tip: SharedString = if space.is_some() {
             let tip = ui::with_action_keys(&tip, &OpenWorkspaces, None, cx);
-            if ui::bbc() {
-                format!("{name} · {tip}").into()
-            } else {
-                tip
-            }
+            format!("{name} · {tip}").into()
         } else {
             name.clone().into()
         };
@@ -99,30 +95,16 @@ impl Workspace {
             .pl(rems(5. / 16.))
             .pr(rems(6. / 16.))
             .gap(rems(7. / 16.))
-            .flex_none()
-            // Same shape and hover as a tab, with a lighter backing than the
-            // active tab's: it labels the workspace (as in Tern) without
-            // competing with it, and stays readable over a see-through
-            // window or a busy backdrop.
+            .flex_initial()
+            .max_w(relative(0.45))
+            .min_w(rems(56. / 16.))
             .rounded(rems(8. / 16.))
             .border_1()
-            .border_color(ui::border().opacity(0.6))
-            .bg(ui::popover_bg().opacity(0.55))
-            .text_size(rems(12.5 / 16.))
+            .border_color(ui::control_border())
+            .bg(ui::surface())
+            .text_size(rems(14. / 16.))
             .cursor_pointer()
-            .map(|chip| {
-                if ui::bbc() {
-                    chip.flex_initial()
-                        .max_w(relative(0.45))
-                        .min_w(rems(56. / 16.))
-                        .border_color(ui::control_border())
-                        .bg(ui::surface())
-                        .text_size(rems(14. / 16.))
-                        .hover(|s| s.bg(ui::surface_hover()))
-                } else {
-                    chip.hover(|s| s.bg(ui::popover_bg().opacity(0.8)))
-                }
-            })
+            .hover(|s| s.bg(ui::surface_hover()))
             .when(!self.popups_open(), |chip| {
                 chip.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
@@ -160,14 +142,14 @@ impl Workspace {
                     chip.child(
                         div()
                             .w(rems(160. / 16.))
-                            .when(ui::bbc(), |d| d.min_w_0())
+                            .min_w_0()
                             .child(self.workspace_rename_input(cx)),
                     )
                 } else {
                     chip.child(
                         div()
                             .max_w(rems(160. / 16.))
-                            .when(ui::bbc(), |d| d.min_w_0())
+                            .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
@@ -177,18 +159,7 @@ impl Workspace {
                     )
                 }
             })
-            .when_some(dot, |d, color| {
-                if ui::bbc() {
-                    return d.child(sidebars::status_light(Some(color)));
-                }
-                d.child(
-                    div()
-                        .size(rems(6. / 16.))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(color),
-                )
-            })
+            .when_some(dot, |d, color| d.child(sidebars::status_light(Some(color))))
             .child(
                 Icon::new(IconName::ChevronDown)
                     .xsmall()
@@ -197,7 +168,6 @@ impl Workspace {
     }
 
     pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let bbc = ui::bbc();
         let (tabs, shown) = self
             .space()
             .map_or((&[][..], 0), |space| (&space.tabs[..], space.active));
@@ -211,7 +181,7 @@ impl Workspace {
             .gap(px(2.))
             // Keep the native title-bar and overlay geometry in sync. The
             // tab sits flush against its lower edge, leaving drag space above.
-            .when(bbc, |d| d.pt_1())
+            .pt_1()
             .min_w_0()
             .overflow_x_scroll()
             .children(
@@ -233,19 +203,14 @@ impl Workspace {
                             _ => None,
                         }
                         .unwrap_or(PaneKind::Agent);
-                        let show_status = bbc && (running || needs_you || kind == PaneKind::Agent);
+                        let tone = sidebars::activity_color(running, needs_you);
                         let count = tab.state.len();
                         let title = match (&focused, &saved) {
                             (Some(id), _) => self.pane_title(*id),
                             (None, Some(saved)) => sidebars::saved_title(saved, cx),
                             _ => SharedString::default(),
                         };
-                        let icon_color = match (bbc, active) {
-                            (true, true) => ui::fg(),
-                            (true, false) => ui::muted(),
-                            (false, true) => ui::petal(),
-                            (false, false) => ui::faint(),
-                        };
+                        let icon_color = if active { ui::fg() } else { ui::muted() };
                         let is_tab_selected = self.is_tab_selected(self.current, tab.id);
                         let drag = TabDrag {
                             tab: tab.id,
@@ -268,34 +233,17 @@ impl Workspace {
                             .group("tab")
                             .child(self.track_tab_row(tab.id, sidebars::TabListKind::Strip))
                             .when(active, |d| d.child(self.reveal_strip_tab()))
-                            .map(|d| {
-                                if bbc {
-                                    d.h(rems((render::TITLE_BAR_HEIGHT - 5.) / 16.))
-                                        .pl(rems(14. / 16.))
-                                        .pr_2()
-                                        .gap_2()
-                                        .rounded_t(rems(8. / 16.))
-                                        .text_size(rems(14. / 16.))
-                                } else {
-                                    d.h(rems(TITLE_ITEM / 16.))
-                                        .pl(rems(10. / 16.))
-                                        .pr(rems(4. / 16.))
-                                        .gap(rems(7. / 16.))
-                                        .rounded(rems(8. / 16.))
-                                        .text_size(rems(12.5 / 16.))
-                                }
-                            })
+                            .h(rems((render::TITLE_BAR_HEIGHT - 5.) / 16.))
+                            .pl(rems(14. / 16.))
+                            .pr_2()
+                            .gap_2()
+                            .rounded_t(rems(8. / 16.))
+                            .text_size(rems(14. / 16.))
                             .cursor_pointer()
                             .relative()
                             // Reserve the selection border even on inactive tabs.
                             .border_1()
-                            .when(active && !bbc, |this| {
-                                this.bg(ui::popover_bg().opacity(0.92))
-                                    .border_color(ui::border())
-                                    .shadow_sm()
-                                    .text_color(ui::fg())
-                            })
-                            .when(active && bbc, |this| {
+                            .when(active, |this| {
                                 this.bg(crate::shared::themes::palette(|p| p.window_bg))
                                     .border_color(ui::border())
                                     .text_color(ui::fg())
@@ -362,28 +310,8 @@ impl Workspace {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(if show_status {
-                                        let tone = if needs_you {
-                                            Some(ui::warning())
-                                        } else {
-                                            running.then(ui::info)
-                                        };
+                                    .child(if tone.is_some() || kind == PaneKind::Agent {
                                         sidebars::status_light(tone).into_any_element()
-                                    } else if running {
-                                        ui::pulse(
-                                            div()
-                                                .size(rems(7. / 16.))
-                                                .rounded_full()
-                                                .bg(ui::accent()),
-                                        )
-                                        .into_any_element()
-                                    } else if kind == PaneKind::Agent {
-                                        div()
-                                            .text_size(rems(13. / 16.))
-                                            .line_height(relative(1.))
-                                            .text_color(icon_color)
-                                            .child("❀")
-                                            .into_any_element()
                                     } else {
                                         Icon::new(kind.icon())
                                             .small()
@@ -413,7 +341,7 @@ impl Workspace {
                                         div()
                                             .id(("tab-title", tab.id))
                                             .min_w_0()
-                                            .max_w(rems((if bbc { 210. } else { 180. }) / 16.))
+                                            .max_w(rems(210. / 16.))
                                             .overflow_hidden()
                                             .text_ellipsis()
                                             .whitespace_nowrap()
@@ -440,25 +368,20 @@ impl Workspace {
                             .when(count > 1, |d| {
                                 d.child(
                                     div()
-                                        .h(rems(1.))
+                                        .h(rems(18. / 16.))
                                         .min_w(rems(1.))
                                         .px(rems(4. / 16.))
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .rounded(rems(5. / 16.))
-                                        .bg(ui::surface_hover().opacity(0.7))
-                                        .text_size(rems(10. / 16.))
+                                        .border_1()
+                                        .border_color(ui::border())
+                                        .bg(ui::raised())
+                                        .font_family(ui::mono())
+                                        .text_size(rems(11. / 16.))
                                         .line_height(relative(1.))
                                         .text_color(ui::muted())
-                                        .when(bbc, |d| {
-                                            d.h(rems(18. / 16.))
-                                                .font_family(ui::mono())
-                                                .text_size(rems(11. / 16.))
-                                                .border_1()
-                                                .border_color(ui::border())
-                                                .bg(ui::raised())
-                                        })
                                         .child(count.to_string()),
                                 )
                             })
@@ -471,8 +394,8 @@ impl Workspace {
                                     .justify_center()
                                     .rounded(rems(5. / 16.))
                                     .text_color(ui::faint())
-                                    .when(bbc, |d| d.flex_none())
-                                    .when(!bbc || !active, |d| {
+                                    .flex_none()
+                                    .when(!active, |d| {
                                         d.invisible().group_hover("tab", |s| s.visible())
                                     })
                                     .hover(|s| s.bg(ui::surface_hover()).text_color(ui::fg()))
@@ -481,10 +404,7 @@ impl Workspace {
                                         this.close_tab(i, window, cx);
                                     }))
                                     .child(Icon::new(IconName::X).xsmall()),
-                            )
-                            .when(!bbc && running && !needs_you, |d| {
-                                d.child(ui::tab_work_orbit(rems(8. / 16.), cx.reduce_motion()))
-                            });
+                            );
                         // Tabs keep a readable width (long titles end in …) and the
                         // strip scrolls sideways when they don't all fit, so every tab
                         // stays reachable and the title bar's buttons keep their place.
@@ -494,7 +414,7 @@ impl Workspace {
                                 div()
                                     .flex()
                                     .min_w_0()
-                                    .max_w(rems((if bbc { 300. } else { TAB_MAX_WIDTH }) / 16.))
+                                    .max_w(rems(TAB_MAX_WIDTH / 16.))
                                     .child(item),
                             ),
                         )
@@ -515,7 +435,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .child(
                         title_button("new-tab", IconName::Plus)
-                            .when(bbc, |button| button.size(rems(32. / 16.)))
+                            .size(rems(32. / 16.))
                             .tooltip(ui::with_action_keys(
                                 &language::text(cx, "workspace.tabs.new"),
                                 &NewTab,
@@ -965,8 +885,7 @@ impl Workspace {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .rounded_xl()
-            .when(ui::bbc(), |d| d.rounded(rems(8. / 16.)))
+            .rounded(rems(8. / 16.))
             .bg(ui::panel())
             // The edge Panel borders chose (neutral by default, clear when
             // Off); a split's focused pane shows the petal instead. The width
@@ -1177,10 +1096,10 @@ impl Workspace {
     }
 }
 
-/// Height of the title bar's pills, tabs and buttons.
+/// Height of the title bar's pills and buttons.
 pub(super) const TITLE_ITEM: f32 = 28.;
 /// Widest a horizontal tab grows (at 100%); longer titles end in …
-const TAB_MAX_WIDTH: f32 = 200.;
+const TAB_MAX_WIDTH: f32 = 300.;
 
 /// A quiet square icon button for the title bar.
 pub(super) fn title_button(id: &'static str, icon: IconName) -> ActionButton {

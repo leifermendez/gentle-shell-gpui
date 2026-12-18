@@ -60,7 +60,6 @@ impl SettingsView {
                     .map(|(style, label)| Choice {
                         label: label.into(),
                         thumb: miniatures::input(*style).into_any_element(),
-                        trailing: None,
                     })
                     .collect();
                 stacked(
@@ -135,7 +134,6 @@ impl SettingsView {
                         label: label.into(),
                         thumb: miniatures::width(input, *width == ChatWidth::Reading)
                             .into_any_element(),
-                        trailing: None,
                     })
                     .collect();
                 stacked(

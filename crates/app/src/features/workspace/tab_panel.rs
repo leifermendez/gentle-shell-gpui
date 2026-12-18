@@ -186,7 +186,7 @@ impl Workspace {
     }
 
     /// One of the sidebar footer's two new-tab tiles: a `surface` button the
-    /// height of a field with its icon and label, lifting to `fg` on hover;
+    /// height of a field with its icon and label;
     /// the tooltip names the tab and its shortcut.
     pub(super) fn new_tab_tile(
         id: &'static str,
@@ -199,26 +199,19 @@ impl Workspace {
             .id(id)
             .flex_1()
             .min_w_0()
-            .h(rems(34. / 16.))
+            .h(rems(32. / 16.))
             .px_2()
-            .gap_2()
+            .gap_1p5()
             .justify_center()
-            .rounded_lg()
+            .rounded(rems(8. / 16.))
+            .border_1()
+            .border_color(ui::control_border())
             .bg(ui::surface())
             .cursor_pointer()
-            .text_size(rems(12.5 / 16.))
-            .text_color(ui::muted())
-            .when(ui::bbc(), |d| {
-                d.h(rems(32. / 16.))
-                    .gap_1p5()
-                    .rounded(rems(8. / 16.))
-                    .border_1()
-                    .border_color(ui::control_border())
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(rems(14. / 16.))
-                    .text_color(ui::fg())
-            })
-            .hover(|s| s.bg(ui::surface_hover()).text_color(ui::fg()))
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(rems(14. / 16.))
+            .text_color(ui::fg())
+            .hover(|s| s.bg(ui::surface_hover()))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(on_click)
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

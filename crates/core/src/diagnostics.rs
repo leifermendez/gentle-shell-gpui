@@ -64,8 +64,7 @@ pub struct AppSample {
     pub cpu: f32,
     pub rss_mb: f64,
     pub windows: usize,
-    /// The active theme and how much its scene moves now (the motion
-    /// choice eased by the power state, or `Hidden` with its decorations off).
+    /// The active BBC mode and Agent UI motion after power limits.
     pub theme: String,
     pub motion: String,
     /// Frames asked for per second, by the source line that asked.
@@ -481,7 +480,7 @@ pub fn report(recording: &str) -> String {
         windows.peak
     ));
     line(String::new());
-    line("App CPU by theme (scene motion)".into());
+    line("App CPU by theme (Agent UI motion)".into());
     let mut ranked: Vec<_> = themes.iter().collect();
     ranked.sort_by(|a, b| b.1.average(b.1.seen).total_cmp(&a.1.average(a.1.seen)));
     for (theme, stat) in ranked {

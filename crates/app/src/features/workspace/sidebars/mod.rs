@@ -44,8 +44,12 @@ pub(super) fn status_light(color: Option<Hsla>) -> Div {
         )
 }
 
-pub(super) fn working_color() -> Hsla {
-    if ui::bbc() { ui::info() } else { ui::accent() }
+pub(super) fn activity_color(running: bool, needs_you: bool) -> Option<Hsla> {
+    if needs_you {
+        Some(ui::warning())
+    } else {
+        running.then(ui::info)
+    }
 }
 
 /// One tab as the sidebar draws it.
@@ -75,25 +79,10 @@ pub(super) struct TabEntry {
 }
 
 impl TabEntry {
-    /// The kind icon carries the tab's state, like the horizontal strip:
-    /// amber when an agent needs you, the accent while one works.
+    /// The kind icon carries the tab's state, like the horizontal strip.
     pub fn tone(&self) -> Hsla {
-        if self.needs_you {
-            ui::warning()
-        } else if self.running {
-            working_color()
-        } else if self.shown {
-            ui::fg()
-        } else {
-            ui::muted()
-        }
-    }
-
-    /// The expanded navigator's inline loading, attention or failure
-    /// indicator.
-    pub fn status_dot(&self, reduce_motion: bool) -> Option<Div> {
-        expanded_agent_status(self.running, self.needs_you, reduce_motion)
-            .or_else(|| self.failed.then(failed_agent_status))
+        activity_color(self.running, self.needs_you)
+            .unwrap_or_else(|| if self.shown { ui::fg() } else { ui::muted() })
     }
 
     pub fn tooltip(&self, cx: &App) -> SharedString {
@@ -111,50 +100,6 @@ impl TabEntry {
     }
 }
 
-/// Keep the loading indicator in the same slot as the attention dot.
-/// No perimeter animation in expanded rows.
-fn expanded_agent_status(running: bool, needs_you: bool, reduce_motion: bool) -> Option<Div> {
-    if !running && !needs_you {
-        return None;
-    }
-    if ui::bbc() {
-        return Some(status_light(Some(if needs_you {
-            ui::warning()
-        } else {
-            ui::info()
-        })));
-    }
-    let slot = h_flex()
-        .flex_none()
-        .size(rems(12. / 16.))
-        .items_center()
-        .justify_center();
-    Some(if needs_you {
-        slot.child(div().size(rems(6. / 16.)).rounded_full().bg(ui::warning()))
-    } else if reduce_motion {
-        slot.child(
-            Icon::new(IconName::Loader)
-                .xsmall()
-                .text_color(ui::accent()),
-        )
-    } else {
-        slot.child(ui::spinner(gpui_kit::component::Size::XSmall, ui::accent()))
-    })
-}
-
-/// A red dot in the same slot: the agent stopped, failing.
-fn failed_agent_status() -> Div {
-    if ui::bbc() {
-        return status_light(Some(ui::danger()));
-    }
-    h_flex()
-        .flex_none()
-        .size(rems(12. / 16.))
-        .items_center()
-        .justify_center()
-        .child(div().size(rems(6. / 16.)).rounded_full().bg(ui::danger()))
-}
-
 /// One workspace as the sidebar draws it.
 pub(super) struct SpaceEntry {
     pub index: usize,
@@ -166,8 +111,7 @@ pub(super) struct SpaceEntry {
 }
 
 impl SpaceEntry {
-    /// The workspace switcher's dot: amber when an agent needs you, the
-    /// accent while one works.
+    /// The workspace switcher's dot prioritizes agents that need attention.
     pub fn dot(&self, cx: &App) -> Option<(Hsla, String)> {
         if self.activity.needs_you > 0 {
             Some((
@@ -176,7 +120,7 @@ impl SpaceEntry {
             ))
         } else if self.activity.working > 0 {
             Some((
-                working_color(),
+                ui::info(),
                 language::text(cx, "workspace.sidebar.entry.working"),
             ))
         } else {
@@ -493,13 +437,7 @@ impl Workspace {
     }
 
     /// A tab's title, or the rename field while it is being renamed.
-    pub(super) fn tab_title(
-        &self,
-        tab: &TabEntry,
-        size: f32,
-        color: Hsla,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn tab_title(&self, tab: &TabEntry, cx: &mut Context<Self>) -> AnyElement {
         if let Some(rename) = self
             .renaming
             .as_ref()
@@ -523,8 +461,8 @@ impl Workspace {
             .overflow_hidden()
             .text_ellipsis()
             .whitespace_nowrap()
-            .text_size(rems(size / 16.))
-            .text_color(color)
+            .text_size(rems(14. / 16.))
+            .text_color(ui::fg())
             .child(tab.title.clone())
             .into_any_element()
     }
@@ -567,9 +505,9 @@ impl Workspace {
     ) -> Div {
         h_flex()
             .flex_none()
-            .p_2()
-            .gap_1p5()
-            .when(ui::bbc(), |d| d.py_3().gap_2())
+            .px_2()
+            .py_3()
+            .gap_2()
             .child(Self::new_tab_tile(
                 agent,
                 IconName::Bot,

@@ -29,39 +29,28 @@ pub(super) enum Group {
     TaskList,
     Tabs,
     Navigator,
-    /// One of the theme library's groups, by its place on the page.
-    Themes(usize),
-    BackgroundFit,
+    Themes,
     PanelBorders,
 }
 
 impl Group {
     fn id(self) -> &'static str {
-        const THEMES: [&str; 4] = [
-            "appearance-choice-themes-0",
-            "appearance-choice-themes-1",
-            "appearance-choice-themes-2",
-            "appearance-choice-themes-3",
-        ];
         match self {
             Group::Input => "appearance-choice-input",
             Group::Width => "appearance-choice-width",
             Group::TaskList => "appearance-choice-task-list",
             Group::Tabs => "appearance-choice-tabs",
             Group::Navigator => "appearance-choice-navigator",
-            Group::Themes(group) => THEMES[group.min(THEMES.len() - 1)],
-            Group::BackgroundFit => "appearance-choice-background-fit",
+            Group::Themes => "appearance-choice-themes",
             Group::PanelBorders => "appearance-choice-panel-borders",
         }
     }
 }
 
-/// One choice: its label, its miniature and, after the label, an action of
-/// its own (a theme's Share).
+/// One choice and its miniature.
 pub(super) struct Choice {
     pub label: SharedString,
     pub thumb: AnyElement,
-    pub trailing: Option<AnyElement>,
 }
 
 /// What the miniatures keep between frames.
@@ -72,8 +61,7 @@ pub(super) struct Previews {
     width: Rc<Cell<f32>>,
     /// The tile under the pointer, or the one the arrows moved to.
     pointed: Option<(Group, usize)>,
-    /// One focus handle per tile, by group, made as a grid first draws that
-    /// many (the theme library's groups change with the search).
+    /// One focus handle per tile, allocated when its group first draws.
     focus: RefCell<HashMap<Group, Vec<FocusHandle>>>,
 }
 
@@ -94,7 +82,7 @@ impl SettingsView {
     /// last, from that page's grids.
     pub(super) fn preview_fit(&self) -> Fit {
         let grids: &[Grid] = match self.page {
-            SettingsPage::AppearanceThemes => &Grid::THEMES,
+            SettingsPage::AppearanceThemes => &[Grid::PAIR],
             SettingsPage::AppearanceEffects => &Grid::EFFECTS,
             SettingsPage::AppearanceTools => &Grid::TOOLS,
             _ => &Grid::WORKSPACE,
@@ -225,8 +213,7 @@ impl SettingsView {
                                 d.child(
                                     Icon::new(IconName::Check).xsmall().text_color(ui::accent()),
                                 )
-                            })
-                            .children(choice.trailing),
+                            }),
                     )
             }))
     }
@@ -397,39 +384,37 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_theme_miniature_applies_its_theme(cx: &mut TestAppContext) {
+    fn bbc_themes_remain_selectable_when_stacked(cx: &mut TestAppContext) {
         use crate::features::workspace::{isolate_test_homes, settings_capture_window};
         if isolate_test_homes(
-            "features::settings::previews::tests::a_theme_miniature_applies_its_theme",
+            "features::settings::previews::tests::bbc_themes_remain_selectable_when_stacked",
         ) {
             return;
         }
         let (settings, mut cx) = settings_capture_window(cx);
         open(&settings, SettingsPage::AppearanceThemes, &mut cx);
-        assert_eq!(fit(&settings, &mut cx), Fit::Spacious);
-        // The first group is Gentle Shell's own themes, in catalog order.
-        let second = cx.update(|_, cx| {
-            let state = cx.global::<themes::Themes>();
-            state
-                .catalog
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.source == themes::Source::Gentle)
-                .nth(1)
-                .map(|(i, _)| i)
-                .expect("two BBC Shell themes")
-        });
-        scroll_to(&settings, "appearance-choice-themes-0-1", &mut cx);
-        let tile = cx.debug_bounds("appearance-choice-themes-0-1").unwrap();
-        cx.simulate_click(tile.center(), Modifiers::none());
-        let active = cx.update(|_, cx| cx.global::<themes::Themes>().active);
-        assert_eq!(active, second);
+        let first = cx.debug_bounds("appearance-choice-themes-0").unwrap();
+        let second = cx.debug_bounds("appearance-choice-themes-1").unwrap();
+        assert_eq!(first.top(), second.top());
+        assert!(cx.debug_bounds("appearance-choice-themes-2").is_none());
+        cx.simulate_click(second.center(), Modifiers::none());
+        let light = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.global::<themes::Themes>().active_theme().light)
+        };
+        let was_light = light(&mut cx);
 
-        // Narrowest: today's theme cards, no miniatures.
         cx.simulate_resize(size(px(360.), px(900.)));
         draw(&mut cx);
-        assert_eq!(fit(&settings, &mut cx), Fit::Compact);
-        assert!(cx.debug_bounds("appearance-choice-themes-0-0").is_none());
+        let first = cx.debug_bounds("appearance-choice-themes-0").unwrap();
+        let second = cx.debug_bounds("appearance-choice-themes-1").unwrap();
+        assert!(first.bottom() <= second.top());
+        assert_eq!(light(&mut cx), was_light);
+        cx.simulate_click(first.center(), Modifiers::none());
+        assert_ne!(light(&mut cx), was_light);
+        cx.simulate_keystrokes("down");
+        draw(&mut cx);
+        press_enter(&mut cx);
+        assert_eq!(light(&mut cx), was_light);
     }
 
     #[gpui::test]

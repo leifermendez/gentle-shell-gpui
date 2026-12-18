@@ -49,16 +49,6 @@
       "reason": "CSS pixel unit"
     },
     {
-      "file": "crates/app/src/features/settings/theme.rs",
-      "literal": "Aa",
-      "reason": "sample glyphs in the theme preview"
-    },
-    {
-      "file": "crates/app/src/features/settings/theme.rs",
-      "literal": "ok",
-      "reason": "sample terminal output in the theme preview"
-    },
-    {
       "file": "crates/app/src/features/settings/packages.rs",
       "literal": "gentle-shell remove",
       "reason": "a CLI command shown as a tooltip"

@@ -42,8 +42,8 @@ impl SessionView {
         let radius = match style {
             InputStyle::Prompt => return None,
             InputStyle::Bar => rems((6. + GAP) / 16.),
-            InputStyle::Card if ui::bbc() => rems((8. + GAP) / 16.),
-            _ => rems(99.),
+            InputStyle::Card => rems((8. + GAP) / 16.),
+            InputStyle::Pill | InputStyle::Soft => rems(99.),
         };
         self.busy().then(|| {
             self.live_slots
@@ -412,12 +412,12 @@ impl SessionView {
     }
 
     /// The text field; a click anywhere in it focuses the text area.
-    fn render_text_field(&self, ready: bool, bbc_card: bool, cx: &mut Context<Self>) -> Div {
+    fn render_text_field(&self, ready: bool, card: bool, cx: &mut Context<Self>) -> Div {
         let weak = cx.entity().downgrade();
         div()
             .min_w_0()
             .text_size(rems(14. / 16.))
-            .when(bbc_card, |d| d.min_h(rems(46. / 16.)))
+            .when(card, |d| d.min_h(rems(46. / 16.)))
             .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
@@ -429,7 +429,7 @@ impl SessionView {
             .child(
                 Textarea::new(&self.composer)
                     .appearance(false)
-                    .when(bbc_card, |field| {
+                    .when(card, |field| {
                         field
                             .text_size(rems(15. / 16.))
                             .line_height(relative(TEXT_LINE))
@@ -585,7 +585,6 @@ impl SessionView {
             .map(|at| (at.elapsed().as_secs_f32() / PULSE.as_secs_f32()).min(1.))
             .unwrap_or(1.);
         let out = px(-REACH * (std::f32::consts::PI * ease_in_out(t)).sin());
-        let bbc = ui::bbc();
         div()
             .absolute()
             .top(out)
@@ -593,21 +592,14 @@ impl SessionView {
             .left(out)
             .right(out)
             .border_1()
-            .border_color(match (bbc, self.composer_focused) {
-                (true, true) => ui::primary(),
-                (true, false) => ui::border_strong(),
-                (false, true) => ui::petal().opacity(0.45),
-                (false, false) => ui::border(),
+            .border_color(if self.composer_focused {
+                ui::primary()
+            } else {
+                ui::border_strong()
             })
             .bg(ui::surface())
-            .map(|d| {
-                if bbc {
-                    d.rounded(rems(14. / 16.))
-                        .shadow(ui::elevation(ui::Elevation::Composer))
-                } else {
-                    d.rounded_2xl().shadow_lg()
-                }
-            })
+            .rounded(rems(14. / 16.))
+            .shadow(ui::elevation(ui::Elevation::Composer))
     }
 
     /// The composer in the chosen input style, and for Prompt the status
@@ -624,13 +616,13 @@ impl SessionView {
         let busy = self.busy();
         let ready = self.backend.is_ready();
         let style = crate::features::session::input_style::style(cx);
-        let bbc_card = style == InputStyle::Card && ui::bbc();
+        let card = style == InputStyle::Card;
         let width = self.pane_width.get();
         let max = super::super::chat_width::cap(COMPOSER_MAX, cx);
         let narrow = width < f32::from(rems(NARROW / 16.).to_pixels(rem_size));
         // Leave the model and context controls their usual budget before
-        // adding the action label and the wider gaps in the BBC card.
-        let roomy = bbc_card
+        // adding the action label and the wider gaps in the card.
+        let roomy = card
             && super::composer_width(width, rem_size, max)
                 >= rems((NARROW + 80.) / 16.).to_pixels(rem_size);
         let stop_now = self.stoppable() && empty;
@@ -644,7 +636,7 @@ impl SessionView {
             InputStyle::Bar => self.bar_action(stop_now, empty || !ready, send_tip, cx),
             InputStyle::Prompt => self.console_action(stop_now, empty || !ready, send_tip, cx),
             InputStyle::Soft => self.soft_action(stop_now, empty || !ready, send_tip, cx),
-            InputStyle::Card if bbc_card => {
+            InputStyle::Card => {
                 let button = if stop_now {
                     Button::new("stop")
                         .border_color(ui::control_border())
@@ -676,7 +668,7 @@ impl SessionView {
                     })
                     .into_any_element()
             }
-            _ if stop_now => Button::new("stop")
+            InputStyle::Pill if stop_now => Button::new("stop")
                 .small()
                 .danger()
                 .rounded(px(999.))
@@ -684,7 +676,7 @@ impl SessionView {
                 .tooltip(stop_tip(cx))
                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
                 .into_any_element(),
-            _ => Button::new("send")
+            InputStyle::Pill => Button::new("send")
                 .small()
                 .primary()
                 .rounded(px(999.))
@@ -705,7 +697,7 @@ impl SessionView {
             .ghost()
             .xsmall()
             .text_color(ui::muted())
-            .when(bbc_card, |b| {
+            .when(card, |b| {
                 b.small()
                     .size(rems(if collapse { 24. } else { 30. } / 16.))
                     .text_color(ui::faint())
@@ -725,13 +717,13 @@ impl SessionView {
             .flex_shrink(1.)
             .gap_1p5()
             .items_center()
-            .when(bbc_card, |d| d.flex_1().flex_wrap())
+            .when(card, |d| d.flex_1().flex_wrap())
             .child(
                 div()
                     .min_w_0()
                     .flex_shrink(1.)
                     .overflow_hidden()
-                    .when(bbc_card, |d| {
+                    .when(card, |d| {
                         d.max_w_full()
                             .rounded_lg()
                             .py(rems(3. / 16.))
@@ -807,7 +799,7 @@ impl SessionView {
             }
         };
         let attachments = self.render_attachments(cx);
-        let text = self.render_text_field(ready, bbc_card, cx);
+        let text = self.render_text_field(ready, card, cx);
 
         let mut strip = None;
         let composer = match style {
@@ -827,26 +819,19 @@ impl SessionView {
                             .gap_2()
                             // The native text area already insets its text by
                             // 10 px horizontally and 8 px vertically.
-                            .map(|d| {
-                                if bbc_card {
-                                    d.px_1p5().pt_1p5()
-                                } else if narrow {
-                                    d.px_3().pt_4()
-                                } else {
-                                    d.px_4().pt_4()
-                                }
-                            })
+                            .px_1p5()
+                            .pt_1p5()
                             .pb_2p5()
                             .children(attachments)
                             .child(text)
                             .child(
                                 row()
-                                    .when(bbc_card, |d| d.pl_1p5().pr_1())
-                                    .when(bbc_card && collapse, |d| d.gap_1())
+                                    .pl_1p5()
+                                    .pr_1()
+                                    .when(collapse, |d| d.gap_1())
                                     .when(roomy, |d| d.gap_2p5())
                                     .child(attach)
                                     .child(controls)
-                                    .when(!bbc_card, |d| d.child(spacer()))
                                     .children(ring)
                                     .children(usage)
                                     .child(action),
@@ -1035,7 +1020,7 @@ impl SessionView {
             .min_w_0()
             .when(!self.extension.dialogs.is_empty(), |d| d.min_h_0())
             .when_some(max, |d, max| d.max_w(max))
-            .when(bbc_card, |d| d.mb_1p5())
+            .when(card, |d| d.mb_1p5())
             .gap_1p5()
             .children(self.render_history_picker(cx))
             .children(self.render_slash_menu(cx))

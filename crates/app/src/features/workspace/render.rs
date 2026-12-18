@@ -11,7 +11,7 @@ pub(super) const TITLE_BAR_HEIGHT: f32 = 36.;
 /// theme, custom and off choices still belong to Panel borders.
 pub(super) fn panel_edge(cx: &App) -> Hsla {
     use crate::shared::panel_borders;
-    if ui::bbc() && panel_borders::choice(cx) == gentle_core::panel_borders::PanelBorders::Neutral {
+    if panel_borders::choice(cx) == gentle_core::panel_borders::PanelBorders::Neutral {
         ui::border()
     } else {
         panel_borders::edge(cx)
@@ -28,8 +28,7 @@ fn sidebar_surface(side: Side, edge: Hsla, content: impl IntoElement) -> Div {
             Side::Tabs => "tabs-slide-surface".into(),
             Side::Files => "files-slide-surface".into(),
         })
-        .rounded_xl()
-        .when(ui::bbc(), |d| d.rounded(rems(8. / 16.)))
+        .rounded(rems(8. / 16.))
         .bg(ui::panel())
         .border_1()
         .border_color(edge)
@@ -289,8 +288,7 @@ impl Render for Workspace {
         let geometry = plan.layout;
         let (tabs_width, tabs_gap) = geometry.tabs;
         // During a slide the actual width can be below the minimum.
-        let show_brand = ui::bbc()
-            && tabs_width >= gentle_core::workspaces::SIDEBAR_MIN_WIDTH
+        let show_brand = tabs_width >= gentle_core::workspaces::SIDEBAR_MIN_WIDTH
             && f32::from(window.viewport_size().height) / scale
                 >= TITLE_BAR_HEIGHT + responsive::ROW_GAP + sidebars::BRANDED_NAV_HEIGHT;
         let (files_width, files_gap) = geometry.files;
@@ -588,10 +586,8 @@ impl Render for Workspace {
                         cx.listener(|this, _, window, cx| this.request_quit(window, cx)),
                     )
                     .h(rems(TITLE_BAR_HEIGHT / 16.))
-                    .bg(gpui_kit::transparent_black())
-                    .when(ui::bbc(), |bar| {
-                        bar.bg(ui::panel()).border_color(ui::border())
-                    })
+                    .bg(ui::panel())
+                    .border_color(ui::border())
                     .child(
                         h_flex()
                             // Fill gpui-component's bar without counting toward
@@ -639,15 +635,6 @@ impl Render for Workspace {
                                                 cx.stop_propagation()
                                             })
                                             .debug_selector(|| "title-new-workspace".into()),
-                                        )
-                                    })
-                                    .when(horizontal_tabs && !ui::bbc(), |row| {
-                                        row.child(
-                                            div()
-                                                .flex_none()
-                                                .w(px(1.))
-                                                .h(rems(14. / 16.))
-                                                .bg(ui::border()),
                                         )
                                     })
                                     .when(horizontal_tabs, |row| row.child(self.render_tabs(cx))),

@@ -152,18 +152,14 @@ pub(super) fn initials(name: &str, words: usize) -> String {
     out
 }
 
-/// The small square badge of the title bar's workspace chip and the tree
-/// navigators.
+/// The small square badge of the title bar's workspace chip.
 pub(super) fn workspace_avatar(mark: &Mark) -> Div {
     badge_tile(mark, 18., 5., 1)
 }
 
-/// Use a neutral monogram for an uncustomized BBC workspace. Keep the
+/// Use a neutral monogram for an uncustomized workspace. Keep the
 /// user's chosen logo, shape, color or icon when they have set one.
 pub(super) fn navigator_avatar(mark: &Mark, current: bool) -> Div {
-    if !ui::bbc() {
-        return workspace_avatar(mark);
-    }
     if mark.badge.logo.is_some() || mark.badge.icon.is_some() || mark.badge.color.is_some() {
         return badge_tile(mark, 32., 8., 1);
     }

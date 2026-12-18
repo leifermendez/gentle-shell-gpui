@@ -63,20 +63,7 @@ Four static passes covered the working tree: file inventory and byte-for-byte du
 | `crates/app/assets/providers/*.svg` | Identify the named provider in the desktop interface. |
 | `crates/app/src/platform/desktop_entry/icon-v1.png` | Identify the app in the Linux desktop launcher. |
 | `crates/app/src/platform/desktop_entry/launcher-v1.desktop` | Provide the versioned Linux launcher entry managed by the app. |
-| `crates/app/themes/*.json` | Supply the named built-in desktop palette. |
-| `crates/app/themes/GUIDE.md` | Explain how to create and customize a theme. |
-| `crates/app/themes/examples/*.json` | Pair theme colors with a scene and its background settings. |
-| `crates/app/themes/scenes/LICENSE` | Preserve the license for adapted background scenes. |
-| `crates/app/themes/scenes/cloud-drift.js` | Draw moving cloud layers and a flock of birds behind the workspace. |
-| `crates/app/themes/scenes/fireflies.js` | Animate luminous firefly sprites in the theme backdrop. |
-| `crates/app/themes/scenes/honu-lagoon.js` | Render the lagoon reef and rising bubbles in a character grid. |
-| `crates/app/themes/scenes/jellyfish.js` | Animate colored jellyfish for the underwater backdrop. |
-| `crates/app/themes/scenes/koi-pond.js` | Animate koi among lilies, lotus flowers and ripples. |
-| `crates/app/themes/scenes/lantern-night.js` | Render the lanterns of the night theme. |
-| `crates/app/themes/scenes/moonlit.js` | Paint the Moonlit night sky in the scene runtime. |
-| `crates/app/themes/scenes/neon-rain.js` | Animate the neon rain backdrop behind the workspace. |
-| `crates/app/themes/scenes/rosefall.js` | Draw the falling petals shared by the Rosefall palettes. |
-| `crates/app/themes/scenes/snow-cabin.js` | Render the snow-covered cabin backdrop. |
+| `crates/app/themes/BBC-Shell*.json` | Supply BBC Shell’s built-in dark and light palettes. |
 | `crates/core/Cargo.toml` | Declare the UI-independent rules and parsing library. |
 | `crates/core/locales/en.json` | Define interface text keys and the English fallback. |
 | `crates/core/locales/es.json` | Provide Spanish translations of the interface catalog. |
