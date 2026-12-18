@@ -8,7 +8,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{AFTER_INTRO, WelcomeView, finale};
+use super::{AFTER_INTRO, WelcomeView};
 use crate::shared::banner::{WRITE, banner};
 use crate::shared::language;
 use crate::shared::ui;
@@ -162,7 +162,6 @@ impl WelcomeView {
 impl Render for WelcomeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.setup.read(cx).ready();
-        let entrance = self.finale.is_some();
         let macos = cfg!(target_os = "macos");
         let root = div()
             .id("welcome")
@@ -177,14 +176,11 @@ impl Render for WelcomeView {
             .bg(ui::screen_bg())
             .child(
                 // A soft glow from the top: petal while setting up, green once
-                // everything required is ready, a brighter petal for the
-                // entrance.
+                // everything required is ready.
                 div().absolute().inset_0().bg(linear_gradient(
                     180.,
                     linear_color_stop(
-                        if entrance {
-                            ui::petal().opacity(0.18)
-                        } else if ready {
+                        if ready {
                             ui::success().opacity(0.10)
                         } else {
                             ui::petal().opacity(0.10)
@@ -194,21 +190,6 @@ impl Render for WelcomeView {
                     linear_color_stop(ui::petal().opacity(0.), 0.6),
                 )),
             );
-        if entrance {
-            // The entrance, then the screen dissolves into the app.
-            return root
-                .child(finale::render(self.banner))
-                .with_animation(
-                    "welcome-dissolve",
-                    Animation::new(finale::FINALE),
-                    |el, t| {
-                        let fade = ((t - finale::DISSOLVE) / (1. - finale::DISSOLVE)).clamp(0., 1.);
-                        // Smoothstep: eases into the fade and out of it.
-                        el.opacity(1. - fade * fade * (3. - 2. * fade))
-                    },
-                )
-                .into_any_element();
-        }
         root.child(
             v_flex()
                 .size_full()

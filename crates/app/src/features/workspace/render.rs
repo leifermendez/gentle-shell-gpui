@@ -1111,9 +1111,6 @@ impl Render for Workspace {
             })
             .when_some(self.surge, |root, (run, _, level)| {
                 root.child(crate::shared::surge::overlay(run, level))
-            })
-            .when_some(crate::features::hydration::playing(cx), |root, run| {
-                root.child(crate::features::hydration::overlay(run, cx))
             });
         // Siblings: keys typed in the floating PTY never dispatch into the
         // screens, panes or workspace shortcuts underneath it.
@@ -1202,7 +1199,6 @@ pub(super) mod tests {
             crate::shared::backdrop::init(cx);
             crate::features::browser::init(cx);
             crate::features::app_update::init(cx);
-            crate::features::hydration::init(cx);
         });
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -1470,7 +1466,6 @@ pub(super) mod tests {
             crate::shared::backdrop::init(cx);
             crate::features::browser::init(cx);
             crate::features::app_update::init(cx);
-            crate::features::hydration::init(cx);
             cx.bind_keys([KeyBinding::new("ctrl-alt-k", OpenWorkspaces, None)]);
         });
         let downs = Rc::new(Cell::new(0usize));

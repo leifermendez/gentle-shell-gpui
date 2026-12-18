@@ -12,7 +12,7 @@ Everything BBC Shell does, screen by screen. The [README](../README.md) is the s
 | [Generative UI](#generative-ui) | Diagrams, panels, run plans, change review, sequence diagrams, data models, state machines, timelines and HTML pages. |
 | [Agents and control](#agents-and-control) | Agents, profiles, permissions, review mode, where agents run, providers, and usage. |
 | [Build, test and preview](#build-test-and-preview) | The design canvas, the in-app browser, devices, Maestro and architecture docs. |
-| [Make it yours](#make-it-yours) | Configuration, BBC light and dark modes, music and the water reminder. |
+| [Make it yours](#make-it-yours) | Configuration, BBC light and dark modes, and music. |
 | [Known gaps](#known-gaps) | What is missing or not tested yet. |
 
 <p align="center">
@@ -703,8 +703,6 @@ Your existing agent engine setup: home, models, profiles, sign-ins, permission m
 
 **Agent engine updated outside the app** (`gentle-shell upgrade` in a terminal, gentle-ai's installer): new agent tabs start on it, and when the window comes to the front, and every minute while it is there, a notice names the version now installed and offers **Restart tabs** for the open tabs still on the previous one; they resume their conversations, and a tab mid-turn switches when the turn ends. Each installed version is offered once. Agents running in WSL, a VM or a container are asked again at most every 10 minutes.
 
-**Typing kisses** (Configuration › Appearance): Auto, the default, lets the composer blow small pixel kisses and hearts from the caret as you type, none while the system asks to reduce motion; Off stops them for this app only (`composerParticles` in `settings.json`).
-
 **Panel borders** (Configuration › Appearance): Neutral, the default, outlines panes, sidebars and docks with a thin light line over dark themes (dark over light ones), as in Tern. Theme uses the theme's border color instead, Custom a color you pick beside it, and Off separates them with space only (`panelBorders` and `panelBorderColor` in `settings.json`). A split's focused pane keeps its petal edge either way.
 
 **Appearance previews.** In **Visual effects** each **Panel borders** choice shows two panels with the edge it draws; in **Tool placement** each destination is a miniature window with its place lit and the tools placed there (still a drop target). In **Typography** the open font list draws every family in itself beside a short specimen, and each picker starts with a glyph in the family it uses. A click, or Enter after the arrows, applies a tile exactly as the plain control did; a narrower Configuration shows two per row, then today's controls with a note to widen it.
@@ -725,21 +723,6 @@ The agent engine's `/gentle:music` player, gentle-stream, in the title bar: endl
 <br>
 
 The ♪ button opens a small player: the piece and its key and tempo, a live rose spectrum, play/pause, next piece, volume, and a mood field ("rainy night in a small café", any language) that recomposes the music at the next bar. A mood is one call to the agent engine's default model (its tokens and cost show after). The music keeps playing with the player closed; quitting the app stops music the app started. macOS and Linux.
-
-</details>
-
----
-
-### Water reminder — Time for some water
-
-From the moment the app opens, every so often (20 min to 2 hours, 1 hour by default) pixel water drops rain over the window, splash where they land and fill a glass on a card that says it's time for some water; then it all fades by itself.
-
-<details>
-<summary><kbd>More</kbd> <strong>Timing and settings</strong></summary>
-
-<br>
-
-On by default; Configuration → Water reminder turns it off, changes how often (it keeps counting from when the app opened) and has Show it now. Saved in the app's `settings.json` (`hydration`). With reduced motion only the card shows.
 
 </details>
 

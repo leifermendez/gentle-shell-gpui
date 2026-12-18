@@ -282,7 +282,6 @@ Your existing agent engine setup (home, models, profiles, sign-ins, permission m
 
 - **BBC Shell**: choose dark or light under Appearance → Themes. Both modes apply to the workspace and terminal.
 - **Music (♪)**: endless music composed live by gentle-stream, from lo-fi to chiptune.
-- **Water reminder**: every so often, pixel drops fill a glass to remind you to drink some water.
 
 **[Docs →](docs/features.md#make-it-yours)**
 

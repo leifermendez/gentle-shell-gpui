@@ -143,8 +143,7 @@ pub(super) enum SettingsPage {
     IntegrationsMusic,
     IntegrationsTower,
     RemoteAccess,
-    NotificationsAlerts,
-    NotificationsWater,
+    Notifications,
     Extensions,
     UpdatesApp,
     UpdatesTools,
@@ -165,7 +164,7 @@ struct PageInfo {
 
 impl SettingsPage {
     /// Every page, in the rail's order.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 31] = [
         Self::GeneralShell,
         Self::GeneralBackend,
         Self::GeneralWorkspaces,
@@ -190,8 +189,7 @@ impl SettingsPage {
         Self::IntegrationsMusic,
         Self::IntegrationsTower,
         Self::RemoteAccess,
-        Self::NotificationsAlerts,
-        Self::NotificationsWater,
+        Self::Notifications,
         Self::Extensions,
         Self::UpdatesApp,
         Self::UpdatesTools,
@@ -271,7 +269,7 @@ impl SettingsPage {
                 "settings-nav-appearance-effects",
                 "settings.nav.appearance.effects",
                 "settings.nav.appearance.effects.description",
-                "motion genui animate unfocused typing kisses hearts particles panel borders border outline edge lines movimiento bordes",
+                "motion genui animate unfocused panel borders border outline edge lines movimiento bordes",
             ),
             Self::AppearanceTerminal => (
                 C::Appearance,
@@ -371,19 +369,12 @@ impl SettingsPage {
                 "settings.nav.remote_access.description",
                 "remote access host hosting listen listening address port reach reachable pair pairing code qr link phone paired devices revoke connections network lan vpn tailscale",
             ),
-            Self::NotificationsAlerts => (
+            Self::Notifications => (
                 C::Notifications,
                 "settings-nav-notifications-alerts",
-                "settings.nav.notifications.alerts",
-                "settings.nav.notifications.alerts.description",
+                "settings.nav.notifications",
+                "settings.nav.notifications.description",
                 "notification notifications sounds alert alerts toggle status turn ended needs you context threshold preview",
-            ),
-            Self::NotificationsWater => (
-                C::Notifications,
-                "settings-nav-notifications-water",
-                "settings.nav.notifications.water",
-                "settings.nav.notifications.water.description",
-                "water hydration reminder frequency",
             ),
             Self::Extensions => (
                 C::Extensions,
@@ -774,10 +765,17 @@ mod tests {
             }
         }
         assert_eq!(order, Category::ALL, "a category's pages sit together");
-        // Remote access and Extensions are each their own page; the others
-        // unfold.
+        // Single-page categories open directly, without a second click.
         let leaves: Vec<_> = Category::ALL.into_iter().filter(|c| !c.unfolds()).collect();
-        assert_eq!(leaves, [Category::RemoteAccess, Category::Extensions]);
+        assert_eq!(
+            leaves,
+            [
+                Category::RemoteAccess,
+                Category::Notifications,
+                Category::Extensions
+            ]
+        );
+        assert_eq!(SettingsPage::Notifications.parent_label(), None);
         assert_eq!(SettingsPage::Extensions.parent_label(), None);
         assert_eq!(SettingsPage::RemoteAccess.parent_label(), None);
         assert_eq!(
@@ -826,9 +824,9 @@ mod tests {
         let text = english();
         let effects = SettingsPage::AppearanceEffects;
         assert!(effects.matches_query("  PaNeL   BORDERS  ", &text));
-        assert!(SettingsPage::NotificationsWater.matches_query("HYDRATION water", &text));
+        assert!(SettingsPage::Notifications.matches_query("ALERTS sounds", &text));
         assert!(SettingsPage::ModelsDefaults.matches_query("thinking effort", &text));
-        assert!(!effects.matches_query("typing no-such-option", &text));
+        assert!(!effects.matches_query("motion no-such-option", &text));
         assert!(!SettingsPage::Extensions.matches_query("theme", &text));
         for page in Category::Appearance.pages() {
             assert!(!page.matches_query("vim keys", &text));
@@ -846,9 +844,7 @@ mod tests {
     #[test]
     fn settings_are_found_on_the_page_that_shows_them() {
         let locations = [
-            ("water reminder", SettingsPage::NotificationsWater),
-            ("hydration", SettingsPage::NotificationsWater),
-            ("sounds", SettingsPage::NotificationsAlerts),
+            ("sounds", SettingsPage::Notifications),
             ("claude bridge", SettingsPage::ModelsProviders),
             ("sign-ins", SettingsPage::ModelsProviders),
             ("mcp servers", SettingsPage::IntegrationsMcp),
@@ -858,7 +854,7 @@ mod tests {
             ("terminal theme", SettingsPage::AppearanceTerminal),
             ("banner", SettingsPage::AppearanceTerminal),
             ("genui motion", SettingsPage::AppearanceEffects),
-            ("typing kisses", SettingsPage::AppearanceEffects),
+            ("animate unfocused", SettingsPage::AppearanceEffects),
             ("bbc light", SettingsPage::AppearanceThemes),
             ("brand kit", SettingsPage::AppearanceThemes),
             ("font", SettingsPage::AppearanceTypography),
@@ -894,7 +890,7 @@ mod tests {
         for (query, owner) in [
             ("panel borders", SettingsPage::AppearanceEffects),
             ("font", SettingsPage::AppearanceTypography),
-            ("hydration", SettingsPage::NotificationsWater),
+            ("context threshold", SettingsPage::Notifications),
             ("vim keys", SettingsPage::KeyboardKeymap),
             ("wsl", SettingsPage::GeneralBackend),
             ("engram version", SettingsPage::UpdatesTools),
@@ -926,7 +922,7 @@ mod tests {
             ("where agents run", SettingsPage::GeneralBackend),
             ("phone", SettingsPage::DevicesDevices),
             ("mcp servers", SettingsPage::IntegrationsMcp),
-            ("notifications", SettingsPage::NotificationsAlerts),
+            ("notifications", SettingsPage::Notifications),
         ] {
             assert_eq!(first(query), Some(owner), "{query:?}");
         }

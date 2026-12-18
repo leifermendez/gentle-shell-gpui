@@ -228,12 +228,6 @@ pub struct SessionView {
     /// When the composer last took the keyboard: its pulse plays for
     /// `PULSE` from then (see `composer_shell`), a frame at a time.
     composer_pulse: Option<std::time::Instant>,
-    /// Pixel kisses floating up from the caret as you type: when each was
-    /// blown, where, and its number (for its own drift and size).
-    kisses: Vec<(std::time::Instant, Point<Pixels>, usize)>,
-    kisses_blown: usize,
-    /// The composer's text length last time, to tell typing from deleting.
-    composer_len: usize,
     /// The `@` file menu's files and highlight (see `view::path_menu`):
     /// references are inline text, so nothing here becomes a tile.
     path_menu: view::PathMenu,
@@ -426,7 +420,6 @@ impl SessionView {
                     InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                     InputEvent::Change => {
                         this.sync_tokens(window, cx);
-                        this.blow_kiss(cx);
                         cx.notify();
                     }
                     InputEvent::Focus | InputEvent::Blur => {
@@ -549,9 +542,6 @@ impl SessionView {
             composer,
             composer_focused: false,
             composer_pulse: None,
-            kisses: Vec::new(),
-            kisses_blown: 0,
-            composer_len: 0,
             path_menu: view::PathMenu::default(),
             attachments: Vec::new(),
             files: Vec::new(),

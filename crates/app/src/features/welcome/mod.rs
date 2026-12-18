@@ -12,7 +12,6 @@ use crate::features::onboarding::{OnboardingEvent, OnboardingView, Probe};
 use crate::features::setup;
 use crate::shared::banner::{self, BannerConfig};
 
-mod finale;
 mod view;
 
 /// How long the banner takes to write itself in.
@@ -37,8 +36,6 @@ pub struct WelcomeView {
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _intro: Task<()>,
-    /// Continue was pressed: the entrance plays, then the screen closes.
-    finale: Option<Task<()>>,
 }
 
 impl EventEmitter<WelcomeEvent> for WelcomeView {}
@@ -68,7 +65,6 @@ impl WelcomeView {
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
             _intro: intro,
-            finale: None,
         }
     }
 
@@ -76,9 +72,9 @@ impl WelcomeView {
         &self.focus
     }
 
-    /// An install or the entrance is running: the screen stays until it ends.
+    /// Keep the screen open while an install is running.
     pub fn busy(&self, cx: &App) -> bool {
-        self.finale.is_some() || self.setup.read(cx).busy()
+        self.setup.read(cx).busy()
     }
 
     /// gentle-shell can start, as of the sequence's last look.
@@ -91,7 +87,7 @@ impl WelcomeView {
     }
 
     /// The footer's main button: Continue once everything required is
-    /// ready (the entrance plays, then the app), else Install everything.
+    /// ready, else Install everything.
     fn primary(&mut self, cx: &mut Context<Self>) {
         if self.busy(cx) {
             return;
@@ -104,19 +100,14 @@ impl WelcomeView {
         }
     }
 
-    /// Continue, or Skip for now: the welcome is seen (anything still
-    /// missing comes back as the onboarding card on a later launch), the
-    /// entrance plays, then the app.
+    /// Continue or skip now. Anything missing comes back as the onboarding
+    /// card on a later launch.
     fn enter(&mut self, cx: &mut Context<Self>) {
         if self.busy(cx) {
             return;
         }
         setup::mark_done();
-        self.finale = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(finale::FINALE).await;
-            let _ = this.update(cx, |_, cx| cx.emit(WelcomeEvent::Close));
-        }));
-        cx.notify();
+        cx.emit(WelcomeEvent::Close);
     }
 
     fn check_again(&mut self, cx: &mut Context<Self>) {

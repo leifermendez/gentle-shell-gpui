@@ -1271,7 +1271,6 @@ pub(super) mod tests {
             crate::shared::backdrop::init(cx);
             crate::features::browser::init(cx);
             crate::features::app_update::init(cx);
-            crate::features::hydration::init(cx);
             cx.set_global(PaneFactories::default());
         });
         let (window_handle, workspace) = cx
@@ -2209,7 +2208,6 @@ exec /bin/cat >/dev/null
             crate::shared::backdrop::init(cx);
             crate::features::browser::init(cx);
             crate::features::app_update::init(cx);
-            crate::features::hydration::init(cx);
             crate::features::files::init(cx);
             cx.set_global(PaneFactories::default());
         });

@@ -53,7 +53,7 @@ gpui_kit::assets::icon_assets!(
         X,
         Zap,
         Paperclip,
-        // Configuration → Water reminder.
+        // Configuration → Visual effects.
         Droplets,
         // Configuration → Keyboard.
         Keyboard,

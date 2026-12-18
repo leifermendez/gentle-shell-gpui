@@ -1,10 +1,9 @@
-//! Appearance's BBC themes, typography, Agent UI motion, typing and panel edges.
+//! Appearance's BBC themes, typography, Agent UI motion and panel edges.
 
 use crate::shared::button::ActionButton;
 use gentle_core::appearance_preview::Grid;
 use gentle_core::interface_size;
 use gentle_core::panel_borders::PanelBorders;
-use gentle_core::typing_kisses::TypingKisses;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
@@ -16,22 +15,6 @@ use super::layout::{section, setting, stacked, switch};
 use super::miniatures;
 use super::previews::{Choice, Group, widen_note, with_summary};
 use crate::shared::{backdrop, language, themes, ui};
-
-/// What each kiss choice is called, as the catalog key of its label.
-fn kisses_key(choice: TypingKisses) -> &'static str {
-    match choice {
-        TypingKisses::Auto => "settings.appearance.theme.typing_kisses_auto",
-        TypingKisses::Off => "settings.toggle.off",
-    }
-}
-
-/// One line next to the kiss choice, as the catalog key of its summary.
-fn kisses_summary_key(choice: TypingKisses) -> &'static str {
-    match choice {
-        TypingKisses::Auto => "settings.appearance.theme.typing_kisses_summary_auto",
-        TypingKisses::Off => "settings.appearance.theme.typing_kisses_summary_off",
-    }
-}
 
 /// What each border choice is called, as the catalog key of its label.
 fn borders_key(choice: PanelBorders) -> &'static str {
@@ -89,26 +72,6 @@ impl SettingsView {
                 }),
             ),
         ))
-        .child({
-            let choice = crate::shared::kisses::typing(cx);
-            let labels: Vec<String> = TypingKisses::ALL
-                .iter()
-                .map(|choice| language::text(cx, kisses_key(*choice)))
-                .collect();
-            setting(
-                language::text(cx, "settings.appearance.theme.typing_kisses"),
-                Some(language::text(cx, kisses_summary_key(choice)).into()),
-                ui::segmented(
-                    "typing-kisses",
-                    &labels,
-                    TypingKisses::ALL.iter().position(|c| *c == choice),
-                    cx.listener(|_, index: &usize, _, cx| {
-                        crate::shared::kisses::set_typing(TypingKisses::ALL[*index], cx);
-                        cx.notify();
-                    }),
-                ),
-            )
-        })
         .child(self.panel_borders_row(cx))
         .when(Grid::QUAD.columns(self.preview_fit()).is_none(), |d| {
             d.child(widen_note(cx))
