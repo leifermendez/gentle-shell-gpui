@@ -82,10 +82,10 @@ fn parse_commands(data: &Value) -> Vec<(String, String)> {
 fn conversation_key(session: &Value, messages: &[Value]) -> u64 {
     use std::hash::{DefaultHasher, Hash as _, Hasher as _};
     let mut hasher = DefaultHasher::new();
-    session.to_string().hash(&mut hasher);
-    for message in messages {
-        message.to_string().hash(&mut hasher);
-    }
+    // Hash in place: stringifying a restored history copies every tool
+    // result and embedded image on the UI thread.
+    session.hash(&mut hasher);
+    messages.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -942,13 +942,7 @@ impl SessionView {
             // shown meanwhile goes, even when it failed.
             this.models.provisional = Provisional::Off;
             if let Some(state) = this.report(result) {
-                let first_record = this.process().and_then(|p| p.first_record());
-                this.backend.startup.state_answered(first_record);
                 this.apply_state(&state);
-                this.session_file = state["sessionFile"].as_str().map(PathBuf::from);
-                // The backend named this conversation's file, even if it is
-                // the one shown before the last reset.
-                this.git.work.stale_file = None;
             }
         });
         self.refresh_models(cx);
@@ -971,6 +965,13 @@ impl SessionView {
 
     /// What `get_state` says of the model, thinking, name and compaction.
     fn apply_state(&mut self, state: &Value) {
+        let first_record = self.process().and_then(|p| p.first_record());
+        self.backend.startup.state_answered(first_record);
+        self.models.provisional = Provisional::Off;
+        if !self.is_remote() {
+            self.session_file = state["sessionFile"].as_str().map(PathBuf::from);
+            self.git.work.stale_file = None;
+        }
         self.models.current = ModelInfo::parse(&state["model"]);
         self.models.thinking = state["thinkingLevel"].as_str().unwrap_or("off").to_string();
         self.session_name = state["sessionName"].as_str().map(str::to_string);
@@ -980,7 +981,7 @@ impl SessionView {
     /// A remote session's snapshot, on attaching or attaching again: its
     /// conversation and state replace the tab's (its open questions follow
     /// as UI requests), and the rest is asked through the session. Its
-    /// session file is its host's, so the tab keeps none. A snapshot that
+    /// session file is usable only on this machine's server. A snapshot that
     /// continues the conversation the tab shows (brought up to date after it
     /// fell behind, or reconnected: the same session, starting with the
     /// previous snapshot's messages) continues its view: the items are
@@ -991,7 +992,13 @@ impl SessionView {
     pub(super) fn apply_snapshot(&mut self, snapshot: &Value, cx: &mut Context<Self>) {
         self.reconnecting = false;
         let all = snapshot["messages"].as_array();
-        let messages = all.filter(|messages| !messages.is_empty());
+        // A local attach replaces the initial RPC reads. If the host
+        // couldn't supply either answer, use the normal requests instead.
+        if !self.is_remote() && (all.is_none() || !snapshot["state"].is_object()) {
+            self.refresh_state(cx);
+            return;
+        }
+        let shown = std::mem::replace(&mut self.backend.preload, Preload::Off);
         let session = &snapshot["state"]["sessionId"];
         // An empty conversation is the start of any one of the same session.
         // The previous snapshot's last message is left out: taken mid-turn,
@@ -1007,14 +1014,15 @@ impl SessionView {
             let count = settled(messages);
             (count, conversation_key(session, &messages[..count]))
         });
-        if !continues {
+        if !continues && !matches!(shown, Preload::Shown(_)) {
             self.reset_conversation();
         }
         self.extension.dialogs.clear();
         self.apply_state(&snapshot["state"]);
-        if let Some(messages) = messages {
-            self.apply_messages(messages);
-            if continues {
+        if let Some(messages) = all {
+            self.backend.startup.messages_answered();
+            self.conversation_answered(shown, messages);
+            if continues && !messages.is_empty() {
                 self.transcript.take_dirty();
                 self.transcript.touch_all();
             }
@@ -1024,6 +1032,9 @@ impl SessionView {
         self.refresh_thinking_levels(cx);
         self.refresh_commands(cx);
         self.refresh_stats(cx);
+        if !self.is_remote() {
+            self.refresh_model_default(cx);
+        }
     }
 
     /// The backend answered `get_messages` with `messages`, while `shown`

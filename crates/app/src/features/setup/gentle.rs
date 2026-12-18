@@ -251,7 +251,54 @@ fn install_found(found: Option<Launcher>, log: &Log, words: &Words) -> Result<()
     let spec = pi_rpc::resolve_backend(&user_home())
         .map_err(|_| words.shell_installed_off_path.clone())?;
     log(format!("{} {}.", words.shell_at, spec.launcher.display()));
+    #[cfg(windows)]
+    warm_managed_pi(&spec);
     Ok(())
+}
+
+/// Only after installing the managed npm package. Let setup and sign-in
+/// proceed while Jiti prepares the same cache Pi would build on first use.
+/// Never start an agent, run a project extension or inherit NODE_OPTIONS.
+#[cfg(windows)]
+fn warm_managed_pi(spec: &pi_rpc::LaunchSpec) {
+    use std::process::Stdio;
+    let Some(toolchain) = toolchain_dir() else {
+        return;
+    };
+    let runtime = toolchain.join("node");
+    let node = runtime.join("node.exe");
+    let package = runtime.join("node_modules").join("gentle-pi");
+    if pi_rpc::gentle_pi_root(spec).as_ref() != Some(&package)
+        || !node.symlink_metadata().is_ok_and(|m| m.is_file())
+        || !runtime.symlink_metadata().is_ok_and(|m| m.is_dir())
+    {
+        return;
+    }
+    let mut command = pi_rpc::command(node);
+    command
+        .current_dir(runtime)
+        .env_clear()
+        .args([
+            "--max-old-space-size=96",
+            "--max-semi-space-size=4",
+            "--input-type=module",
+            "--eval",
+            include_str!("warm-pi.mjs"),
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    for key in ["SystemRoot", "TEMP", "TMP"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    // Best effort. Pi validates cache entries against their source and
+    // handles a missing, incomplete or expired cache itself.
+    let _ = std::thread::Builder::new()
+        .name("pi-install-cache".into())
+        .spawn(move || {
+            let _ = pi_rpc::output_within(&mut command, std::time::Duration::from_secs(90));
+        });
 }
 
 /// `gentle-shell upgrade` along the launcher's own channel, then the same

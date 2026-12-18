@@ -117,6 +117,12 @@ fn main() {
             );
         }
     }
+    app::run(folder, prompt, url, requests);
+}
+
+/// Host setup runs alongside GPUI startup, in dependency order. In particular,
+/// the BBC Skills install selects the version used by `apply_toolchain_path`.
+fn prepare_host() {
     // `gentle-open` and `gentle-device` live in the toolchain folder the
     // agents get on PATH; create them before that PATH is computed.
     platform::shims::install();
@@ -153,5 +159,4 @@ fn main() {
             eprintln!("Could not copy the agent engine's settings to its new folder: {error}")
         }
     }
-    app::run(folder, prompt, url, requests);
 }

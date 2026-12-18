@@ -1,7 +1,9 @@
 //! The two embedded BBC palettes and the user's appearance settings.
 //! UI and terminal colors switch together without a filesystem watcher.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -112,13 +114,44 @@ fn pick_default(catalog: &[Theme], persisted: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
-/// `<app data dir>/settings.json` (`shared::data_dir`).
-pub fn store_path() -> Option<PathBuf> {
-    super::data_dir::app().map(|dir| dir.join("settings.json"))
+thread_local! {
+    static STARTUP_SETTINGS: RefCell<Option<(PathBuf, Rc<Value>)>> = const { RefCell::new(None) };
 }
 
-fn read_settings(path: &Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+/// Share one read across synchronous UI initializers only. A missing or
+/// malformed file gives all of them the same defaults, including on first run.
+pub(crate) fn with_startup_settings(path: Option<PathBuf>, init: impl FnOnce()) {
+    let Some(path) = path else { return init() };
+    let settings = read_settings(&path).unwrap_or_default();
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            STARTUP_SETTINGS.set(None);
+        }
+    }
+    STARTUP_SETTINGS.set(Some((path, settings)));
+    let _clear = Clear;
+    init();
+}
+
+/// `<app data dir>/settings.json` (`shared::data_dir`).
+pub fn store_path() -> Option<PathBuf> {
+    STARTUP_SETTINGS
+        .with_borrow(|saved| saved.as_ref().map(|(path, _)| path.clone()))
+        .or_else(|| super::data_dir::app().map(|dir| dir.join("settings.json")))
+}
+
+fn read_settings(path: &Path) -> Option<Rc<Value>> {
+    let cached = STARTUP_SETTINGS.with_borrow(|saved| {
+        saved
+            .as_ref()
+            .filter(|(file, _)| file == path)
+            .map(|(_, value)| Rc::clone(value))
+    });
+    cached.or_else(|| {
+        let text = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str(&text).ok().map(Rc::new)
+    })
 }
 
 /// The persisted interface size in percent (`interfaceScale` holds the
@@ -136,6 +169,12 @@ pub(crate) fn read_key(path: &Path, key: &str) -> Option<Value> {
 /// file doesn't exist yet, an error when it exists but can't be read or isn't
 /// a JSON object, so a save never replaces settings it couldn't read.
 fn settings_to_update(path: &Path) -> std::io::Result<serde_json::Map<String, Value>> {
+    // Never merge a change into the startup snapshot, even during init.
+    STARTUP_SETTINGS.with_borrow_mut(|saved| {
+        if saved.as_ref().is_some_and(|(file, _)| file == path) {
+            *saved = None;
+        }
+    });
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
@@ -607,6 +646,40 @@ mod tests {
             assert!(!catalog[pick_default(&catalog, name)].light);
         }
         assert!(catalog[pick_default(&catalog, Some(" bbc shell LIGHT "))].light);
+    }
+
+    #[test]
+    fn startup_reads_share_one_file_only_until_initialization_ends() {
+        let dir = crate::TestDir::new();
+        let path = dir.0.join("settings.json");
+        let other = dir.0.join("other.json");
+        std::fs::write(&path, r#"{"theme":"dark","interfaceScale":1.25}"#).unwrap();
+        std::fs::write(&other, r#"{"theme":"other"}"#).unwrap();
+        with_startup_settings(Some(path.clone()), || {
+            assert_eq!(store_path().as_ref(), Some(&path));
+            assert_eq!(
+                read_interface_size(&read_settings(&path).unwrap()),
+                Some(125)
+            );
+            std::fs::write(&path, r#"{"theme":"light"}"#).unwrap();
+            assert_eq!(read_key(&path, "theme"), Some(Value::from("dark")));
+            assert_eq!(read_key(&other, "theme"), Some(Value::from("other")));
+        });
+        assert_eq!(read_key(&path, "theme"), Some(Value::from("light")));
+    }
+
+    #[test]
+    fn startup_defaults_never_replace_newer_settings_on_save() {
+        let dir = crate::TestDir::new();
+        let path = dir.0.join("settings.json");
+        with_startup_settings(Some(path.clone()), || {
+            std::fs::write(&path, r#"{"keep":42}"#).unwrap();
+            assert_eq!(read_key(&path, "keep"), None);
+            write_persisted(&path, DEFAULT_THEME).unwrap();
+            assert_eq!(read_key(&path, "keep"), Some(Value::from(42)));
+            assert_eq!(read_key(&path, "theme"), Some(Value::from(DEFAULT_THEME)));
+        });
+        assert_eq!(read_key(&path, "keep"), Some(Value::from(42)));
     }
 
     #[test]

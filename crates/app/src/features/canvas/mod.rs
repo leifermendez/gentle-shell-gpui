@@ -30,7 +30,7 @@ use crate::shared::language;
 use paint::GeoCache;
 use pointer::Gesture;
 
-pub use agent::{AGENT_ENV, install_extension};
+pub use agent::{AGENT_ENV, EXTENSION_FILE, install_extension};
 
 pub const CONTEXT: &str = "GentleCanvas";
 
