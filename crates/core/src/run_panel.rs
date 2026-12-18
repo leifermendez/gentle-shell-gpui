@@ -1,4 +1,6 @@
-//! Activity is a record of what happened, not a plan with a known total.
+//! Recent activity is independent of the risk-specific plan reported by Factory.
+
+pub mod workflow;
 
 use crate::transcript::{Item, ToolStatus, assistant_visible, lanes};
 use serde_json::Value;

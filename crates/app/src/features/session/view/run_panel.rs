@@ -1,6 +1,8 @@
 //! A plan has a known number of steps. Without one, the strip is a history
 //! of recent events, never a prediction of how much work is left.
 
+mod factory;
+
 use gentle_core::git::issues::Mention;
 use gentle_core::run_panel::{self, RunActivity};
 use gentle_core::todo_view::{self, Progress};
@@ -24,6 +26,8 @@ use crate::shared::{
 enum Mark {
     Done,
     Current,
+    Next,
+    Recorded,
     Pending,
     Blocked,
     Dropped,
@@ -64,7 +68,8 @@ impl Mark {
     fn color(self) -> Hsla {
         match self {
             Self::Done => ui::success(),
-            Self::Current => ui::info(),
+            Self::Current | Self::Next => ui::info(),
+            Self::Recorded => ui::muted(),
             Self::Pending => ui::border(),
             Self::Blocked => ui::warning(),
             Self::Dropped => ui::faint(),
@@ -109,13 +114,20 @@ impl SessionView {
 
     fn run_strip(&self, activity: &RunActivity<'_>, mini: bool) -> Option<Div> {
         let tasks = &self.todo.tasks;
-        if tasks.len() > 32 {
+        let workflow = self.list.workflow();
+        if workflow.is_none() && tasks.len() > 32 {
             return Some(
                 todo_styles::progress_bar(Progress::of(tasks))
                     .when(mini, |bar| bar.max_w(relative(0.45))),
             );
         }
-        let marks: Vec<_> = if tasks.is_empty() {
+        let marks: Vec<_> = if let Some(run) = workflow {
+            run.lane?;
+            run.phases
+                .iter()
+                .map(|phase| factory::mark(phase.status))
+                .collect()
+        } else if tasks.is_empty() {
             activity
                 .recent
                 .iter()
@@ -128,7 +140,7 @@ impl SessionView {
             return None;
         }
         let width = |mark: Mark| {
-            if mini && mark == Mark::Current {
+            if mini && matches!(mark, Mark::Current | Mark::Next) {
                 22.
             } else {
                 14.
@@ -154,6 +166,9 @@ impl SessionView {
     }
 
     fn run_caption(&self, activity: &RunActivity<'_>, cx: &App) -> String {
+        if let Some(run) = self.list.workflow() {
+            return factory::caption(run, cx);
+        }
         let tasks = &self.todo.tasks;
         if let Some(at) = tasks.iter().position(|task| task.status == "in_progress") {
             return format!(
@@ -185,6 +200,33 @@ impl SessionView {
     }
 
     pub(super) fn run_progress(&self, activity: &RunActivity<'_>, cx: &mut Context<Self>) -> Div {
+        if let Some(run) = self.list.workflow() {
+            let (state, color) = factory::state(run, cx);
+            let caption = factory::caption(run, cx);
+            let tooltip = format!("{} · {} · {state} · {caption}", run.issue, run.run_id);
+            return h_flex()
+                .debug_selector(|| "factory-progress".into())
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .text_xs()
+                .children(self.run_strip(activity, true))
+                .child(
+                    div()
+                        .id("run-progress-current")
+                        .min_w_0()
+                        .truncate()
+                        .text_color(ui::fg())
+                        .child(caption)
+                        .tooltip(move |window, cx| ui::tooltip(tooltip.clone()).build(window, cx)),
+                )
+                .child(
+                    ui::chip(state, color)
+                        .min_w_0()
+                        .max_w(relative(0.4))
+                        .truncate(),
+                );
+        }
         let current = todo_view::current(&self.todo.tasks)
             .map(|task| task.title.as_str())
             .or_else(|| {
@@ -248,8 +290,12 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) -> Div {
         let tasks = &self.todo.tasks;
+        let workflow = self.list.workflow();
         let badge = if self.needs_you() || self.desktop.sections().question_pending() {
             ui::chip(text(cx, "session.run.waiting"), ui::warning())
+        } else if let Some(run) = workflow {
+            let (state, color) = factory::state(run, cx);
+            ui::chip(state, color)
         } else if self.busy() || self.is_running_shell() {
             ui::chip(text(cx, "session.todo.board_working"), ui::blue_on()).bg(ui::blue_bg())
         } else if tasks.iter().any(|task| task.status == "blocked") {
@@ -257,10 +303,18 @@ impl SessionView {
         } else {
             ui::chip(text(cx, "session.run.idle"), ui::muted())
         };
-        let label = text(cx, "session.run.title");
-        let title = match self.git.work.record.current() {
-            Some(Mention::Issue(n) | Mention::PullRequest(n)) => format!("{label} #{n}"),
-            None => label,
+        let title = if let Some(run) = workflow {
+            format!(
+                "{} #{}",
+                text(cx, "factory.title"),
+                run.issue.rsplit('#').next().unwrap_or_default()
+            )
+        } else {
+            let label = text(cx, "session.run.title");
+            match self.git.work.record.current() {
+                Some(Mention::Issue(n) | Mention::PullRequest(n)) => format!("{label} #{n}"),
+                None => label,
+            }
         };
         let header = v_flex()
             .flex_none()
@@ -295,14 +349,29 @@ impl SessionView {
                     .justify_between()
                     .text_xs()
                     .text_color(ui::muted())
-                    .child(self.run_caption(activity, cx))
-                    .when_some(self.turn_since().filter(|_| self.busy()), |row, since| {
-                        row.child(figure(clock(since.elapsed())))
-                            .child(ui::each_second())
-                    }),
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.run_caption(activity, cx)),
+                    )
+                    .when_some(workflow.and_then(|run| run.lane), |row, lane| {
+                        row.child(div().flex_none().child(factory::lane_label(lane, cx)))
+                    })
+                    .when_some(
+                        self.turn_since()
+                            .filter(|_| workflow.is_none() && self.busy()),
+                        |row, since| {
+                            row.child(figure(clock(since.elapsed())))
+                                .child(ui::each_second())
+                        },
+                    ),
             );
         let mut timeline = v_flex().w_full().flex_none();
-        if !tasks.is_empty() {
+        if let Some(run) = workflow {
+            timeline = self.factory_timeline(timeline, run, cx);
+        } else if !tasks.is_empty() {
             timeline = timeline.child(heading(text(cx, "session.todo.panel_tasks")));
             for (i, task) in tasks.iter().enumerate() {
                 let mark = Mark::task(&task.status);
@@ -321,6 +390,7 @@ impl SessionView {
             }
         }
         if !activity.recent.is_empty() {
+            let offset = workflow.map_or(tasks.len(), |run| run.phases.len());
             timeline = timeline.child(heading(text(cx, "session.run.recent")));
             for (i, step) in activity.recent.iter().enumerate() {
                 let label = self.run_event(step, cx);
@@ -328,8 +398,8 @@ impl SessionView {
                     .tool_duration(step.index, step.status, step.duration_ms)
                     .map(|d| ui::format_duration(d.as_millis() as u64));
                 timeline = timeline.child(self.run_row(
-                    tasks.len() + i,
-                    tasks.len()..tasks.len() + activity.recent.len(),
+                    offset + i,
+                    offset..offset + activity.recent.len(),
                     Mark::event(step.status),
                     label,
                     elapsed,
@@ -342,6 +412,7 @@ impl SessionView {
             .px_4()
             .py_3()
             .child(timeline)
+            .children(workflow.and_then(|run| factory::metrics(run, cx)))
             .children(self.run_links(cx))
             .when(activity.calls > 0, |d| {
                 d.child(meter(
@@ -410,7 +481,7 @@ impl SessionView {
         caption: RowLabel,
         side: Option<String>,
     ) -> impl IntoElement + use<> {
-        let active = mark == Mark::Current;
+        let active = matches!(mark, Mark::Current | Mark::Next);
         let (label, line, detail) = match caption {
             RowLabel::Badge(name) => {
                 let badge = activity_chip(name.clone(), mark == Mark::Failed).debug_selector({
@@ -432,7 +503,7 @@ impl SessionView {
                     .truncate()
                     .text_color(match mark {
                         Mark::Done => ui::fg(),
-                        Mark::Current => ui::blue_on(),
+                        Mark::Current | Mark::Next => ui::blue_on(),
                         Mark::Failed | Mark::Blocked => mark.color(),
                         _ => ui::muted(),
                     })
@@ -521,6 +592,9 @@ impl SessionView {
             });
         h_flex()
             .id(("run-row", index))
+            .when(mark == Mark::Next, |row| {
+                row.debug_selector(move || format!("factory-next-{index}"))
+            })
             .when(mark == Mark::Failed, |row| {
                 row.debug_selector(move || format!("run-error-{index}"))
             })
@@ -582,7 +656,29 @@ impl SessionView {
                     }),
             );
         };
-        if current && let Some(issue) = &work.issue {
+        let workflow = self.list.workflow();
+        if let Some(run) = workflow {
+            add(
+                ui::factory_icon("dot", 14., ui::success()),
+                "issues.card.issue",
+                run.issue.clone(),
+                factory::link(&run.issue, "issues"),
+            );
+            add(
+                Icon::new(IconName::FolderGit).xsmall(),
+                "session.run.title",
+                run.run_id.clone(),
+                None,
+            );
+            if let Some(pr) = &run.pr {
+                add(
+                    ui::factory_icon("pr", 14., ui::info()),
+                    "issues.card.pr",
+                    pr.clone(),
+                    factory::link(pr, "pull"),
+                );
+            }
+        } else if current && let Some(issue) = &work.issue {
             add(
                 ui::factory_icon("dot", 14., ui::success()),
                 "issues.card.issue",
@@ -590,7 +686,7 @@ impl SessionView {
                 Some(issue.url.clone()),
             );
         }
-        if let Some(repo) = repo {
+        if let Some(repo) = repo.filter(|_| workflow.is_none()) {
             add(
                 Icon::new(IconName::FolderGit).xsmall(),
                 "session.run.repository",
@@ -598,7 +694,7 @@ impl SessionView {
                 None,
             );
         }
-        if let Some(branch) = branch {
+        if let Some(branch) = workflow.map_or(branch, |run| run.branch.as_deref()) {
             add(
                 ui::factory_icon("branch", 14., ui::muted()),
                 "history.card.branch",
@@ -606,7 +702,14 @@ impl SessionView {
                 None,
             );
         }
-        if let Some(path) = folder {
+        if let Some(tree) = workflow.and_then(|run| run.worktree.as_ref()) {
+            add(
+                ui::factory_icon("folder", 14., ui::muted()),
+                "factory.worktree",
+                tree.clone(),
+                None,
+            );
+        } else if let Some(path) = folder.filter(|_| workflow.is_none()) {
             add(
                 ui::factory_icon("folder", 14., ui::muted()),
                 "session.details.project",
@@ -614,7 +717,10 @@ impl SessionView {
                 None,
             );
         }
-        if current && let Some(pr) = &work.pull_request {
+        if workflow.is_none()
+            && current
+            && let Some(pr) = &work.pull_request
+        {
             add(
                 ui::factory_icon("pr", 14., ui::info()),
                 "issues.card.pr",

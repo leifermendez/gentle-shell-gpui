@@ -174,6 +174,9 @@ pub(in crate::features::session) struct TranscriptList {
     prepared: HashMap<usize, Prepared>,
     /// Only the last page, independent of full tool card rendering.
     activity: HashMap<usize, ActivityBadge>,
+    /// One bounded projection per conversation. Live tool updates replace
+    /// the same transcript item until its authoritative result arrives.
+    workflow: Option<(usize, Box<run_panel::workflow::Workflow>)>,
     /// When each animated row first rendered: it animates in only then, not
     /// each time it scrolls back into view.
     born: HashMap<(&'static str, usize), Instant>,
@@ -280,6 +283,7 @@ impl TranscriptList {
             header: None,
             prepared: HashMap::new(),
             activity: HashMap::new(),
+            workflow: None,
             born: HashMap::new(),
             heights: HashMap::new(),
             weights: Vec::new(),
@@ -313,6 +317,7 @@ impl TranscriptList {
     pub(super) fn forget_items(&mut self) {
         self.prepared.clear();
         self.activity.clear();
+        self.workflow = None;
         self.born.clear();
         self.heights.clear();
         self.weights.clear();
@@ -423,6 +428,10 @@ impl TranscriptList {
         self.activity.get(&index)
     }
 
+    pub(super) fn workflow(&self) -> Option<&run_panel::workflow::Workflow> {
+        self.workflow.as_ref().map(|(_, run)| run.as_ref())
+    }
+
     /// The rail's marks as last laid out ([`Self::lay_rail`]).
     pub(super) fn rail(&self) -> &Rc<Vec<RailMark>> {
         &self.rail
@@ -440,6 +449,13 @@ impl TranscriptList {
         self.marks.truncate(kept);
         let start = items.len().saturating_sub(run_panel::RECENT_LIMIT);
         self.activity.retain(|&ix, _| ix >= start && ix < from);
+        if self
+            .workflow
+            .as_ref()
+            .is_some_and(|(ix, _)| *ix >= items.len())
+        {
+            self.workflow = None;
+        }
         let changed = items.get(from..).unwrap_or_default();
         for (ix, item) in (from..).zip(changed) {
             if ix >= start
@@ -453,10 +469,19 @@ impl TranscriptList {
             } else {
                 self.step_tight.remove(&ix);
             }
+            let factory = gentle_core::bbc::document(item).is_some();
+            if factory && let Some(run) = run_panel::workflow::Workflow::read(item, self.workflow())
+            {
+                self.workflow = Some((ix, Box::new(run)));
+            } else if self
+                .workflow
+                .as_ref()
+                .is_some_and(|(index, _)| *index == ix)
+            {
+                self.workflow = None;
+            }
             let prepared = match item {
-                item if gentle_core::bbc::document(item).is_some() => {
-                    Some(Prepared::Factory(OnceCell::new()))
-                }
+                _ if factory => Some(Prepared::Factory(OnceCell::new())),
                 Item::Tool { .. } | Item::Shell { .. } => Some(Prepared::Card(OnceCell::new())),
                 Item::Custom { text, .. } => Some(Prepared::Lines(line_count(text))),
                 Item::CommandOutput { notices, .. } => Some(Prepared::Lines(

@@ -7093,6 +7093,60 @@ fn recent_activity_uses_badges_for_shell_and_native_reports(cx: &mut TestAppCont
     }
 }
 
+#[gpui::test]
+fn factory_progress_restores_and_fits_without_covering_chat(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    view.update(cx, |view, cx| {
+        view.transcript.load_messages(&[
+            json!({"role":"assistant","content":[{"type":"toolCall","id":"a","name":"bash",
+                "arguments":{"command":"bbc --contract factory run --issue 8 --progress --apply"}}]}),
+            json!({"role":"toolResult","toolCallId":"a","content":[],"details":{"bbc":{
+                "schema":"bbc.output/v1","command":"factory","status":"ok","exit_code":0,
+                "data":{"issue":"org/project#8","run_id":"issue-8","revision":7,"until":"pr-ready",
+                    "lane":"standard","stages":["issue-reviewer","specify","claim","reproduce"],
+                    "next_stage":"implement","state":"paused",
+                    "metrics":{"tokens":1200,"dispatched":7,"duration_ms":1234}}
+            }}}),
+        ]);
+        view.sync_view(cx);
+        cx.notify();
+    });
+    for (width, rem, wide) in [
+        (1440., 16., true),
+        (390., 24., false),
+        (720., 12.8, false),
+        (1800., 24., true),
+        (960., 12.8, true),
+    ] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        assert!(drawn(cx, "factory-progress"));
+        let progress = cx.debug_bounds("factory-progress").unwrap();
+        assert!(progress.left() >= px(0.) && progress.right() <= px(width));
+        assert_eq!(drawn(cx, "run-panel"), wide);
+        assert_eq!(drawn(cx, "factory-next-4"), wide);
+        if let Some(panel) = cx.debug_bounds("run-panel") {
+            assert!(progress.right() <= panel.left());
+            let next = cx.debug_bounds("factory-next-4").unwrap();
+            assert!(next.left() >= panel.left() && next.right() <= panel.right());
+            assert!(drawn(cx, "factory-goal"));
+        }
+    }
+    view.update(cx, |view, cx| {
+        view.transcript
+            .load_messages(&[json!({"role":"user","content":"ordinary chat"})]);
+        view.sync_view(cx);
+        cx.notify();
+    });
+    assert!(!drawn(cx, "factory-progress"));
+    assert!(!drawn(cx, "factory-next-4"));
+    assert!(drawn(cx, "run-panel"));
+}
+
 /// The diagram is a presentation of the same session, even in a split-size
 /// pane. Paging and returning to chat must not replace the loaded messages.
 #[gpui::test]

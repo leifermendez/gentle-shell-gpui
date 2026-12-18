@@ -1,0 +1,167 @@
+//! Contract examples for restored reports and transient progress from Pi.
+
+use super::*;
+use serde_json::json;
+
+fn report(data: Value) -> Item {
+    let error = data["state"] == "blocked" || data["state"] == "failed";
+    Item::Tool {
+        name: "bash".into(),
+        args: json!({"command":"bbc --contract factory run --issue 8 --progress --apply"}),
+        status: if error {
+            ToolStatus::Failed
+        } else {
+            ToolStatus::Done
+        },
+        details: json!({"bbc":{"schema":"bbc.output/v1","command":"factory",
+            "status":if error {"error"} else {"ok"}, "exit_code":u8::from(error),"data":data}}),
+        images: vec![],
+        output: String::new(),
+        call_id: "a".into(),
+        duration_ms: None,
+    }
+}
+
+fn paused() -> Value {
+    json!({"issue":"org/project#8","run_id":"issue-8","revision":8,
+        "until":"pr-ready","state":"paused","next_stage":"implement","lane":"standard",
+        "stages":["issue-reviewer","specify","claim","reproduce"],
+        "metrics":{"stages":[{"stage":"reproduce","status":"failed","duration_ms":900},
+            {"stage":"implement","status":"failed"},{"stage":"reproduce","status":"completed","duration_ms":20}],
+            "dispatched":6,"tokens":350,"duration_ms":1450},
+        "worktrees":[{"path":"C:\\private\\checkout","branch":"feature/8"}]})
+}
+
+fn progress(row: Value) -> Item {
+    let mut item = report(Value::Null);
+    if let Item::Tool {
+        details,
+        status,
+        args,
+        ..
+    } = &mut item
+    {
+        *status = ToolStatus::Running;
+        *details =
+            crate::bbc::shell_progress(args["command"].as_str().unwrap(), &format!("{row}\n"))
+                .unwrap();
+    }
+    item
+}
+
+#[test]
+fn route_position_ignores_superseded_attempts_and_revision() {
+    let run = Workflow::read(&report(paused()), None).unwrap();
+    assert_eq!(run.phases.len(), 14);
+    assert_eq!(run.focus, Some(4));
+    assert_eq!(run.phases[3].status, Status::Completed);
+    assert_eq!(run.phases[3].duration_ms, Some(20));
+    assert_eq!(run.phases[4].status, Status::Next);
+    assert_eq!(run.phases[4].duration_ms, None);
+    assert_eq!(run.attempts, Some(6));
+    assert_eq!(run.worktree.as_deref(), Some("checkout"));
+    assert_eq!(run.goal, Some(("pr-ready", "audit-ledger")));
+}
+
+#[test]
+fn lane_selects_the_actual_build_and_review_gates() {
+    for (lane, count, index) in [("trivial", 13, 3), ("high-risk", 16, 5)] {
+        let mut data = paused();
+        data["lane"] = json!(lane);
+        data["stages"] = if lane == "trivial" {
+            json!(["issue-reviewer", "specify", "claim"])
+        } else {
+            json!([
+                "issue-reviewer",
+                "specify",
+                "claim",
+                "risk-scout",
+                "reproduce"
+            ])
+        };
+        let run = Workflow::read(&report(data), None).unwrap();
+        assert_eq!(run.phases.len(), count);
+        assert_eq!(run.focus, Some(index));
+        assert_eq!(
+            run.phases.iter().any(|p| p.id == "residual_risk"),
+            lane == "high-risk"
+        );
+        assert_eq!(run.phases.iter().any(|p| p.id == "docs"), lane == "trivial");
+    }
+}
+
+#[test]
+fn stops_are_not_success_or_inferred_approvals() {
+    let mut data = paused();
+    data["next_stage"] = Value::Null;
+    for (state, status) in [
+        ("blocked", Status::Blocked),
+        ("failed", Status::Failed),
+        ("awaiting_evidence", Status::Waiting),
+        ("REVERTED", Status::Failed),
+    ] {
+        data["state"] = json!(state);
+        let run = Workflow::read(&report(data.clone()), None).unwrap();
+        assert_eq!(run.phases[run.focus.unwrap()].status, status);
+    }
+    data["next_stage"] = json!("claim");
+    data["stages"] = json!(["issue-reviewer", "specify"]);
+    data["until"] = json!("plan");
+    data["state"] = json!("target_reached");
+    let run = Workflow::read(&report(data.clone()), None).unwrap();
+    assert_eq!(run.focus, Some(1));
+    assert_eq!(run.phases[2].status, Status::Pending);
+    data["state"] = json!("awaiting_approval");
+    let run = Workflow::read(&report(data), None).unwrap();
+    assert_eq!(run.phases[2].status, Status::Waiting);
+}
+
+#[test]
+fn receipts_are_not_success_and_rewinds_clear_the_old_tail() {
+    let receipt = progress(
+        json!({"issue":"org/project#8","run_id":"issue-8","stage":"implement","revision":9,"receipt":12}),
+    );
+    let run = Workflow::read(&receipt, None).unwrap();
+    assert_eq!(run.lane, None);
+    assert_eq!(run.phases.len(), 1);
+    assert_eq!(run.phases[0].status, Status::Recorded);
+    let prior = Workflow::read(&report(paused()), None).unwrap();
+    let run = Workflow::read(&receipt, Some(&prior)).unwrap();
+    assert_eq!(run.phases[3].status, Status::Completed);
+    let rewind = progress(
+        json!({"issue":"org/project#8","run_id":"issue-8","rewind":"rewound","stage":"reproduce","revision":10}),
+    );
+    let next = Workflow::read(&rewind, Some(&run)).unwrap();
+    assert_eq!(next.phases[3].status, Status::Next);
+    assert_eq!(next.phases[4].status, Status::Pending);
+    let other = progress(
+        json!({"issue":"other/project#8","run_id":"issue-8","state":"awaiting_runner","next_stage":"verify"}),
+    );
+    let run = Workflow::read(&other, Some(&next)).unwrap();
+    assert_eq!(run.lane, None);
+    assert_eq!(run.phases.len(), 1);
+    assert_eq!(run.phases[0].status, Status::Waiting);
+}
+
+#[test]
+fn previews_unrelated_or_invalid_data_cannot_take_over_the_panel() {
+    for (key, value) in [
+        ("issue", "org/../../secret#8"),
+        ("state", "preview"),
+        ("next_stage", "unrecognized"),
+        ("run_id", "bad\nid"),
+    ] {
+        let mut data = paused();
+        data[key] = json!(value);
+        assert!(Workflow::read(&report(data), None).is_none());
+    }
+    let event = progress(
+        json!({"issue":"org/project#7","run_id":"issue-7","state":"paused","next_stage":"implement"}),
+    );
+    assert!(Workflow::read(&event, None).is_none());
+    let mut item = report(paused());
+    if let Item::Tool { args, .. } = &mut item {
+        args["command"] = json!("bbc --contract factory run --issue 8 --dry-run");
+    }
+    assert!(Workflow::read(&item, None).is_none());
+}
