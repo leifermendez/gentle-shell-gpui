@@ -820,7 +820,11 @@ mod tests {
         let Some(dir) = repository("github") else {
             return;
         };
-        git::run(&Folder::here(&dir), &["remote", "add", "origin", "git@github.com:o/r.git"]).unwrap();
+        git::run(
+            &Folder::here(&dir),
+            &["remote", "add", "origin", "git@github.com:o/r.git"],
+        )
+        .unwrap();
         let read = read(dir.clone(), Filter::Open);
         assert_eq!(
             read.github,

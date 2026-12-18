@@ -1,3 +1,5 @@
+//! Route CLI and helper invocations before starting or contacting the single desktop instance.
+
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;

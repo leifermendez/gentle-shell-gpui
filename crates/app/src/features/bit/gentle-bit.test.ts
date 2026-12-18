@@ -1,3 +1,5 @@
+// Test Bit's summary scheduling and prompt contract with a fake clock and agent engine.
+
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

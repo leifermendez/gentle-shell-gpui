@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io::BufRead as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gentle_core::usage::stats::{SessionRecord, UNKNOWN, text_or, usage_record};
@@ -17,7 +17,8 @@ pub(super) const MAX_SESSION_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub struct StatsData {
-    pub sessions: Vec<SessionRecord>,
+    // The cache and open screen share the same potentially large message vectors.
+    pub sessions: Vec<Arc<SessionRecord>>,
     pub files: usize,
     pub skipped_large: Vec<(PathBuf, u64)>,
     pub unreadable: usize,
@@ -85,7 +86,7 @@ fn last_usage_at(record: &SessionRecord) -> i64 {
 
 /// Parsed session files, so refreshing Stats only reads new or changed ones.
 /// Freed when the Usage screen closes ([`forget_sessions`]).
-static SESSION_RECORDS: FileCache<Option<SessionRecord>> = FileCache::new(16_384);
+static SESSION_RECORDS: FileCache<Option<Arc<SessionRecord>>> = FileCache::new(16_384);
 
 /// Top-level session files only (`sessions/<dir>/*.jsonl`; nested subagent
 /// runs live deeper and are excluded, like Pi's `listSessionFiles`). Copies
@@ -100,7 +101,7 @@ pub fn forget_sessions() {
 }
 
 fn load_sessions_in(
-    cache: &FileCache<Option<SessionRecord>>,
+    cache: &FileCache<Option<Arc<SessionRecord>>>,
     root: &Path,
     max_bytes: u64,
 ) -> StatsData {
@@ -147,6 +148,7 @@ fn load_sessions_in(
             Some(cached) => Ok(cached),
             // Read errors are not cached; the next load tries again.
             None => read_session_file(&path, &dir)
+                .map(|record| record.map(Arc::new))
                 .inspect(|record| cache.insert(&path, stamp, record.clone())),
         };
         let record = match read {
@@ -462,11 +464,19 @@ mod tests {
         write(0.7);
         set_mtime(7_000_000);
         let cached = super::load_sessions_in(&cache, &root, MAX_SESSION_BYTES);
-        assert_eq!(cached.sessions, first.sessions);
+        assert!(std::sync::Arc::ptr_eq(
+            &cached.sessions[0],
+            &first.sessions[0]
+        ));
 
         set_mtime(7_000_001);
         let fresh = super::load_sessions_in(&cache, &root, MAX_SESSION_BYTES);
         assert_eq!(cost(&fresh), 0.7);
+        assert_eq!(
+            cost(&first),
+            0.5,
+            "a refresh must not mutate an open snapshot"
+        );
         assert_eq!(
             fresh.sessions,
             load_sessions(&root, MAX_SESSION_BYTES).sessions

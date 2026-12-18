@@ -1,3 +1,5 @@
+//! Ensure remote conversations cannot open local paths or use this machine's permission fallbacks.
+
 use std::path::PathBuf;
 
 use super::{SessionView, composer_text, drawn, type_in_composer};

@@ -129,8 +129,7 @@ pub fn check(bytes: &[u8]) -> Result<ImageFormat, Refused> {
 
 /// Stores `bytes` as `name` in [`dir`], replacing a file of that name.
 pub fn store(name: &str, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = dir()
-        .ok_or_else(|| std::io::Error::other("the app has no data folder"))?;
+    let dir = dir().ok_or_else(|| std::io::Error::other("the app has no data folder"))?;
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join(name), bytes)
 }
@@ -143,11 +142,21 @@ pub fn name_for(picked: &std::path::Path, bytes: &[u8]) -> String {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .take(32)
         .collect();
     let stem = stem.trim_matches('-');
-    let extension = if format_of(bytes) == Some(ImageFormat::Svg) { "svg" } else { "png" };
+    let extension = if format_of(bytes) == Some(ImageFormat::Svg) {
+        "svg"
+    } else {
+        "png"
+    };
     let hash = hash(bytes);
     if stem.is_empty() {
         format!("logo-{hash:016x}.{extension}")

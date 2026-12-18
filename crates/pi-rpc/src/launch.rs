@@ -1,3 +1,5 @@
+//! Resolve the agent launcher and environment so background commands work outside a login shell.
+
 use anyhow::{Result, anyhow};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};

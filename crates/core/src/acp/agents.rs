@@ -30,7 +30,10 @@ const CURSOR: ExternalAgent = ExternalAgent {
     id: "cursor",
     name: "Cursor",
     program: "cursor-agent",
-    acp_args: &["acp"],
+    // `--trust` (a global option, so before the subcommand) skips the
+    // workspace-trust prompt that `acp` cannot show: without it, every
+    // folder not trusted in an interactive run fails `session/new`.
+    acp_args: &["--trust", "acp"],
     login_args: &["login"],
     status_args: &["status", "--format", "json"],
     install_hint: "curl https://cursor.com/install -fsS | bash",

@@ -1,3 +1,5 @@
+//! Check stroke geometry, camera transforms and canvas edits independently of the UI.
+
 use super::freehand::{self, StrokeOptions};
 use super::geom::{self, Rect};
 use super::*;

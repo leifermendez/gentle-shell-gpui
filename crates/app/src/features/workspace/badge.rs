@@ -82,7 +82,9 @@ pub(super) fn badge_tile(mark: &Mark, size: f32, radius: f32, letters: usize) ->
         .bg(color.opacity(0.18));
     match mark.logo_image() {
         Some(image) => shaped(square, &mark.badge)
-            .when_some(background_of(mark.badge.background), |d, behind| d.bg(behind))
+            .when_some(background_of(mark.badge.background), |d, behind| {
+                d.bg(behind)
+            })
             .child(
                 gpui_kit::img(image)
                     .size_full()
@@ -415,12 +417,7 @@ impl Workspace {
                     .child(self.background_row(index, &mark, cx))
             })
             .when_some(self.badge_logo_note.clone(), |d, note| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(ui::danger())
-                        .child(note),
-                )
+                d.child(div().text_xs().text_color(ui::danger()).child(note))
             });
         Some(
             deferred(
@@ -449,9 +446,9 @@ impl Workspace {
             .bg(ui::well())
             .cursor_pointer()
             .hover(|d| d.bg(ui::surface_hover()))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.pick_badge_logo(index, window, cx)
-            }))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.pick_badge_logo(index, window, cx)),
+            )
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                 let picked = paths.paths().first().cloned();
                 if let Some(path) = picked {
@@ -537,24 +534,30 @@ impl Workspace {
     /// The logo at the sizes a badge is drawn: the sidebar's 18 px first.
     fn badge_previews(&self, mark: &Mark, cx: &App) -> Div {
         let sizes = [(48., 10.), (32., 8.), (24., 6.), (18., 5.), (16., 4.)];
-        v_flex().gap_1p5().child(
-            ui::section_label(language::text(cx, "workspace.badge.preview")),
-        )
-        .child(h_flex().items_end().gap_3().children(sizes.into_iter().map(
-            |(size, radius)| {
-                v_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(badge_tile(mark, size, radius, 2))
-                    .child(
-                        div()
-                            .font_family(ui::mono())
-                            .text_size(rems(10. / 16.))
-                            .text_color(ui::faint())
-                            .child(format!("{size:.0} {}", language::text(cx, "workspace.badge.preview.unit"))),
-                    )
-            },
-        )))
+        v_flex()
+            .gap_1p5()
+            .child(ui::section_label(language::text(
+                cx,
+                "workspace.badge.preview",
+            )))
+            .child(h_flex().items_end().gap_3().children(sizes.into_iter().map(
+                |(size, radius)| {
+                    v_flex()
+                        .items_center()
+                        .gap_1()
+                        .child(badge_tile(mark, size, radius, 2))
+                        .child(
+                            div()
+                                .font_family(ui::mono())
+                                .text_size(rems(10. / 16.))
+                                .text_color(ui::faint())
+                                .child(format!(
+                                    "{size:.0} {}",
+                                    language::text(cx, "workspace.badge.preview.unit")
+                                )),
+                        )
+                },
+            )))
     }
 
     /// Square or circle, for the logo only.
@@ -562,25 +565,26 @@ impl Workspace {
         let current = mark.badge.shape;
         h_flex()
             .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .child(ui::section_label(language::text(cx, "workspace.badge.shape"))),
-            )
+            .child(div().flex_1().child(ui::section_label(language::text(
+                cx,
+                "workspace.badge.shape",
+            ))))
             .children(BadgeShape::ALL.into_iter().map(|shape| {
                 let badge = mark.badge.clone();
                 let selected = shape == current;
-                ActionButton::new(ElementId::Name(format!("badge-shape-{}", shape as usize).into()))
-                    .xsmall()
-                    .when(!selected, |b| b.ghost())
-                    .label(shape.label(cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = Badge {
-                            shape,
-                            ..badge.clone()
-                        };
-                        this.set_space_badge(index, next, cx);
-                    }))
+                ActionButton::new(ElementId::Name(
+                    format!("badge-shape-{}", shape as usize).into(),
+                ))
+                .xsmall()
+                .when(!selected, |b| b.ghost())
+                .label(shape.label(cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let next = Badge {
+                        shape,
+                        ..badge.clone()
+                    };
+                    this.set_space_badge(index, next, cx);
+                }))
             }))
     }
 
@@ -589,28 +593,26 @@ impl Workspace {
         let current = mark.badge.background;
         h_flex()
             .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .child(ui::section_label(language::text(
-                        cx,
-                        "workspace.badge.background",
-                    ))),
-            )
+            .child(div().flex_1().child(ui::section_label(language::text(
+                cx,
+                "workspace.badge.background",
+            ))))
             .children(BadgeBackground::ALL.into_iter().map(|background| {
                 let badge = mark.badge.clone();
                 let selected = background == current;
-                ActionButton::new(ElementId::Name(format!("badge-background-{}", background as usize).into()))
-                    .xsmall()
-                    .when(!selected, |b| b.ghost())
-                    .label(background.label(cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = Badge {
-                            background,
-                            ..badge.clone()
-                        };
-                        this.set_space_badge(index, next, cx);
-                    }))
+                ActionButton::new(ElementId::Name(
+                    format!("badge-background-{}", background as usize).into(),
+                ))
+                .xsmall()
+                .when(!selected, |b| b.ghost())
+                .label(background.label(cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let next = Badge {
+                        background,
+                        ..badge.clone()
+                    };
+                    this.set_space_badge(index, next, cx);
+                }))
             }))
     }
 
@@ -649,8 +651,7 @@ impl Workspace {
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(_) => {
-                self.badge_logo_note =
-                    Some(logo::Refused::Unreadable.text(cx));
+                self.badge_logo_note = Some(logo::Refused::Unreadable.text(cx));
                 cx.notify();
                 return;
             }

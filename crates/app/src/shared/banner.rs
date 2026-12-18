@@ -421,7 +421,10 @@ pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement
     // Without the wordmark there is nothing to center the symbol against, so
     // it is drawn from its own ink and grown to fill the space it has.
     let (crop, dot) = if config.show_text_logo {
-        ((0.0, 0.0, art.symbol_size.0 as f32, art.symbol_size.1 as f32), dot)
+        (
+            (0.0, 0.0, art.symbol_size.0 as f32, art.symbol_size.1 as f32),
+            dot,
+        )
     } else {
         let (x0, y0, x1, y1) = art.symbol_bounds;
         (

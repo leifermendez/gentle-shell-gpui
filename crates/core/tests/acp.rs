@@ -16,7 +16,7 @@ fn cursor_is_the_external_agent_and_says_how_to_run_it() {
     assert_eq!(cursor.id, "cursor");
     assert_eq!(cursor.name, "Cursor");
     assert_eq!(cursor.program, "cursor-agent");
-    assert_eq!(cursor.acp_args, ["acp"]);
+    assert_eq!(cursor.acp_args, ["--trust", "acp"]);
     assert_eq!(cursor.login_args, ["login"]);
     assert_eq!(cursor.status_args, ["status", "--format", "json"]);
     assert!(

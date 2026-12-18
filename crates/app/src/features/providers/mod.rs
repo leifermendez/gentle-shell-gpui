@@ -68,6 +68,8 @@ pub struct ProvidersView {
     name: Entity<InputState>,
     base_url: Entity<InputState>,
     api_key: Entity<InputState>,
+    /// A context window typed on the custom-provider review (`1M`, `128k`).
+    custom_context: Entity<InputState>,
     /// The form's key, until the engine's API-key prompt for the new
     /// provider takes it; never written anywhere by this app.
     custom_key: Option<String>,
@@ -182,6 +184,10 @@ impl ProvidersView {
                 .masked(true)
                 .placeholder(language::text(cx, "providers.custom.key_placeholder"))
         });
+        let custom_context = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(language::text(cx, "providers.custom.other_placeholder"))
+        });
         let submit_on_enter = |this: &mut Self,
                                _: &Entity<InputState>,
                                event: &InputEvent,
@@ -197,13 +203,24 @@ impl ProvidersView {
             cx.subscribe_in(&answer, window, submit_on_enter),
             cx.subscribe_in(&name, window, |_, _, _: &InputEvent, _, cx| cx.notify()),
             cx.subscribe_in(&base_url, window, |_, _, _: &InputEvent, _, cx| cx.notify()),
-            // Enter on the key adds the provider, like the form's button.
+            // Enter on the key reads the models, like the form's button.
             cx.subscribe_in(
                 &api_key,
                 window,
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
                         this.save_custom(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &custom_context,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.apply_typed_context(None, cx);
+                    } else {
+                        cx.notify();
                     }
                 },
             ),
@@ -219,6 +236,7 @@ impl ProvidersView {
             name,
             base_url,
             api_key,
+            custom_context,
             custom_key: None,
             answer,
             secret,

@@ -1,3 +1,5 @@
+//! Exercise tab turns, permissions and process lifecycle against a stand-in ACP agent.
+
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

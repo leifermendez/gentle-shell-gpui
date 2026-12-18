@@ -1,3 +1,5 @@
+//! Decode each backend JSONL line so replies, UI requests and session events reach the right handler.
+
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::Value;

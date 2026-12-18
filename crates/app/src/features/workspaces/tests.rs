@@ -1,3 +1,5 @@
+//! Protect saved layouts and tab state across workspace file migrations and round trips.
+
 use std::path::PathBuf;
 
 use super::store::{load_from, save_to};

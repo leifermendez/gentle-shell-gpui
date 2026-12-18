@@ -1,3 +1,5 @@
+//! Check host settings, pairing and remote tabs without using the user's machines or state.
+
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 

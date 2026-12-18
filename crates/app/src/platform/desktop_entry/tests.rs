@@ -1,3 +1,5 @@
+//! Verify Linux launcher installation and removal preserve files the app does not own.
+
 use super::*;
 use std::path::PathBuf;
 

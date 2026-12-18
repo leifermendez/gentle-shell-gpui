@@ -1,3 +1,5 @@
+//! Guard source fidelity and whole-document fallback when splitting streamed Markdown.
+
 use gentle_core::markdown::{MarkdownPlan, SegmentKind, segment_source};
 
 fn parts(source: &str) -> Vec<(SegmentKind, &str)> {
