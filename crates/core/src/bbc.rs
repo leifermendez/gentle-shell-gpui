@@ -10,22 +10,88 @@ const LIMIT: usize = 64 * 1024;
 
 /// Cheap discriminator used by transcript folding, before a row is visible.
 pub fn document(item: &Item) -> Option<&Value> {
-    let Item::Tool {
-        name,
-        details,
-        images,
-        ..
-    } = item
-    else {
-        return None;
+    let (details, allowed) = match item {
+        Item::Tool {
+            name,
+            details,
+            images,
+            ..
+        } => (
+            details,
+            images.is_empty()
+                && matches!(
+                    name.as_str(),
+                    TOOL | SUMMARY | "bash" | "powershell" | "bash_background"
+                ),
+        ),
+        // A background Factory job reports its contract in the exit notice,
+        // not in the short "started" tool result.
+        Item::Custom { kind, details, .. } => (details, kind == "gentle-jobs.notice"),
+        _ => return None,
     };
-    if !images.is_empty() || !matches!(name.as_str(), TOOL | SUMMARY | "bash" | "powershell") {
+    if !allowed {
         return None;
     }
     let doc = details.get("bbc")?;
     let schema = doc.get("schema")?.as_str()?;
     (schema.starts_with("bbc.view/v") || matches!(schema, "bbc.output/v1" | "bbc.progress/v1"))
         .then_some(doc)
+}
+
+/// The final Factory contract quoted in a background-job exit notice.
+/// The command must be an explicit apply run. The log path is never opened.
+pub fn job_factory(notice: &str) -> Option<Value> {
+    if notice.len() > LIMIT {
+        return None;
+    }
+    let command = notice
+        .lines()
+        .find_map(|line| line.strip_prefix("Command:"))?;
+    explicit_factory_apply(command).then(|| envelope(notice))?
+}
+
+fn explicit_factory_apply(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let Some(start) = words
+        .iter()
+        .position(|word| matches!(*word, "bbc" | "bbc.cmd"))
+    else {
+        return false;
+    };
+    let rest = &words[start..];
+    if rest.len() < 4
+        || rest[1] != "--contract"
+        || rest[2] != "factory"
+        || !matches!(rest[3], "run" | "retry" | "rewind")
+    {
+        return false;
+    }
+    let mut apply = false;
+    let mut progress = false;
+    for word in &rest[4..] {
+        match *word {
+            "--dry-run" => return false,
+            "--apply" => apply = true,
+            "--progress" => progress = true,
+            _ => {}
+        }
+    }
+    apply && progress
+}
+
+fn envelope(notice: &str) -> Option<Value> {
+    notice.lines().rev().find_map(|line| {
+        let line = line.trim();
+        if line.len() > LIMIT || !line.starts_with('{') {
+            return None;
+        }
+        let doc: Value = serde_json::from_str(line).ok()?;
+        (doc["schema"] == "bbc.output/v1"
+            && doc["command"] == "factory"
+            && doc["data"]["issue"].is_string()
+            && doc["data"]["run_id"].is_string())
+        .then_some(doc)
+    })
 }
 
 /// Pi's shell streams stdout and stderr together. Only take a complete

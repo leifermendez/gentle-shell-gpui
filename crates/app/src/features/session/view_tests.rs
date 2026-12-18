@@ -7147,6 +7147,35 @@ fn factory_progress_restores_and_fits_without_covering_chat(cx: &mut TestAppCont
     assert!(drawn(cx, "run-panel"));
 }
 
+#[gpui::test]
+fn factory_background_job_notice_replaces_recent_activity(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    let notice = "Background job job-2 exited with code 1.\nCommand: bbc --contract factory run --issue 890 --repo builberbot/builderbot-cloud --progress --apply --until pr-ready\nLast output:\n{\"schema\":\"bbc.output/v1\",\"command\":\"factory\",\"status\":\"error\",\"exit_code\":1,\"error\":{\"code\":\"COMMAND_FAILED\"},\"data\":{\"issue\":\"builberbot/builderbot-cloud#890\",\"run_id\":\"issue-890\",\"revision\":1,\"until\":\"pr-ready\",\"state\":\"blocked\",\"next_stage\":null,\"lane\":\"unknown\",\"stages\":[\"issue-reviewer\"],\"metrics\":{\"stages\":[{\"stage\":\"issue-reviewer\",\"status\":\"blocked\"}],\"dispatched\":1}}}";
+    view.update(cx, |view, cx| {
+        view.transcript.load_messages(&[json!({
+            "role": "custom",
+            "customType": "gentle-jobs.notice",
+            "display": true,
+            "content": notice,
+            "details": {"gentleJobs": {"jobId": "job-2", "status": "exited"}}
+        })]);
+        view.sync_view(cx);
+        cx.notify();
+    });
+    cx.simulate_resize(gpui_kit::size(px(1440.), px(900.)));
+    view.update(cx, |_, cx| cx.notify());
+    assert!(drawn(cx, "factory-progress"));
+    assert!(drawn(cx, "run-panel"));
+    view.read_with(cx, |view, _| {
+        let run = view.list.workflow().unwrap();
+        assert_eq!(run.phases[0].id, "issue-reviewer");
+        assert!(matches!(
+            run.state,
+            gentle_core::run_panel::workflow::State::Blocked
+        ));
+    });
+}
+
 /// The diagram is a presentation of the same session, even in a split-size
 /// pane. Paging and returning to chat must not replace the loaded messages.
 #[gpui::test]

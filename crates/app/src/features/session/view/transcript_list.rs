@@ -428,7 +428,7 @@ impl TranscriptList {
         self.activity.get(&index)
     }
 
-    pub(super) fn workflow(&self) -> Option<&run_panel::workflow::Workflow> {
+    pub(in crate::features::session) fn workflow(&self) -> Option<&run_panel::workflow::Workflow> {
         self.workflow.as_ref().map(|(_, run)| run.as_ref())
     }
 

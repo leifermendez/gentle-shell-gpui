@@ -215,23 +215,30 @@ impl Workflow {
     /// A final snapshot is authoritative even after a retry or rewind.
     pub fn read(item: &Item, prior: Option<&Self>) -> Option<Self> {
         let doc = crate::bbc::document(item)?;
-        let Item::Tool {
-            name, args, status, ..
-        } = item
-        else {
-            return None;
+        let (command, status) = match item {
+            Item::Tool {
+                name, args, status, ..
+            } => {
+                if *name == crate::bbc::SUMMARY || args["operation"] == "factory-preview" {
+                    return None;
+                }
+                (args["command"].as_str().unwrap_or(""), *status)
+            }
+            Item::Custom { kind, text, .. } if kind == "gentle-jobs.notice" => {
+                crate::bbc::job_factory(text)?;
+                ("", ToolStatus::Done)
+            }
+            _ => return None,
         };
-        if name == crate::bbc::SUMMARY
-            || args["operation"] == "factory-preview"
-            || args["command"]
-                .as_str()
-                .is_some_and(|s| s.split_ascii_whitespace().any(|a| a == "--dry-run"))
+        if command
+            .split_ascii_whitespace()
+            .any(|arg| arg == "--dry-run")
         {
             return None;
         }
         let live = doc["schema"] == "bbc.progress/v1";
         let data = if live {
-            if *status != ToolStatus::Running || doc["rewind"] == "preview" {
+            if status != ToolStatus::Running || doc["rewind"] == "preview" {
                 return None;
             }
             doc
@@ -249,7 +256,7 @@ impl Workflow {
         };
         let issue = data["issue"].as_str().filter(|s| reference(s))?;
         let run_id = data["run_id"].as_str().filter(|s| identifier(s))?;
-        if live && !matches_target(args["command"].as_str()?, issue, run_id) {
+        if live && !matches_target(command, issue, run_id) {
             return None;
         }
         let prior = prior.filter(|run| live && run.issue == issue && run.run_id == run_id);
@@ -268,10 +275,9 @@ impl Workflow {
             State::deserialize(&data["state"]).ok()?
         };
         let target = data["until"].as_str().and_then(goal).or_else(|| {
-            args["command"]
-                .as_str()?
+            command
                 .split_ascii_whitespace()
-                .skip_while(|a| *a != "--until")
+                .skip_while(|arg| *arg != "--until")
                 .nth(1)
                 .and_then(goal)
         });

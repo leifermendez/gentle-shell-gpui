@@ -684,10 +684,22 @@ impl Transcript {
         if text.trim().is_empty() {
             return;
         }
+        let kind = str_field(message, "customType");
+        let mut details = message["details"].clone();
+        if kind == "gentle-jobs.notice" {
+            if let Some(doc) = crate::bbc::job_factory(&text) {
+                if !details.is_object() {
+                    details = serde_json::json!({});
+                }
+                details["bbc"] = doc;
+            } else if let Some(object) = details.as_object_mut() {
+                object.remove("bbc");
+            }
+        }
         self.push(Item::Custom {
-            kind: str_field(message, "customType"),
+            kind,
             text,
-            details: message["details"].clone(),
+            details,
         });
     }
 

@@ -165,3 +165,29 @@ fn previews_unrelated_or_invalid_data_cannot_take_over_the_panel() {
     }
     assert!(Workflow::read(&item, None).is_none());
 }
+
+#[test]
+fn a_background_job_exit_notice_shows_the_blocked_stage() {
+    use crate::transcript::Transcript;
+    let envelope = r#"{"schema":"bbc.output/v1","command":"factory","exit_code":1,"status":"error","error":{"code":"COMMAND_FAILED"},"data":{"issue":"builberbot/builderbot-cloud#890","run_id":"issue-890","revision":1,"until":"pr-ready","state":"blocked","next_stage":null,"lane":"unknown","stages":["issue-reviewer"],"metrics":{"stages":[{"stage":"issue-reviewer","status":"blocked","duration_ms":397}],"dispatched":1,"tokens":0,"duration_ms":397}}}"#;
+    let notice = format!(
+        "Background job job-2 exited with code 1.\nCommand: cd /e/Projects/builderbot && PATH=\"/tmp/bbc-gh-new/bin:$PATH\" bbc --contract factory run --issue 890 --repo builberbot/builderbot-cloud --progress --apply --until pr-ready 2>&1\nLast output:\n{{\"issue\":\"builberbot/builderbot-cloud#890\",\"run_id\":\"issue-890\",\"stage\":\"issue-reviewer\",\"revision\":1,\"receipt\":1}}\n{envelope}\nFull output: C:\\\\private\\\\job-2.log"
+    );
+    let mut transcript = Transcript::default();
+    transcript.apply(&json!({"type":"message_end","message":{
+        "role":"custom","customType":"gentle-jobs.notice","display":true,"content":notice.clone(),
+        "details":{"gentleJobs":{"jobId":"job-2","status":"exited","outputPath":"C:\\private\\job-2.log"}}
+    }}));
+    let run = Workflow::read(&transcript.items[0], None).unwrap();
+    assert_eq!(run.issue, "builberbot/builderbot-cloud#890");
+    assert_eq!(run.state, State::Blocked);
+    assert_eq!(run.phases.len(), 1);
+    assert_eq!(run.phases[0].id, "issue-reviewer");
+    assert_eq!(run.phases[0].status, Status::Blocked);
+    let setup = notice.replace(envelope, r#"{"schema":"bbc.output/v1","command":"factory","exit_code":2,"status":"error","data":{"state":"error","code":"GITHUB_UNAVAILABLE"},"error":{"code":"COMMAND_FAILED"}}"#);
+    transcript.apply(&json!({"type":"message_end","message":{
+        "role":"custom","customType":"gentle-jobs.notice","display":true,"content":setup,
+        "details":{"gentleJobs":{"jobId":"job-1"}}
+    }}));
+    assert!(Workflow::read(transcript.items.last().unwrap(), None).is_none());
+}
