@@ -7026,9 +7026,9 @@ fn recent_activity_badges_expanded_skills_without_changing_the_message(cx: &mut 
             window.set_rem_size(px(rem));
         });
         view.update(cx, |_, cx| cx.notify());
-        let visible = drawn(cx, "run-skill-BBC Daily");
+        let visible = drawn(cx, "run-badge-BBC Daily");
         assert_eq!(visible, width > 390., "{width} / {rem}");
-        if let Some(badge) = cx.debug_bounds("run-skill-BBC Daily") {
+        if let Some(badge) = cx.debug_bounds("run-badge-BBC Daily") {
             let run = cx.debug_bounds("run-panel").unwrap();
             assert!(badge.left() >= run.left() && badge.right() <= run.right());
         }
@@ -7037,7 +7037,61 @@ fn recent_activity_badges_expanded_skills_without_changing_the_message(cx: &mut 
         assert!(matches!(&view.transcript.items[0],Item::User { text, .. } if text == daily));
     });
     load(cx, "Explain <skill name=\"daily\" location=\"/example\">");
-    assert!(!drawn(cx, "run-skill-BBC Daily"));
+    assert!(!drawn(cx, "run-badge-BBC Daily"));
+}
+
+#[gpui::test]
+fn recent_activity_uses_badges_for_shell_and_native_reports(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    view.update(cx, |view, cx| {
+        view.transcript.load_messages(&[
+            json!({"role":"bashExecution","command":"cd /e/private && bbc factory run --issue 7",
+                "output":"{\"state\":\"error\",\"code\":\"REPO_REQUIRED\"}","exitCode":0}),
+            json!({"role":"assistant","content":[
+                {"type":"toolCall","id":"q","name":"bash","arguments":{"command":"npx -y @bbcsoftwarefactory/cli triage-question --question private"}},
+                {"type":"toolCall","id":"t","name":"bash","arguments":{"command":"cd /e/Projects/bbc-landing && git status"}},
+                {"type":"toolCall","id":"c","name":"ask_user_choice","arguments":{}},
+                {"type":"toolCall","id":"m","name":"bbc_view","arguments":{"operation":"factory-metrics"}}
+            ]}),
+            json!({"role":"toolResult","toolCallId":"q","content":[{"type":"text","text":"Unknown command: private"}],"isError":true}),
+            json!({"role":"toolResult","toolCallId":"t","content":[]}),
+            json!({"role":"toolResult","toolCallId":"c","content":[]}),
+            json!({"role":"toolResult","toolCallId":"m","content":[]}),
+            json!({"role":"assistant","content":[{"type":"text","text":"Done"}]}),
+        ]);
+        view.sync_view(cx);
+        cx.notify();
+    });
+    for (width, rem) in [(1440., 16.), (390., 24.), (1800., 24.), (960., 12.8)] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        assert_eq!(drawn(cx, "run-panel"), width > 390.);
+        if let Some(panel) = cx.debug_bounds("run-panel") {
+            for selector in [
+                "run-badge-BBC Factory",
+                "run-badge-BBC Triage Question",
+                "run-badge-Bash",
+                "run-badge-Ask User Choice",
+                "run-badge-BBC Factory Metrics",
+                "run-badge-Agent",
+            ] {
+                let badge = cx
+                    .debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("missing {selector}"));
+                assert!(badge.left() >= panel.left() && badge.right() <= panel.right());
+            }
+            assert!(
+                drawn(cx, "run-error-0"),
+                "Factory returned an error despite shell exit 0"
+            );
+            assert!(drawn(cx, "run-error-1"));
+            assert!(!drawn(cx, "run-error-2"));
+        }
+    }
 }
 
 /// The diagram is a presentation of the same session, even in a split-size

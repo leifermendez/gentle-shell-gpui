@@ -12,6 +12,7 @@ use super::rail::preview;
 use super::{BubbleText, CardSpec, follows_step, line_count};
 use crate::features::session::attachments;
 use crate::shared::{language, ui};
+use gentle_core::run_panel;
 use gentle_core::scroll::{self, Estimate, RailMark};
 use gentle_core::transcript::{Block, Dirty, Item};
 
@@ -120,6 +121,45 @@ pub(super) struct PromptMark {
     pub skill: bool,
 }
 
+pub(super) struct ActivityBadge {
+    pub label: SharedString,
+    pub failed: bool,
+}
+
+impl ActivityBadge {
+    fn new(item: &Item, cx: &App) -> Option<Self> {
+        if let Some(badge) = run_panel::bbc_badge(item) {
+            let label = match item {
+                Item::Tool { name, .. } if name == gentle_core::bbc::SUMMARY => {
+                    language::text(cx, "bbc.card.agent")
+                }
+                _ => language::text(cx, "session.run.bbc_skill").replace("{name}", &badge.name),
+            };
+            return Some(Self {
+                label: label.into(),
+                failed: badge.failed,
+            });
+        }
+        let label = match item {
+            Item::Tool { name, .. } => match name.as_str() {
+                "ask_user_choice" => language::text(cx, "session.run.choice"),
+                "ask_user_question" => language::text(cx, "session.run.question"),
+                "powershell" => "PowerShell".to_string(),
+                _ => gentle_core::text::action_title(name),
+            },
+            Item::Shell { .. } | Item::CommandOutput { .. } => {
+                language::text(cx, "session.view.shell")
+            }
+            Item::Custom { kind, .. } => gentle_core::text::action_title(kind),
+            _ => return None,
+        };
+        Some(Self {
+            label: label.into(),
+            failed: false,
+        })
+    }
+}
+
 /// How long after it first shows a row still fades in.
 const APPEAR_WINDOW: Duration = Duration::from_millis(300);
 
@@ -132,6 +172,8 @@ pub(in crate::features::session) struct TranscriptList {
     header: Option<HeaderKey>,
     /// By transcript index.
     prepared: HashMap<usize, Prepared>,
+    /// Only the last page, independent of full tool card rendering.
+    activity: HashMap<usize, ActivityBadge>,
     /// When each animated row first rendered: it animates in only then, not
     /// each time it scrolls back into view.
     born: HashMap<(&'static str, usize), Instant>,
@@ -237,6 +279,7 @@ impl TranscriptList {
             shape,
             header: None,
             prepared: HashMap::new(),
+            activity: HashMap::new(),
             born: HashMap::new(),
             heights: HashMap::new(),
             weights: Vec::new(),
@@ -269,6 +312,7 @@ impl TranscriptList {
     /// The transcript was replaced: indices name other items now.
     pub(super) fn forget_items(&mut self) {
         self.prepared.clear();
+        self.activity.clear();
         self.born.clear();
         self.heights.clear();
         self.weights.clear();
@@ -375,6 +419,10 @@ impl TranscriptList {
         &self.marks
     }
 
+    pub(super) fn activity_badge(&self, index: usize) -> Option<&ActivityBadge> {
+        self.activity.get(&index)
+    }
+
     /// The rail's marks as last laid out ([`Self::lay_rail`]).
     pub(super) fn rail(&self) -> &Rc<Vec<RailMark>> {
         &self.rail
@@ -390,8 +438,15 @@ impl TranscriptList {
         self.groups.retain(|&ix, _| ix < from);
         let kept = self.marks.partition_point(|mark| mark.index < from);
         self.marks.truncate(kept);
+        let start = items.len().saturating_sub(run_panel::RECENT_LIMIT);
+        self.activity.retain(|&ix, _| ix >= start && ix < from);
         let changed = items.get(from..).unwrap_or_default();
         for (ix, item) in (from..).zip(changed) {
+            if ix >= start
+                && let Some(badge) = ActivityBadge::new(item, cx)
+            {
+                self.activity.insert(ix, badge);
+            }
             self.weights.push(scroll::item_weight(item, self.thinking));
             if follows_step(items, ix, self.thinking) {
                 self.step_tight.insert(ix);

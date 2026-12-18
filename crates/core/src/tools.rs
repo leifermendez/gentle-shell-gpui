@@ -19,22 +19,29 @@ pub const BBC_CLI: &str = "@bbcsoftwarefactory";
 /// neither. `bbc` counts only as a whole word, so paths like `bbc-gentle-shell`
 /// stay plain Bash.
 pub fn bbc_subcommand(command: &str) -> Option<String> {
-    if let Some(at) = command.find(BBC_CLI) {
-        let next = command[at..].split_whitespace().nth(1);
-        return Some(cli_word(next.unwrap_or_default()).unwrap_or_default());
-    }
-    let words: Vec<&str> = command.split_whitespace().collect();
-    let runs = |w: &&str| {
-        w.trim_start_matches('(')
-            .trim_end_matches(SHELL_PUNCTUATION)
-            .rsplit('/')
-            .next()
-            == Some("bbc")
-    };
+    let mut words = command.split_whitespace();
     let mut found = false;
-    for (i, _) in words.iter().enumerate().filter(|(_, w)| runs(w)) {
+    while let Some(word) = words.next() {
+        let token = word
+            .trim_start_matches(['(', '"', '\''])
+            .trim_end_matches(SHELL_PUNCTUATION);
+        let binary = token.rsplit(['/', '\\']).next().unwrap_or_default();
+        let package = token.contains(BBC_CLI);
+        if !package && !matches!(binary, "bbc" | "bbc.cmd" | "bbc.exe" | "bbc.js") {
+            continue;
+        }
         found = true;
-        if let Some(sub) = words.get(i + 1).and_then(|w| cli_word(w)) {
+        // A package variable or a lookup isn't necessarily the invocation.
+        // Keep looking for the actual command, without copying the argv.
+        if token.contains('=') || word.ends_with([';', '|', '&']) {
+            continue;
+        }
+        let mut args = words.clone();
+        let next = match args.next() {
+            Some("--contract") => args.next(),
+            other => other,
+        };
+        if let Some(sub) = next.and_then(cli_word) {
             return Some(sub);
         }
     }

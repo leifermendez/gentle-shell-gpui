@@ -13,7 +13,7 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{Prepared, SessionView, card_spec, clock, todo_styles};
+use super::{SessionView, clock, todo_styles};
 use crate::shared::{
     language::text,
     panel_borders,
@@ -32,7 +32,14 @@ enum Mark {
 
 enum RowLabel {
     Text(String, Option<String>),
-    Skill(SharedString),
+    Badge(SharedString),
+}
+
+fn activity_chip(name: SharedString, failed: bool) -> Div {
+    ui::chip(name, if failed { ui::danger() } else { ui::accent() })
+        .min_w_0()
+        .truncate()
+        .font_weight(FontWeight::MEDIUM)
 }
 
 impl Mark {
@@ -86,7 +93,18 @@ impl SessionView {
         {
             return run_panel::activity(&[]);
         }
-        run_panel::activity(items)
+        let mut activity = run_panel::activity(items);
+        for step in &mut activity.recent {
+            if step.status == ToolStatus::Done
+                && self
+                    .list
+                    .activity_badge(step.index)
+                    .is_some_and(|badge| badge.failed)
+            {
+                step.status = ToolStatus::Failed;
+            }
+        }
+        activity
     }
 
     fn run_strip(&self, activity: &RunActivity<'_>, mini: bool) -> Option<Div> {
@@ -174,8 +192,17 @@ impl SessionView {
                     .sections()
                     .phase_label()
                     .filter(|_| self.busy())
-            })
-            .or_else(|| activity.recent.last().and_then(|step| step.tool));
+            });
+        let badge = activity
+            .recent
+            .last()
+            .filter(|_| current.is_none())
+            .and_then(|step| {
+                let RowLabel::Badge(name) = self.run_event(step, cx) else {
+                    return None;
+                };
+                Some((name, step.status == ToolStatus::Failed))
+            });
         h_flex()
             .w_full()
             .min_w_0()
@@ -183,6 +210,13 @@ impl SessionView {
             .text_xs()
             .text_color(ui::muted())
             .children(self.run_strip(activity, true))
+            .when_some(badge, |row, (name, failed)| {
+                row.child(
+                    activity_chip(name.clone(), failed)
+                        .id("run-progress-current")
+                        .tooltip(move |window, cx| ui::tooltip(name.clone()).build(window, cx)),
+                )
+            })
             .when_some(current, |row, title| {
                 let title = SharedString::from(title.to_owned());
                 row.child(
@@ -339,46 +373,33 @@ impl SessionView {
     }
 
     fn run_event(&self, step: &Step<'_>, cx: &App) -> RowLabel {
-        let item = &self.transcript.items[step.index];
-        let (title, detail) = match item {
-            Item::Tool { name, .. } => {
-                let card = match self.list.prepared(step.index) {
-                    Some(Prepared::Card(cell)) => cell.get_or_init(|| card_spec(item, cx)).as_ref(),
-                    _ => None,
-                };
-                let title = match step.role {
-                    Role::Helper(agent) => agent.to_owned(),
-                    _ => card.map_or_else(|| name.clone(), |spec| spec.title.to_string()),
-                };
-                (title, card.map(|spec| spec.subject.to_string()))
+        if let Role::Helper(agent) = step.role {
+            return RowLabel::Badge(agent.to_owned().into());
+        }
+        if let Some(badge) = self.list.activity_badge(step.index) {
+            return RowLabel::Badge(badge.label.clone());
+        }
+        if matches!(self.transcript.items[step.index], Item::User { .. }) {
+            let prompt = self.list.marks().last().filter(|p| p.index == step.index);
+            if let Some(skill) = prompt.filter(|p| p.skill) {
+                return RowLabel::Badge(skill.label.clone());
             }
-            Item::User { .. } => {
-                let prompt = self.list.marks().last().filter(|p| p.index == step.index);
-                if let Some(skill) = prompt.filter(|p| p.skill) {
-                    return RowLabel::Skill(skill.label.clone());
-                }
-                (
-                    text(cx, "session.lanes.you"),
-                    prompt.map(|p| p.label.to_string()),
-                )
-            }
-            Item::Assistant { error, .. } => (
-                text(cx, "session.agents.column.agent"),
-                error
-                    .as_deref()
-                    .map(|s| gentle_core::text::first_line(s, 120)),
-            ),
-            Item::Shell { command, .. } | Item::CommandOutput { command, .. } => (
-                text(cx, "session.view.shell"),
-                Some(gentle_core::text::first_line(command, 120)),
-            ),
-            Item::Custom { kind, .. } => (kind.clone(), None),
-            Item::Notice { text: message, .. } => (
-                text(cx, "session.lanes.system"),
-                Some(gentle_core::text::first_line(message, 120)),
-            ),
-        };
-        RowLabel::Text(title, detail)
+            return RowLabel::Text(
+                text(cx, "session.lanes.you"),
+                prompt.map(|p| p.label.to_string()),
+            );
+        }
+        RowLabel::Badge(
+            text(
+                cx,
+                if step.role == Role::Assistant {
+                    "session.agents.column.agent"
+                } else {
+                    "session.lanes.system"
+                },
+            )
+            .into(),
+        )
     }
 
     fn run_row(
@@ -391,16 +412,12 @@ impl SessionView {
     ) -> impl IntoElement + use<> {
         let active = mark == Mark::Current;
         let (label, line, detail) = match caption {
-            RowLabel::Skill(name) => {
-                let badge = ui::chip(name.clone(), ui::accent())
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("run-skill-{name}")
-                    });
-                (name, badge, None)
+            RowLabel::Badge(name) => {
+                let badge = activity_chip(name.clone(), mark == Mark::Failed).debug_selector({
+                    let name = name.clone();
+                    move || format!("run-badge-{name}")
+                });
+                (name, h_flex().flex_1().min_w_0().child(badge), None)
             }
             RowLabel::Text(title, detail) => {
                 let detail = detail.filter(|s| !s.trim().is_empty());
@@ -504,6 +521,9 @@ impl SessionView {
             });
         h_flex()
             .id(("run-row", index))
+            .when(mark == Mark::Failed, |row| {
+                row.debug_selector(move || format!("run-error-{index}"))
+            })
             .items_stretch()
             .min_h(rems(28. / 16.))
             .gap(rems(10. / 16.))

@@ -1,6 +1,93 @@
 //! Activity is a record of what happened, not a plan with a known total.
 
 use crate::transcript::{Item, ToolStatus, assistant_visible, lanes};
+use serde_json::Value;
+
+pub const RECENT_LIMIT: usize = 24;
+
+pub struct BbcBadge {
+    pub name: String,
+    pub failed: bool,
+}
+
+/// The timeline identifies the operation, not the shell wrapper, arguments
+/// or response. The full command and result remain in the transcript.
+pub fn bbc_badge(item: &Item) -> Option<BbcBadge> {
+    let (operation, output, details) = match item {
+        Item::Tool {
+            name,
+            args,
+            details,
+            output,
+            ..
+        } => {
+            let operation = match name.as_str() {
+                crate::bbc::SUMMARY => "agent-summary".to_owned(),
+                crate::bbc::TOOL => args["operation"]
+                    .as_str()
+                    .or_else(|| details["bbc"]["command"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                "bash" | "bash_background" | "monitor" | "powershell" | "shell" | "codemode" => {
+                    if let Some(doc) = crate::bbc::document(item) {
+                        doc["command"].as_str().unwrap_or("factory").to_owned()
+                    } else {
+                        crate::tools::bbc_subcommand(args["command"].as_str()?)?
+                    }
+                }
+                _ => return None,
+            };
+            (operation, output.as_str(), details)
+        }
+        Item::Shell {
+            command, output, ..
+        } => (
+            crate::tools::bbc_subcommand(command)?,
+            output.as_str(),
+            &Value::Null,
+        ),
+        Item::CommandOutput { command, .. } => {
+            (crate::tools::bbc_subcommand(command)?, "", &Value::Null)
+        }
+        _ => return None,
+    };
+    let name = if operation.is_empty()
+        || operation == "cli"
+        || operation.len() > 64
+        || !operation
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"-_ ".contains(&c))
+    {
+        "CLI".to_owned()
+    } else {
+        crate::text::action_title(&operation)
+    };
+    let failed = details["bbcExit"].as_i64().is_some_and(|exit| exit != 0)
+        || report_failed(&details["bbc"])
+        || (!matches!(
+            item,
+            Item::Tool {
+                status: ToolStatus::Running,
+                ..
+            } | Item::Shell { running: true, .. }
+        ) && output.len() <= 64 * 1024
+            && output_failed(output.trim_start()));
+    Some(BbcBadge { name, failed })
+}
+
+fn report_failed(report: &Value) -> bool {
+    matches!(report["state"].as_str(), Some("error" | "failed"))
+        || matches!(report["status"].as_str(), Some("error" | "failed"))
+        || matches!(report["data"]["state"].as_str(), Some("error" | "failed"))
+        || report["exit_code"].as_i64().is_some_and(|exit| exit != 0)
+}
+
+fn output_failed(output: &str) -> bool {
+    output.starts_with("Unknown command:")
+        || (output.starts_with('{')
+            && (output.contains("\"error\"") || output.contains("\"failed\""))
+            && serde_json::from_str::<Value>(output).is_ok_and(|v| report_failed(&v)))
+}
 
 pub struct RunActivity<'a> {
     pub recent: Vec<lanes::Step<'a>>,
@@ -18,7 +105,7 @@ pub fn activity(items: &[Item]) -> RunActivity<'_> {
         .iter()
         .filter(|item| matches!(item, Item::Tool { .. }))
         .count();
-    let mut recent = lanes::page(items, None, (items.len() - start).min(24));
+    let mut recent = lanes::page(items, None, (items.len() - start).min(RECENT_LIMIT));
     recent.retain(|step| match &items[step.index] {
         Item::Notice { .. } => step.status == ToolStatus::Failed,
         item => assistant_visible(item, false),
@@ -42,6 +129,67 @@ mod tests {
             details: Default::default(),
             duration_ms: Some(150),
         }
+    }
+
+    #[test]
+    fn bbc_activity_uses_the_operation_and_keeps_raw_results_out_of_the_badge() {
+        for (command, expected) in [
+            (
+                "cd /e/Projects/bbc-landing && bbc factory run --issue 2",
+                "Factory",
+            ),
+            ("bbc.cmd --contract factory run --issue 2", "Factory"),
+            (
+                "npx -y @bbcsoftwarefactory/cli triage-question --question private",
+                "Triage Question",
+            ),
+            (
+                r#"node "C:\Program Files\BBC\dist\bbc.js" check-contract"#,
+                "Check Contract",
+            ),
+            (
+                r#"pkg=C:\Users\local\node_modules\@bbcsoftwarefactory\cli; echo $pkg"#,
+                "CLI",
+            ),
+        ] {
+            let item = Item::Shell {
+                command: command.into(),
+                output: r#"{"state":"error","code":"REPO_REQUIRED"}"#.into(),
+                exit_code: Some(0),
+                running: false,
+            };
+            let badge = bbc_badge(&item).unwrap();
+            assert_eq!(badge.name, expected);
+            assert!(badge.failed);
+        }
+        assert!(
+            bbc_badge(&Item::Shell {
+                command: "cd /e/Projects/bbc-landing && git status".into(),
+                output: "bbc factory".into(),
+                exit_code: Some(0),
+                running: false
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn native_bbc_reports_keep_their_operation_and_exit_status() {
+        let mut item = tool();
+        if let Item::Tool {
+            name,
+            args,
+            details,
+            ..
+        } = &mut item
+        {
+            *name = crate::bbc::TOOL.into();
+            *args = serde_json::json!({"operation":"pipeline-trace","issue":42});
+            *details = serde_json::json!({"bbcExit":1,"bbc":{"command":"pipeline","schema":"bbc.view/v1"}});
+        }
+        let badge = bbc_badge(&item).unwrap();
+        assert_eq!(badge.name, "Pipeline Trace");
+        assert!(badge.failed);
     }
 
     #[test]

@@ -34,6 +34,14 @@ pub fn skill_preview(message: &str) -> Option<SkillPreview> {
         || envelope.contains("@bbcsoftwarefactory\\cli")
         || envelope.contains("bbc-skill-internals")
         || envelope.contains("bbc.view/v1");
+    Some(SkillPreview {
+        name: action_title(raw),
+        bbc,
+    })
+}
+
+/// Turn skill slugs and tool identifiers into the same short activity label.
+pub fn action_title(raw: &str) -> String {
     let mut name = String::with_capacity(raw.len());
     for word in raw.split(['-', '_', ' ']) {
         let mut chars = word.chars();
@@ -48,7 +56,7 @@ pub fn skill_preview(message: &str) -> Option<SkillPreview> {
     if name.is_empty() {
         name.push_str(raw);
     }
-    Some(SkillPreview { name, bbc })
+    name
 }
 
 /// The first line of `text`, cut to `max_chars` with `…` when it is longer
