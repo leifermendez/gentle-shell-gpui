@@ -1511,8 +1511,7 @@ pub(super) mod tests {
     /// control without the workspace chip's occlude + mouse-down stop, so
     /// pressing it reached TitleBar's drag handler: Windows answered
     /// HTCAPTION (the click was lost) and holding it moved the window. The
-    /// press must stay on the button, and the click must open the switcher
-    /// on Workspaces, as Ctrl+Alt+K and the sidebar + do.
+    /// press must stay on the button, and the click must start adding a workspace.
     #[gpui_kit::test]
     fn title_new_workspace_press_does_not_reach_the_title_bar_drag(cx: &mut TestAppContext) {
         let (workspace, downs, mut cx) = probed_vertical_workspace(cx);
@@ -1533,9 +1532,21 @@ pub(super) mod tests {
         cx.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::none());
         cx.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
-        // A plain click opens the palette on Workspaces.
         cx.simulate_click(at, Modifiers::none());
         cx.run_until_parked();
+        #[cfg(windows)]
+        {
+            cx.simulate_path_prompt_response(|options| {
+                assert!(options.directories && !options.files && !options.multiple);
+                None
+            });
+            cx.run_until_parked();
+            workspace.read_with(&cx, |ws, _| {
+                assert!(ws.overlay.is_none());
+                assert_eq!(ws.spaces.len(), 1, "cancel leaves the workspace alone");
+            });
+        }
+        #[cfg(not(windows))]
         workspace.read_with(&cx, |ws, cx| {
             let Some((Overlay::Palette(view), _)) = &ws.overlay else {
                 panic!("the click opens the palette");
@@ -1545,10 +1556,9 @@ pub(super) mod tests {
         assert_eq!(downs.get(), 0);
     }
 
-    /// The other two ways to the same switcher keep working: the Ctrl+Alt+K
-    /// shortcut and the sidebar + next to WORKSPACES.
+    /// Searching stays separate from picking a new Windows folder.
     #[gpui_kit::test]
-    fn shortcut_and_sidebar_plus_still_open_the_workspaces_palette(cx: &mut TestAppContext) {
+    fn shortcut_searches_and_sidebar_plus_adds_a_workspace(cx: &mut TestAppContext) {
         let (workspace, _downs, mut cx) = probed_vertical_workspace(cx);
         let assert_workspaces = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
             workspace.read_with(cx, |ws, cx| {
@@ -1574,6 +1584,24 @@ pub(super) mod tests {
             .center();
         cx.simulate_click(at, Modifiers::none());
         cx.run_until_parked();
+        #[cfg(windows)]
+        {
+            let path = std::env::temp_dir().join(format!("bbc-picker-{}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+            cx.run_until_parked();
+            workspace.read_with(&cx, |ws, _| {
+                assert_eq!(ws.spaces.len(), 2);
+                assert_eq!(ws.spaces[0].root, std::env::temp_dir());
+                assert_eq!(
+                    ws.root(),
+                    crate::features::workspaces::root_key(path.clone())
+                );
+                assert!(ws.overlay.is_none());
+            });
+            std::fs::remove_dir(path).unwrap();
+        }
+        #[cfg(not(windows))]
         assert_workspaces(&workspace, &mut cx);
     }
 }

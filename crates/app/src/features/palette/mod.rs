@@ -131,12 +131,11 @@ pub enum PaletteAction {
         name: String,
     },
     DeleteWorkspace(usize),
-    /// A new workspace named `name`, rooted at the current folder. One in
-    /// another folder comes from the explorer ([`Self::OpenExplorer`]).
+    /// A new workspace named `name`, rooted at the current workspace folder.
     CreateWorkspace {
         name: String,
     },
-    /// Show the workspace at a recent folder, creating it when there is none.
+    /// Show the workspace at a pasted or recent folder, creating it if needed.
     OpenFolder(PathBuf),
     /// Select the machine whose key it is, as its row in the sidebar's
     /// Machines does: ⌘O browses its folders.

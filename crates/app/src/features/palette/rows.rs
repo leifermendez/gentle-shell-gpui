@@ -96,6 +96,28 @@ impl PaletteView {
 
     fn workspace_rows(&self, all: bool, cx: &App) -> Vec<Row> {
         let query = self.needle.text.as_str();
+        // A path is never a request to create a *name* at the current root,
+        // even when an older build saved a workspace with that exact name.
+        if !all
+            && !query.is_empty()
+            && let Some(path) = gentle_core::explorer::typed_path(
+                query,
+                &crate::features::backend::saved(),
+                cfg!(windows),
+            )
+        {
+            return vec![Row {
+                icon: IconName::Folder,
+                title: language::text(cx, "workspace.open_folder"),
+                meta: String::new(),
+                detail: path.clone(),
+                group: language::text(cx, "palette.group.workspaces"),
+                action: PaletteAction::OpenFolder(path.into()),
+                pending: false,
+                workspace: None,
+                current: false,
+            }];
+        }
         let mut scored: Vec<(usize, &WorkspaceRow)> = self
             .workspaces
             .iter()
@@ -174,8 +196,7 @@ impl PaletteView {
                 },
             );
         }
-        // The explorer opens a folder's workspace, creating it when there is
-        // none: the one way to make a workspace from another folder.
+        // Browse without having to know the path.
         rows.push(Row {
             icon: IconName::Folder,
             title: language::text(cx, "palette.workspaces.browse"),
@@ -480,6 +501,33 @@ mod tests {
         view.read_with(cx, |this, _| {
             this.rows.iter().map(|row| row.group.clone()).collect()
         })
+    }
+
+    #[gpui::test]
+    fn pasted_folder_wins_over_an_old_workspace_named_like_a_path(cx: &mut TestAppContext) {
+        let path = if cfg!(windows) {
+            r"E:\Projects\My app"
+        } else {
+            "/projects/My app"
+        };
+        let old = WorkspaceRow {
+            index: 0,
+            name: path.into(),
+            tabs: 0,
+            current: true,
+            activity: Default::default(),
+        };
+        let (view, cx) = open(cx, Category::Workspaces, vec![old], vec![]);
+        for query in [path.to_string(), format!("\"{path}\"")] {
+            search(&view, &query, cx);
+            let rows = titled(&view, cx);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].1, PaletteAction::OpenFolder(path.into()));
+        }
+        search(&view, "My app", cx);
+        assert!(
+            matches!(&titled(&view, cx)[0].1, PaletteAction::CreateWorkspace { name } if name == "My app")
+        );
     }
 
     /// Recent folders follow the workspaces in their own group, most recent

@@ -18,10 +18,52 @@ pub fn load() -> SavedState {
     let mut state = file_path()
         .and_then(|path| load_from(&path))
         .unwrap_or_default();
+    #[cfg(windows)]
+    heal_pasted_root(&mut state);
     if let (Some(install), Some(home)) = (pi_rpc::managed_install_root(), dirs::home_dir()) {
         super::heal_installed_roots(&mut state, &install, &home, cfg!(windows));
     }
     state
+}
+
+/// Old switchers could save a pasted folder as the *name* of an empty
+/// workspace at a drive root. Only recover the active, unambiguous case.
+/// Never relocate tabs, probe UNC names or create a duplicate workspace.
+#[cfg(windows)]
+pub(super) fn heal_pasted_root(state: &mut SavedState) {
+    use std::path::{Component, Prefix};
+
+    let Some(space) = state.workspaces.get(state.current) else {
+        return;
+    };
+    let disk_path = |path: &Path| {
+        path.is_absolute()
+            && matches!(path.components().next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+    };
+    if !space.tabs.is_empty() || !disk_path(&space.root) || space.root.parent().is_some() {
+        return;
+    }
+    let Some(path) =
+        gentle_core::explorer::typed_path(&space.name, &gentle_core::backend::Backend::Local, true)
+    else {
+        return;
+    };
+    let path = PathBuf::from(path);
+    if !disk_path(&path) || path.file_name().is_none() || !path.is_dir() {
+        return;
+    }
+    let root = super::root_key(path);
+    if super::find_root(state.workspaces.iter().map(|s| &s.root), &root).is_some() {
+        return;
+    }
+    let name = super::unique_name(
+        state.workspaces.iter().map(|s| s.name.as_str()),
+        &crate::shared::ui::split_path(&root).1,
+    );
+    let space = &mut state.workspaces[state.current];
+    space.root = root;
+    space.name = name;
 }
 
 /// The saved list. Panes this build can't restore (a kind from a newer

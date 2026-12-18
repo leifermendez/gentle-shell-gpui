@@ -80,6 +80,9 @@ pub struct ExplorerView {
     backend: Backend,
     /// Set when it browses another machine's folders.
     remote: Option<RemoteMachine>,
+    /// Local volumes, queried once per explorer, never per frame.
+    #[cfg(windows)]
+    drives: Vec<char>,
     /// Opened to pick a folder: its main action chooses one.
     pick: bool,
     /// The folder the filter names as an absolute path, which ↵ goes to.
@@ -204,6 +207,12 @@ impl ExplorerView {
             recent,
             recent_shown: 0,
             backend,
+            #[cfg(windows)]
+            drives: if remote.is_none() {
+                crate::platform::drive_letters().collect()
+            } else {
+                Vec::new()
+            },
             remote,
             pick: false,
             typed: None,
@@ -465,8 +474,13 @@ impl ExplorerView {
     /// while a path is typed and no folder of it is selected (↵ goes there
     /// first).
     fn target(&self) -> Option<PathBuf> {
-        if self.dir.as_os_str().is_empty() {
+        if self.dir.as_os_str().is_empty() || self.error.is_some() {
             return None;
+        }
+        // An exact root or trailing separator names the listed folder
+        // itself. Do not silently descend into its first child.
+        if self.typed.as_ref() == Some(&self.dir) {
+            return Some(self.dir.clone());
         }
         if self.typed.is_some() {
             return self
@@ -606,6 +620,10 @@ impl ExplorerView {
             "enter" if m.alt => self.open_terminal(cx),
             // A typed path: into the folder it completes to, else there.
             "enter" => match self.typed.clone() {
+                Some(path) if path == self.dir => {
+                    self.keep_filter = false;
+                    self.load(path, None, window, cx);
+                }
                 Some(_) if self.selected_entry().is_some_and(|e| e.is_dir) => {
                     self.enter(self.selected, window, cx)
                 }
@@ -1031,7 +1049,11 @@ impl Render for ExplorerView {
                     }
                 }))
         });
-        let open_here = ActionButton::new("explorer-open-agent");
+        let open_here = ActionButton::new("explorer-open-agent").disabled(
+            self.dir.as_os_str().is_empty()
+                || self.error.is_some()
+                || (self.typed.is_some() && self.target().is_none()),
+        );
         // One primary action: showing the folder in the tab, when offered.
         let open_here = if for_tab {
             open_here.ghost()
@@ -1107,7 +1129,9 @@ impl Render for ExplorerView {
                             })
                             .tooltip(open_tip)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if !this.dir.as_os_str().is_empty() {
+                                if this.typed.is_some() {
+                                    this.open_agent(cx);
+                                } else if !this.dir.as_os_str().is_empty() && this.error.is_none() {
                                     cx.emit(if this.pick {
                                         ExplorerEvent::Pick(this.dir.clone())
                                     } else {
@@ -1129,9 +1153,41 @@ impl Render for ExplorerView {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(px(14.))
                             .child(Input::new(&self.filter).appearance(false)),
-                    ),
+                    )
+                    .map(|row| {
+                        #[cfg(windows)]
+                        if !self.drives.is_empty() && !self.in_distro() {
+                            return row.child(
+                                h_flex()
+                                    .id("explorer-drives")
+                                    .debug_selector(|| "explorer-drives".into())
+                                    .max_w(relative(0.45))
+                                    .overflow_x_scroll()
+                                    .gap_1()
+                                    .children(self.drives.iter().map(|&letter| {
+                                        let root = PathBuf::from(format!("{letter}:\\"));
+                                        ActionButton::new(("drive", letter as usize))
+                                            .debug_selector(move || format!("drive-{letter}"))
+                                            .ghost()
+                                            .xsmall()
+                                            .flex_none()
+                                            .label(format!("{letter}:"))
+                                            .tooltip(root.display().to_string())
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.keep_filter = false;
+                                                this.load(root.clone(), None, window, cx);
+                                                this.filter.update(cx, |input, cx| {
+                                                    input.focus(window, cx)
+                                                });
+                                            }))
+                                    })),
+                            );
+                        }
+                        row
+                    }),
             )
             .child(
                 div()

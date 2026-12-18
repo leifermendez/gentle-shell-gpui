@@ -341,10 +341,10 @@ impl Workspace {
                 self.confirm_delete_workspace(index, window, cx)
             }
             PaletteAction::CreateWorkspace { name } => {
-                let root = self.active_cwd(cx);
+                let root = self.root();
                 self.create_workspace(Some(name), root, window, cx);
             }
-            PaletteAction::OpenFolder(folder) => self.show_folder(folder, window, cx),
+            PaletteAction::OpenFolder(folder) => self.open_workspace_folder(folder, window, cx),
             PaletteAction::SelectMachine(fingerprint) => {
                 self.selected_machine = Some(fingerprint);
                 cx.notify();
@@ -1734,8 +1734,8 @@ mod tests {
     }
 
     /// A new session (⌘N, the palette's "New session") opens a new agent tab
-    /// in the same workspace and folder, shown and focused; the tab that was
-    /// shown keeps its agent on the same conversation.
+    /// at the workspace root. A tab with its own working folder keeps both
+    /// its folder and its conversation.
     #[gpui::test]
     fn a_new_session_opens_in_a_new_agent_tab(cx: &mut TestAppContext) {
         let root = std::env::temp_dir().join(format!("gs-new-session-tab-{}", std::process::id()));
@@ -1749,7 +1749,8 @@ mod tests {
             title: None,
             served: None,
         };
-        let space = Space::new("A".into(), root.clone());
+        let workspace_root = root.join("missing-workspace");
+        let space = Space::new("A".into(), workspace_root.clone());
         with_workspace(cx, vec![space], 0, move |ws, window, cx| {
             let first = ws.restore_pane_in_space(0, &saved, window, cx).unwrap();
             ws.push_pane_tab(first, window, cx);
@@ -1767,7 +1768,8 @@ mod tests {
             assert_eq!(ws.panes[&new].item.kind, PaneKind::Agent);
             let opened = ws.panes[&new].session.clone().unwrap();
             assert_ne!(opened.entity_id(), shown.entity_id());
-            assert_eq!(opened.read(cx).cwd(), &saved.cwd, "same folder");
+            assert_eq!(opened.read(cx).cwd(), &workspace_root);
+            assert_eq!(shown.read(cx).cwd(), &saved.cwd);
 
             assert_eq!(ws.space().unwrap().tabs[0].leaves(), [first]);
             let kept = ws.panes[&first].session.clone().unwrap();

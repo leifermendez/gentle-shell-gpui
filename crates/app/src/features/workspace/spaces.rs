@@ -246,6 +246,80 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Add a workspace, never repoint the current one. On Windows the
+    /// native directory dialog exposes all drives without knowing a path.
+    pub(super) fn new_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            if self.selected_machine.is_some()
+                || self.focused_machine(cx).is_some()
+                || matches!(
+                    crate::features::backend::saved(),
+                    gentle_core::backend::Backend::Wsl { .. }
+                )
+            {
+                self.open_explorer(window, cx);
+                return;
+            }
+            let paths = cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(language::text(cx, "workspace.open_folder").into()),
+            });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = paths.await;
+                let _ = this.update_in(cx, |this, window, cx| match result {
+                    Ok(Ok(Some(mut paths))) => {
+                        if let Some(folder) = paths.pop() {
+                            this.open_workspace_folder(folder, window, cx);
+                        }
+                    }
+                    Ok(Ok(None)) | Err(_) => {}
+                    Ok(Err(err)) => {
+                        let prefix = language::text(cx, "files.tree.could_not_open");
+                        window
+                            .push_notification(Notification::error(format!("{prefix}: {err}")), cx)
+                    }
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(windows))]
+        self.open_workspace_switcher(window, cx);
+    }
+
+    /// A pasted path may not exist or may be a file. Validate only on
+    /// confirmation and off the UI thread, never while matching keystrokes.
+    pub(super) fn open_workspace_folder(
+        &mut self,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let (folder, exists) = cx
+                .background_executor()
+                .spawn(async move {
+                    let exists = folder.is_dir();
+                    (folder, exists)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !exists {
+                    let prefix = language::text(cx, "workspace.restore.missing.prefix");
+                    window.push_notification(
+                        Notification::error(format!("{prefix} {}", folder.display())),
+                        cx,
+                    );
+                    return;
+                }
+                this.show_folder(folder, window, cx);
+            });
+        })
+        .detach();
+    }
+
     /// Point the shown workspace at another folder: the sidebar re-roots on
     /// [`WorkspaceEvent::RootChanged`] and new tabs open there. Open tabs
     /// keep their own folders.

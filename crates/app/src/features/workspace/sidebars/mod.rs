@@ -481,8 +481,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A New workspace button: the workspace switcher, like Search
-    /// workspaces, its tooltip with the switcher's shortcut.
+    /// The add button and the workspace search shortcut are separate actions.
     pub(super) fn new_workspace_button(
         id: &'static str,
         icon: IconName,
@@ -492,13 +491,8 @@ impl Workspace {
             .ghost()
             .xsmall()
             .icon(Icon::new(icon))
-            .tooltip(ui::with_action_keys(
-                &language::text(cx, "workspace.menu.new_workspace"),
-                &OpenWorkspaces,
-                None,
-                cx,
-            ))
-            .on_click(cx.listener(|this, _, window, cx| this.open_workspace_switcher(window, cx)))
+            .tooltip(language::text(cx, "workspace.menu.new_workspace"))
+            .on_click(cx.listener(|this, _, window, cx| this.new_workspace(window, cx)))
     }
 
     /// Open the workspace switcher, where workspaces are made and removed.

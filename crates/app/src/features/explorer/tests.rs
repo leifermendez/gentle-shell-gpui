@@ -273,6 +273,39 @@ fn a_pasted_path_goes_there_on_enter(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_path_ending_in_a_separator_opens_the_folder_not_its_first_child(cx: &mut TestAppContext) {
+    let root = temp("paste-directory");
+    project(&root.0);
+    let (view, cx) = open(cx, root.0.join("src"));
+    let path = root.0.join("");
+    cx.simulate_input(&path.display().to_string());
+    cx.run_until_parked();
+    assert_eq!(opens(&view, cx), std::slice::from_ref(&root.0));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(dir(&view, cx), root.0);
+}
+
+#[cfg(windows)]
+#[gpui_kit::test]
+fn local_drive_shortcuts_fit_next_to_the_filter(cx: &mut TestAppContext) {
+    let root = temp("drive-shortcuts");
+    let (view, cx) = open(cx, root.0.clone());
+    view.update(cx, |view, cx| {
+        view.drives = vec!['C', 'D', 'E'];
+        cx.notify();
+    });
+    for (rem, width) in [(12.8, 1440.), (16., 720.), (24., 560.)] {
+        zoom(&view, rem, width, cx);
+        let drives = bounds("explorer-drives", cx);
+        assert!(inside(drives, bounds("explorer", cx)));
+        for selector in ["drive-C", "drive-D", "drive-E"] {
+            assert!(inside(bounds(selector, cx), drives), "{selector} at {rem}");
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn a_long_folder_draws_the_rows_in_view_and_follows_the_selection(cx: &mut TestAppContext) {
     let root = temp("long");
     for i in 0..300 {
