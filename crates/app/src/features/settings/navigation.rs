@@ -146,7 +146,6 @@ pub(super) enum SettingsPage {
     NotificationsAlerts,
     NotificationsWater,
     Extensions,
-    UpdatesNews,
     UpdatesApp,
     UpdatesTools,
     AboutApp,
@@ -166,7 +165,7 @@ struct PageInfo {
 
 impl SettingsPage {
     /// Every page, in the rail's order.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 32] = [
         Self::GeneralShell,
         Self::GeneralBackend,
         Self::GeneralWorkspaces,
@@ -194,7 +193,6 @@ impl SettingsPage {
         Self::NotificationsAlerts,
         Self::NotificationsWater,
         Self::Extensions,
-        Self::UpdatesNews,
         Self::UpdatesApp,
         Self::UpdatesTools,
         Self::AboutApp,
@@ -394,19 +392,12 @@ impl SettingsPage {
                 "settings.nav.extensions.description",
                 "package packages extension extensions install remove npm git local updates version management advanced",
             ),
-            Self::UpdatesNews => (
-                C::Updates,
-                "settings-nav-updates-news",
-                "settings.nav.updates.news",
-                "settings.nav.updates.news.description",
-                "release notes changelog history what's new",
-            ),
             Self::UpdatesApp => (
                 C::Updates,
                 "settings-nav-updates-app",
                 "settings.nav.updates.app",
                 "settings.nav.updates.app.description",
-                "update upgrade app version install check github restart",
+                "update upgrade app version install check github restart release notes changelog history what's new novedades",
             ),
             Self::UpdatesTools => (
                 C::Updates,
@@ -881,7 +872,9 @@ mod tests {
             ("agent ui", SettingsPage::AgentsAgentUi),
             ("packages npm", SettingsPage::Extensions),
             ("engram", SettingsPage::UpdatesTools),
-            ("changelog", SettingsPage::UpdatesNews),
+            ("changelog", SettingsPage::UpdatesApp),
+            ("what's new", SettingsPage::UpdatesApp),
+            ("novedades", SettingsPage::UpdatesApp),
             ("vim keys", SettingsPage::KeyboardKeymap),
             ("leader", SettingsPage::KeyboardKeymap),
             ("rebind", SettingsPage::KeyboardShortcuts),

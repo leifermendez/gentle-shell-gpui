@@ -81,8 +81,13 @@ impl SettingsView {
             SettingsPage::NotificationsAlerts => Some(page_.child(self.notifications_section(cx))),
             SettingsPage::NotificationsWater => Some(page_.child(self.hydration_section(cx))),
             SettingsPage::Extensions => snapshot.map(|s| page_.child(self.packages_section(s, cx))),
-            SettingsPage::UpdatesNews => Some(page_.child(self.changelog_section(cx))),
-            SettingsPage::UpdatesApp => Some(page_.child(super::app::app_section(cx))),
+            SettingsPage::UpdatesApp => Some(
+                page_
+                    .child(super::app::app_section(self.changelog.visible, cx))
+                    .when(self.changelog.visible, |page| {
+                        page.child(self.changelog_section(cx))
+                    }),
+            ),
             SettingsPage::UpdatesTools => Some(
                 page_
                     .child(self.skills_update_section(cx))

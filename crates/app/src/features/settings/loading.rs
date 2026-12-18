@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(phases.open(SettingsPage::UpdatesTools), None);
         phases.probe_arrived(generation);
         assert_eq!(
-            phases.open(SettingsPage::UpdatesNews),
+            phases.open(SettingsPage::UpdatesApp),
             None,
             "the probe started it"
         );

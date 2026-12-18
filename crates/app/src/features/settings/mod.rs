@@ -443,11 +443,9 @@ impl SettingsView {
         self.compact_categories_open = false;
         self.keymap.cancel_capture();
         if self.page != page {
+            self.changelog.visible = false;
             self.page = page;
             self.body_scroll.scroll_to_item(0);
-        }
-        if page == SettingsPage::UpdatesNews && self.changelog.needs_load() {
-            self.load_changelog(cx);
         }
         self.page_opened(page, cx);
         cx.notify();
