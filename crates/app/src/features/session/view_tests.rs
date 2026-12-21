@@ -7828,10 +7828,10 @@ fn the_issue_card_unfolds_and_its_header_folds_it(cx: &mut TestAppContext) {
     // No pull request yet: the card offers to open one.
     assert!(drawn(cx, "work-card-create-pr"));
     assert!(!drawn(cx, "work-card-open-pr"));
-    click(cx, "work-card-header");
+    click(cx, "work-card-fold");
     assert!(drawn(cx, "work-card-header"));
     assert!(!drawn(cx, "work-card-create-pr"));
-    click(cx, "work-card-header");
+    click(cx, "work-card-fold");
     assert!(drawn(cx, "work-card-create-pr"));
     // The issue was read: its title is on the card, and GitHub opens from it.
     assert!(drawn(cx, "work-card-title"));
