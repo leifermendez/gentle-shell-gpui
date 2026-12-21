@@ -172,7 +172,11 @@ impl Workspace {
         if let Some(path) = resume.clone() {
             session.update(cx, |s, cx| s.resume_when_ready(path, cx));
         }
-        self.agent_pane(session, cwd, resume, window, cx)
+        let id = self.agent_pane(session, cwd.clone(), resume, window, cx);
+        if let Some(issue) = opened_from {
+            crate::features::issues::model::IssueTabRegistry::register(cwd, id, issue, cx);
+        }
+        id
     }
 
     /// A pane for the agent `session`, in `cwd`.

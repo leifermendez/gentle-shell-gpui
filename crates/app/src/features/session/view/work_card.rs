@@ -747,13 +747,18 @@ impl SessionView {
                 )
             })
             .child(
-                Icon::new(if folded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronUp
-                })
-                .small()
-                .text_color(ui::muted()),
+                div()
+                    .id("work-card-fold")
+                    .debug_selector(|| "work-card-fold".into())
+                    .child(
+                        Icon::new(if folded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronUp
+                        })
+                        .small()
+                        .text_color(ui::muted()),
+                    ),
             )
     }
 

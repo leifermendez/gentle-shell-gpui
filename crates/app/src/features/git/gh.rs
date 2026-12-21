@@ -23,6 +23,9 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<String, GhError> {
     let out = command
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
+        // Prevent ANSI color codes and pager activation that corrupt --json output.
+        .env("NO_COLOR", "1")
+        .env("GH_PAGER", "")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| GhError::Other(format!("gh: {e}")))?;
@@ -83,7 +86,9 @@ pub fn factory_receipts(cwd: &Path, owner: &str, repo: &str, number: u64) -> Opt
 /// words (its standard error, else its standard output).
 fn answer(success: bool, stdout: &str, stderr: &str) -> Result<String, GhError> {
     if success {
-        return Ok(stdout.to_string());
+        // Strip a UTF-8 BOM (\u{FEFF}) that some environments prepend to output.
+        let clean = stdout.strip_prefix('\u{FEFF}').unwrap_or(stdout);
+        return Ok(clean.to_string());
     }
     let message = if stderr.trim().is_empty() {
         stdout

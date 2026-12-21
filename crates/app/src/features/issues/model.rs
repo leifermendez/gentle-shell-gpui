@@ -1,9 +1,77 @@
 //! The Issues pane's pure helpers: which remote is the repository's main
 //! one, the colors a label's GitHub hex becomes, the wall-clock time of an
-//! RFC 3339 stamp, and the search.
+//! RFC 3339 stamp, and the search; plus the heartbeat settings and the
+//! per-cwd tab registry.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use gentle_core::git::issue_heartbeat::Settings as HeartbeatSettings;
 use gentle_core::git::issues::Issue;
-use gpui_kit::{Hsla, rgb};
+use gpui_kit::{App, BorrowAppContext as _, Global, Hsla, rgb};
+
+use crate::shared::pane::PaneId;
+use crate::shared::themes;
+
+// --- tab registry ------------------------------------------------------------
+
+/// Per-repository registry of agent tabs opened from GitHub issues.
+/// Keyed by repository toplevel path; inner map: pane id → issue number.
+#[derive(Default)]
+pub struct IssueTabRegistry(HashMap<PathBuf, HashMap<PaneId, u64>>);
+
+impl Global for IssueTabRegistry {}
+
+impl IssueTabRegistry {
+    /// Record that pane `id` in `toplevel` is working on `issue`.
+    pub fn register(toplevel: PathBuf, id: PaneId, issue: u64, cx: &mut App) {
+        cx.update_default_global::<Self, _>(|r, _| {
+            r.0.entry(toplevel).or_default().insert(id, issue);
+        });
+    }
+
+    /// Remove pane `id` from every registered cwd (called on pane close).
+    pub fn deregister(id: PaneId, cx: &mut App) {
+        cx.update_default_global::<Self, _>(|r, _| {
+            for inner in r.0.values_mut() {
+                inner.remove(&id);
+            }
+            r.0.retain(|_, m| !m.is_empty());
+        });
+    }
+
+    /// Issue numbers for all panes currently open in `toplevel`.
+    pub fn tabs_for(toplevel: &Path, cx: &App) -> Vec<u64> {
+        cx.try_global::<Self>()
+            .and_then(|r| r.0.get(toplevel))
+            .map(|m| m.values().copied().collect())
+            .unwrap_or_default()
+    }
+}
+
+// --- persisted heartbeat settings --------------------------------------------
+
+const HEARTBEAT_KEY: &str = "issuesHeartbeat";
+
+/// Read the persisted heartbeat settings (defaults + clamp applied).
+/// The enabled flag is intentionally NOT persisted (opt-in is per-view).
+pub fn read_heartbeat_settings() -> HeartbeatSettings {
+    let Some(path) = themes::store_path() else {
+        return HeartbeatSettings::default();
+    };
+    themes::read_key(&path, HEARTBEAT_KEY)
+        .and_then(|v| serde_json::from_value::<HeartbeatSettings>(v).ok())
+        .unwrap_or_default()
+        .validated()
+}
+
+/// Persist the heartbeat settings (clamp applied before writing).
+pub fn write_heartbeat_settings(settings: &HeartbeatSettings) -> std::io::Result<()> {
+    let path = themes::store_path()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no data dir"))?;
+    let v = serde_json::to_value(settings.clone().validated()).map_err(std::io::Error::other)?;
+    themes::write_key(&path, HEARTBEAT_KEY, v)
+}
 
 /// The main remote's URL from `git remote -v`: `origin`'s, else the first
 /// remote's fetch URL.
@@ -196,6 +264,7 @@ mod tests {
             updated_at: "2026-12-09T11:00:00Z".into(),
             url: "https://github.com/o/r/issues/172".into(),
             pull_requests: Vec::new(),
+            body: None,
         }
     }
 
@@ -220,5 +289,46 @@ mod tests {
         assert_eq!(issue_from_prompt("Work on #172"), None);
         assert_eq!(issue_from_prompt("Fix the build"), None);
         assert_eq!(issue_from_prompt(""), None);
+    }
+
+    #[test]
+    fn heartbeat_settings_roundtrip_through_temp_file() {
+        use gentle_core::git::issue_heartbeat::{
+            DEFAULT_INTERVAL_SECS, DEFAULT_MAX_THREADS, Settings as HS,
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "gs-issues-settings-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        // Write via themes helpers.
+        let want = HS {
+            max_threads: 3,
+            interval_secs: 90,
+        };
+        let v = serde_json::to_value(want.clone()).unwrap();
+        themes::write_key(&path, HEARTBEAT_KEY, v).unwrap();
+
+        // Read back.
+        let got: HS = themes::read_key(&path, HEARTBEAT_KEY)
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap();
+        assert_eq!(got.max_threads, want.max_threads);
+        assert_eq!(got.interval_secs, want.interval_secs);
+
+        // Missing file returns defaults without panicking.
+        let missing = dir.join("missing.json");
+        let default_got: HS = themes::read_key(&missing, HEARTBEAT_KEY)
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        assert_eq!(default_got.max_threads, DEFAULT_MAX_THREADS);
+        assert_eq!(default_got.interval_secs, DEFAULT_INTERVAL_SECS);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

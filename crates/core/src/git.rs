@@ -11,6 +11,7 @@
 pub mod activity;
 pub mod avatar;
 pub mod commit;
+pub mod issue_heartbeat;
 pub mod issues;
 pub mod log;
 pub mod ops;
