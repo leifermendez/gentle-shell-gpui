@@ -1,5 +1,5 @@
-//! Design system: the active theme (`themes.rs`, BBC Shell by default)
-//! as translucent glass, the gpui-component theme mapped onto it so every
+//! Design system: BBC Shell's dark and light palettes, the gpui-component
+//! theme mapped onto the active palette so every
 //! stock button, input and menu matches, and shared building blocks
 //! (cards, chips, key caps, section labels, entrance animations).
 //!
@@ -24,15 +24,17 @@ use gpui_kit::{
     Styled, Window, canvas, div, ease_out_quint, point, px, rems, rgb,
 };
 
-use crate::shared::themes::{self, Glass, Theme, mix};
+use crate::shared::themes::{self, Theme, mix};
 
 // ── Palette ────────────────────────────────────────────────────────────────
 
-/// Every UI role, resolved from a [`Theme`]. Surfaces are the theme's
-/// background tinted toward its text and accent, then made translucent so
-/// the platform blur shows through.
+/// Every UI role, resolved from a solid BBC Shell [`Theme`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
+    /// Control edges are distinct from panel edges in the light palette.
+    pub control: Hsla,
+    pub primary: Hsla,
+    pub on_primary: Hsla,
     pub light: bool,
     pub window_bg: Hsla,
     pub panel: Hsla,
@@ -42,8 +44,7 @@ pub struct Palette {
     pub well: Hsla,
     pub border: Hsla,
     pub border_strong: Hsla,
-    /// Input borders: the strong border, made to meet 3:1 (WCAG AA for
-    /// the boundary of a control) where the theme's own is softer.
+    /// Input borders: the theme border adjusted to meet 3:1 (WCAG AA).
     pub input: Hsla,
     pub fg: Hsla,
     pub muted: Hsla,
@@ -86,69 +87,20 @@ fn with_hue(hex: u32, degrees: f32) -> Hsla {
 }
 
 impl Palette {
-    /// The theme's roles under `glass` (the Appearance sliders).
-    ///
-    /// Transparency fades every glass role from its solid alpha toward a
-    /// floor: the chrome (the window's ground: title bar, the gaps between
-    /// panes) and the text areas (panes, sidebars, cards, code and terminal
-    /// wells, selected rows) alike. Opacity then lifts the text areas from
-    /// that fade (0) to opaque (1); the chrome doesn't follow it.
-    ///
-    /// Text colors are nudged (toward white or black, whichever is the
-    /// smaller change, by the least amount) wherever the theme's own pick
-    /// would fall short of WCAG AA on its backings at [`INK_COVERAGE`] over
-    /// a black and a white backdrop.
-    pub fn new(t: &Theme, glass: Glass) -> Self {
-        use gentle_core::contrast::{AA_TEXT, AA_UI, Rgb, WORST_BACKDROPS, readable};
+    /// Nudge ink toward white or black only as far as WCAG AA requires on
+    /// the canvas, cards, hovered items and selected rows.
+    pub fn new(t: &Theme) -> Self {
+        use gentle_core::contrast::{AA_TEXT, AA_UI, Rgb, readable};
 
-        let clear = glass.transparency.clamp(0., 1.);
-        let opacity = glass.opacity.clamp(0., 1.);
-        let fade = |solid: f32, floor: f32| solid - (solid - floor) * clear;
-        let opaque =
-            gentle_core::glass::opaque(t.solid || t.oled, clear, cfg!(target_os = "windows"));
-        // Cards lean toward the text color with a hint of the accent.
-        let tint = mix(t.fg, t.accent, 0.6);
-        let tinted = |amount: f32| mix(t.bg, tint, amount);
-        let accent_deep = mix(t.accent, t.bg, 0.2);
-
-        // Each glass role's color, before alpha. OLED: every large surface
-        // is true black (blur or a tint would light pixels that should be
-        // off); cards and menus sit just above black so they read as layers.
-        let black = |other: u32| if t.oled { 0x000000 } else { other };
-        let window_c = black(mix(t.bg, t.fg, 0.03));
-        let panel_c = black(tinted(0.045));
-        let surface_c = if t.oled {
-            mix(t.bg, t.raised, 0.5)
-        } else {
-            tinted(0.09)
-        };
-        let hover_c = if t.oled { t.raised } else { tinted(0.15) };
-        let raised_c = t.raised;
-        let well_c = black(if t.light {
-            mix(t.bg, t.fg, 0.035)
-        } else {
-            tinted(0.02)
-        });
-        let popover_c = if t.oled {
-            mix(t.bg, t.raised, 0.4)
-        } else {
-            tinted(0.065)
-        };
-        let screen_c = black(tinted(0.055));
-
-        // Text colors, made to read on every backing text sits on. Glass
-        // backings are taken at `INK_COVERAGE` over the worst backdrops, so
-        // the theme's text keeps some glass under it, not just a wall.
-        let worst = WORST_BACKDROPS.map(Rgb::hex);
-        let coverage = if opaque { 1. } else { INK_COVERAGE };
-        let mut backings: Vec<Rgb> = [popover_c, screen_c].map(Rgb::hex).to_vec();
-        for c in [panel_c, surface_c, hover_c, raised_c, well_c] {
-            backings.extend(worst.map(|under| Rgb::hex(c).over(coverage, under)));
-        }
+        let pair = |light, dark| if t.light { light } else { dark };
+        let card = pair(0xffffff, 0x161b22);
+        let hover = pair(0xf7f8f9, 0x21262d);
+        let backings = [t.bg, card, hover, t.raised].map(Rgb::hex);
         let ink = |hex: u32, target: f64| readable(Rgb::hex(hex), &backings, target).to_hex();
         let fg = ink(t.fg, AA_TEXT);
         let muted = ink(t.muted, AA_TEXT);
         let accent = ink(t.accent, AA_TEXT);
+        let accent_deep = mix(t.accent, t.bg, 0.2);
         let faint = ink(t.faint, AA_UI);
         let info = ink(t.info, AA_UI);
         let success = ink(t.success, AA_UI);
@@ -166,49 +118,20 @@ impl Palette {
         )
         .to_hex();
 
-        let window_a = if opaque {
-            1.
-        } else {
-            fade(if t.light { 0.92 } else { 0.9 }, 0.3)
-        };
-        // A text area's alpha: the transparency's fade, lifted toward opaque
-        // by Opacity.
-        let text_alpha = |faded: f32| -> f32 {
-            if opaque {
-                return 1.;
-            }
-            faded + (1. - faded) * opacity
-        };
-        let panel_a = text_alpha(fade(0.93, 0.16));
-        let surface_a = text_alpha(fade(0.94, 0.4));
-        let hover_a = text_alpha(fade(0.96, 0.55));
-        let raised_a = text_alpha(fade(0.96, 0.7));
-        let well_a = text_alpha(fade(0.92, 0.45));
-
         let solid = |hex| color(hex, 1.);
         Self {
+            control: solid(pair(0xe5e7eb, 0x30363d)),
+            primary: solid(0xdb2777),
+            on_primary: solid(0xffffff),
             light: t.light,
-            window_bg: color(window_c, window_a),
-            panel: color(panel_c, panel_a),
-            surface: color(surface_c, surface_a),
-            surface_hover: color(hover_c, hover_a),
-            raised: color(raised_c, raised_a),
-            well: color(well_c, well_a),
-            border: if t.oled {
-                solid(mix(t.bg, t.border, 0.6))
-            } else {
-                color(
-                    tinted(0.2),
-                    if t.solid {
-                        1.
-                    } else if t.light {
-                        0.8
-                    } else {
-                        0.69
-                    },
-                )
-            },
-            border_strong: solid(t.border),
+            window_bg: solid(t.bg),
+            panel: solid(card),
+            surface: solid(card),
+            surface_hover: solid(hover),
+            raised: solid(t.raised),
+            well: solid(t.bg),
+            border: solid(t.border),
+            border_strong: solid(pair(0xd5d8dc, 0x484f58)),
             input: solid(input),
             fg: solid(fg),
             muted: solid(muted),
@@ -227,32 +150,19 @@ impl Palette {
             purple: with_hue(info, 275.),
             teal: with_hue(info, 172.),
             selection: color(mix(t.selection, accent_deep, 0.5), 0.6),
-            // Menus, the palette and screens float over content: solid, whatever
-            // the transparency, so the conversation behind never bleeds through.
-            popover: solid(popover_c),
-            screen: solid(screen_c),
+            popover: solid(card),
+            screen: solid(t.bg),
             scrollbar_hover: solid(mix(t.border, t.fg, 0.2)),
-            backdrop: color(
-                0x000000,
-                if t.oled {
-                    0.75
-                } else if t.light {
-                    0.25
-                } else {
-                    0.44
-                },
-            ),
+            backdrop: if t.light {
+                color(0x111827, 0.32)
+            } else {
+                color(0x010409, 0.6)
+            },
         }
     }
 }
 
-/// How much of a glass text area the ink is made to read over (with the
-/// worst backdrop showing through the rest). A balance: lower recolors more
-/// of a theme (0.85 turned Solarized's blue and Gruvbox's orange pale); 1
-/// only fixes colors that fail on the theme's own background.
-pub const INK_COVERAGE: f64 = 0.92;
-
-/// Panes, sidebars and screens.
+/// Panes and sidebars.
 pub fn panel() -> Hsla {
     themes::palette(|p| p.panel)
 }
@@ -274,6 +184,116 @@ pub fn well() -> Hsla {
 pub fn border() -> Hsla {
     themes::palette(|p| p.border)
 }
+pub fn control_border() -> Hsla {
+    themes::palette(|p| p.control)
+}
+/// Filled actions and focus. Text and links use their own contrast-safe ink.
+pub fn primary() -> Hsla {
+    themes::palette(|p| p.primary)
+}
+
+/// Selected activity rows and the labels on them (the factory's bluebg/blueon).
+pub fn blue_bg() -> Hsla {
+    themes::palette(|p| {
+        if p.light {
+            color(0xdbeafe, 1.)
+        } else {
+            color(0x2563eb, 0.2)
+        }
+    })
+}
+
+pub fn blue_on() -> Hsla {
+    themes::palette(|p| if p.light { color(0x1e3a8a, 1.) } else { p.info })
+}
+
+pub fn factory_icon(name: &'static str, size: f32, color: Hsla) -> Icon {
+    Icon::empty()
+        .path(super::assets::factory_path(name))
+        .size(rems(size / 16.))
+        .text_color(color)
+}
+
+pub fn brand_lockup() -> impl IntoElement {
+    brand_art(themes::palette(|p| p.light), false, 20.)
+}
+
+/// A color SVG cannot use the monochrome icon atlas. Rasterize its paths at
+/// the actual physical size instead of minifying a fixed texture in the GPU.
+/// Bound the cache even when the user changes monitors or interface zoom.
+#[derive(Default)]
+struct BrandImages(std::collections::VecDeque<BrandImage>);
+impl gpui_kit::Global for BrandImages {}
+
+struct BrandImage {
+    path: &'static str,
+    size: gpui_kit::Size<gpui_kit::DevicePixels>,
+    image: std::sync::Arc<gpui_kit::RenderImage>,
+}
+
+pub fn brand_art(light: bool, symbol: bool, height: f32) -> impl IntoElement {
+    let path = match (light, symbol) {
+        (true, false) => "brand/builderbot-light.svg",
+        (false, false) => "brand/builderbot-dark.svg",
+        (true, true) => "brand/builderbot-mark-light.svg",
+        (false, true) => "brand/builderbot-mark-dark.svg",
+    };
+    let aspect = if symbol { 30. / 38. } else { 493.67 / 88. };
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let scale = window.scale_factor();
+            let mut target = bounds;
+            // Keep the mark proportional even in a very narrow sidebar.
+            target.size.height = target.size.height.min(target.size.width / aspect);
+            target.origin.y += (bounds.size.height - target.size.height) / 2.;
+            let size = target.size.to_device_pixels(scale);
+            if size.width.0 <= 0 || size.height.0 <= 0 {
+                return;
+            }
+            target.origin = target.origin.map(|p| (p * scale).round() / scale);
+            target.size = size.map(|p| px(p.0 as f32 / scale));
+            let cached = cx.try_global::<BrandImages>().and_then(|cache| {
+                cache
+                    .0
+                    .iter()
+                    .find(|entry| entry.path == path && entry.size == size)
+            });
+            let image = if let Some(entry) = cached {
+                entry.image.clone()
+            } else {
+                let Ok(Some(bytes)) = cx.asset_source().load(path) else {
+                    return;
+                };
+                let renderer = cx.svg_renderer();
+                let Ok(svg) = renderer.parse_svg(&bytes) else {
+                    return;
+                };
+                let Ok(image) = renderer.render_parsed(&svg, gpui_kit::SvgSize::ExactSize(size))
+                else {
+                    return;
+                };
+                let cache = &mut cx.default_global::<BrandImages>().0;
+                cache.push_back(BrandImage {
+                    path,
+                    size,
+                    image: image.clone(),
+                });
+                if cache.len() > 12
+                    && let Some(old) = cache.pop_front()
+                {
+                    cx.drop_image(old.image, Some(window));
+                }
+                image
+            };
+            let _ = window.paint_image(target, target, Default::default(), image, 0, false);
+        },
+    )
+    .flex_none()
+    .h(rems(height / 16.))
+    .w(rems(height * aspect / 16.))
+    .max_w_full()
+}
 pub fn border_strong() -> Hsla {
     themes::palette(|p| p.border_strong)
 }
@@ -294,7 +314,7 @@ pub fn faint() -> Hsla {
 pub fn accent() -> Hsla {
     themes::palette(|p| p.accent)
 }
-/// The brand color (the theme's accent; Gentle Shell's pink by default).
+/// The brand's pink text accent.
 pub fn petal() -> Hsla {
     themes::palette(|p| p.accent)
 }
@@ -341,12 +361,11 @@ pub fn tint(tint: gentle_core::genui::style::Tint) -> Hsla {
     }
 }
 
-/// Opaque-ish glass for full-window screens and palettes.
+/// Full-window screens and palettes.
 pub fn screen_bg() -> Hsla {
     themes::palette(|p| p.screen)
 }
-/// Floating cards, menus and the task island: solid at any transparency, so
-/// what is behind them never bleeds through.
+/// Floating cards, menus and the task island.
 pub fn popover_bg() -> Hsla {
     themes::palette(|p| p.popover)
 }
@@ -378,6 +397,44 @@ static DEFAULT_MONO: OnceLock<SharedString> = OnceLock::new();
 
 /// The kit's default interface and monospace families.
 static KIT_FAMILIES: OnceLock<(SharedString, SharedString)> = OnceLock::new();
+
+/// Only the open-source fallback and Geist Mono are distributed. A local
+/// design build can register a private copy of Cal Sans UI beside the exe.
+struct BrandFonts(SharedString);
+impl gpui_kit::Global for BrandFonts {}
+
+fn brand_fonts(cx: &mut App) {
+    use std::borrow::Cow;
+    if cx.try_global::<BrandFonts>().is_some() {
+        return;
+    }
+    let installed = cx
+        .text_system()
+        .all_font_names()
+        .iter()
+        .any(|f| f == "Cal Sans UI");
+    #[cfg(debug_assertions)]
+    let installed = installed
+        || std::env::current_exe()
+            .ok()
+            .and_then(|exe| std::fs::read(exe.with_file_name("CalSansUI.ttc")).ok())
+            .is_some_and(|bytes| cx.text_system().add_fonts(vec![Cow::Owned(bytes)]).is_ok());
+    let family = if installed {
+        "Cal Sans UI"
+    } else {
+        "Plus Jakarta Sans"
+    };
+    if cx
+        .text_system()
+        .add_fonts(vec![
+            Cow::Borrowed(include_bytes!("../../assets/brand/PlusJakartaSans.ttf")),
+            Cow::Borrowed(include_bytes!("../../assets/brand/GeistMono.ttf")),
+        ])
+        .is_ok()
+    {
+        cx.set_global(BrandFonts(family.into()));
+    }
+}
 
 /// The chosen code and terminal families, set by `apply_theme`; `None` is
 /// the default. Render code has no `cx` to ask, so they live here.
@@ -450,8 +507,11 @@ fn resolve_default_mono(cx: &App) -> SharedString {
     }
 }
 
-/// The kit's interface family before any app font override.
+/// The brand's interface family, falling back to the kit's original family.
 pub(crate) fn default_interface(cx: &App) -> SharedString {
+    if let Some(fonts) = cx.try_global::<BrandFonts>() {
+        return fonts.0.clone();
+    }
     KIT_FAMILIES.get().map_or_else(
         || cx.theme().font_family.clone(),
         |(family, _)| family.clone(),
@@ -477,13 +537,18 @@ pub fn terminal_mono() -> SharedString {
 /// Map the gpui-component theme onto the active palette so stock components
 /// match. Switches gpui-component's light/dark mode with the theme first.
 /// The interface size sets the font size, which gpui-component's root makes
-/// every window's rem size: everything sized in rems follows it. The chosen
-/// fonts replace the kit's families; with none chosen they stay as they are.
+/// every window's rem size: everything sized in rems follows it. Chosen
+/// fonts take precedence over the brand families.
 pub fn apply_theme(cx: &mut App) {
     use gpui_kit::component::{Theme as KitTheme, ThemeMode};
     let p = themes::palette(|p| *p);
     let scale = f32::from(cx.global::<themes::Themes>().interface_size) / 100.;
-    let fonts = cx.global::<themes::Themes>().fonts.clone();
+    let mut fonts = cx.global::<themes::Themes>().fonts.clone();
+    brand_fonts(cx);
+    if let Some(brand) = cx.try_global::<BrandFonts>() {
+        fonts.interface.get_or_insert_with(|| brand.0.clone());
+        fonts.code.get_or_insert_with(|| "Geist Mono".into());
+    }
     DEFAULT_MONO.get_or_init(|| resolve_default_mono(cx));
     store_font(&CODE_FONT, fonts.code.clone());
     store_font(&TERMINAL_FONT, fonts.terminal_family().cloned());
@@ -511,7 +576,7 @@ pub fn apply_theme(cx: &mut App) {
         c.foreground = p.fg;
         c.border = p.border;
         c.input = p.input;
-        c.ring = p.accent;
+        c.ring = p.primary;
         c.caret = p.accent_active;
         c.selection = p.selection;
         c.muted = p.surface;
@@ -529,15 +594,15 @@ pub fn apply_theme(cx: &mut App) {
         c.list_hover = p.surface_hover;
         c.list_active = p.raised;
         c.list_active_border = p.accent;
-        c.primary = p.accent;
+        c.primary = p.primary;
         c.primary_hover = p.accent_active;
         c.primary_active = p.accent_deep;
-        c.primary_foreground = p.on_accent;
+        c.primary_foreground = p.on_primary;
         // Buttons read their own tokens, not `primary`/`secondary`.
-        c.button_primary = p.accent;
+        c.button_primary = p.primary;
         c.button_primary_hover = p.accent_active;
         c.button_primary_active = p.accent_deep;
-        c.button_primary_foreground = p.on_accent;
+        c.button_primary_foreground = p.on_primary;
         c.button = p.surface;
         c.button_hover = p.surface_hover;
         c.button_active = p.raised;
@@ -561,7 +626,7 @@ pub fn apply_theme(cx: &mut App) {
         c.success = p.success;
         c.warning = p.warning;
         c.info = p.info;
-        c.link = p.accent;
+        c.link = p.info;
         c.link_hover = p.accent_active;
         c.scrollbar = clear;
         c.scrollbar_thumb = p.border_strong;
@@ -574,9 +639,9 @@ pub fn apply_theme(cx: &mut App) {
         c.title_bar = clear;
         // Tern has no rule under the title bar; panes start right below it.
         c.title_bar_border = clear;
-        c.overlay = color(0x000000, if p.light { 0.3 } else { 0.48 });
+        c.overlay = p.backdrop;
         c.switch = p.border_strong;
-        c.progress_bar = p.accent;
+        c.progress_bar = p.info;
         c.slider_bar = p.accent;
         c.skeleton = p.surface_hover;
         c.window_border = p.border_strong;
@@ -591,21 +656,8 @@ pub fn apply_theme(cx: &mut App) {
         theme.font_size = px(REM_AT_100 * scale);
         theme.mono_font_size = px(code_size * scale);
         theme.radius = px(8. * scale);
-        theme.radius_lg = px(12. * scale);
+        theme.radius_lg = px(14. * scale);
     });
-    // Windows only: the acrylic blur comes and goes with what shows through
-    // (`themes::window_background`). After this update, so a window being
-    // updated now (Configuration's) is reached too.
-    if cfg!(target_os = "windows") {
-        let background = themes::window_background();
-        cx.defer(move |cx| {
-            for window in cx.windows() {
-                let _ = window.update(cx, |_, window, _| {
-                    window.set_background_appearance(background)
-                });
-            }
-        });
-    }
 }
 
 // ── Building blocks ────────────────────────────────────────────────────────
@@ -615,7 +667,7 @@ pub fn card() -> Div {
     div()
         .flex()
         .flex_col()
-        .rounded_xl()
+        .rounded(rems(8. / 16.))
         .bg(surface())
         .border_1()
         .border_color(border())
@@ -954,7 +1006,7 @@ pub fn section_label(text: impl Into<SharedString>) -> Div {
 }
 
 /// The full-window screen chrome every overlay shares: dimmed backdrop,
-/// centered glass panel with a header (icon, title, subtitle, trailing).
+/// centered panel with a header (icon, title, subtitle, trailing).
 /// `width` is in px at 100 % and grows with the interface size.
 pub fn screen(width: Option<f32>) -> (Div, Div) {
     let (backdrop, panel) = workspace_screen(width);
@@ -1008,12 +1060,50 @@ pub fn field() -> Div {
         .flex_row()
         .items_center()
         .gap_2()
-        .h(rems(34. / 16.))
+        .h(rems(2.))
         .px_3()
         .rounded_lg()
-        .bg(well())
+        .bg(surface())
         .border_1()
-        .border_color(input())
+        .border_color(control_border())
+}
+
+/// Elevation of a brand card, floating control or dialog. On the dark
+/// canvas flat cards use only the outline; no shadow layer is needed.
+#[derive(Clone, Copy)]
+pub enum Elevation {
+    Card,
+    Composer,
+    Floating,
+    Modal,
+}
+
+pub fn elevation(level: Elevation) -> Vec<BoxShadow> {
+    let light = themes::palette(|p| p.light);
+    let shadow = |y, blur, spread, opacity| BoxShadow {
+        color: color(if light { 0x101828 } else { 0 }, opacity),
+        offset: point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
+        inset: false,
+    };
+    match level {
+        Elevation::Card if !light => Vec::new(),
+        Elevation::Card => vec![shadow(1., 2., 0., 0.03)],
+        Elevation::Composer => vec![BoxShadow {
+            color: color(0, 0.4),
+            // GPUI's shader takes Gaussian sigma, half the CSS blur radius.
+            ..shadow(10., 15., -20., 1.)
+        }],
+        Elevation::Floating => vec![
+            shadow(12., 32., -8., if light { 0.18 } else { 0.6 }),
+            shadow(2., 6., 0., if light { 0.06 } else { 0.4 }),
+        ],
+        Elevation::Modal => vec![BoxShadow {
+            color: color(0, if light { 0.08 } else { 0.5 }),
+            ..shadow(10., 40., -10., 1.)
+        }],
+    }
 }
 
 /// The todo island's floating card: solid, a soft outline, a deep shadow and
@@ -1027,22 +1117,15 @@ pub fn island(cx: &App) -> Div {
         .font_family(cx.theme().font_family.clone())
         .text_color(fg())
         .bg(popover_bg())
-        .rounded(rems(18. / 16.))
+        .rounded(rems(14. / 16.))
         .border_1()
-        .border_color(border_strong().opacity(0.8))
+        .border_color(border())
         .overflow_hidden()
-        .shadow(vec![BoxShadow {
-            color: backdrop().opacity(0.34),
-            offset: point(px(0.), px(10.)),
-            blur_radius: px(30.),
-            spread_radius: px(2.),
-            inset: false,
-        }])
+        .shadow(elevation(Elevation::Floating))
 }
 
-/// A tooltip that stands off the UI behind it: the stock tooltip with the
-/// island's outline and a small soft shadow, so a glass popover surface does
-/// not blend into what it covers. Use it with `.tooltip(|window, cx|
+/// The stock tooltip with an outline and a small soft shadow to separate
+/// it from the UI behind it. Use it with `.tooltip(|window, cx|
 /// ui::tooltip(text).build(window, cx))`.
 pub fn tooltip(text: impl Into<SharedString>) -> Tooltip {
     Tooltip::new(text.into())
@@ -1347,7 +1430,7 @@ fn segmented_options(
         .p(px(3.))
         .gap(px(2.))
         .rounded_lg()
-        .bg(well())
+        .bg(raised())
         .border_1()
         .border_color(border())
         .children(options.enumerate().map(|(i, (icon, label))| {
@@ -1366,20 +1449,12 @@ fn segmented_options(
                 .cursor_pointer()
                 .text_xs()
                 .whitespace_nowrap()
-                // The chosen option stands on a raised chip edged with the
-                // accent; the others light up under the mouse.
                 .when(active, |d| {
-                    d.bg(raised())
-                        .border_color(accent().opacity(0.4))
+                    d.bg(surface())
+                        .border_color(border())
                         .text_color(fg())
                         .font_weight(FontWeight::MEDIUM)
-                        .shadow(vec![BoxShadow {
-                            color: backdrop().opacity(0.18),
-                            offset: point(px(0.), px(1.)),
-                            blur_radius: px(2.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
+                        .shadow(elevation(Elevation::Card))
                 })
                 .when(!active, |d| {
                     d.border_color(gpui_kit::transparent_black())
@@ -1388,11 +1463,8 @@ fn segmented_options(
                 })
                 .on_click(move |_, window, cx| on_select(&i, window, cx))
                 .when_some(icon, |d, icon| {
-                    d.child(Icon::new(icon).xsmall().text_color(if active {
-                        accent()
-                    } else {
-                        faint()
-                    }))
+                    let ink = if active { fg() } else { faint() };
+                    d.child(Icon::new(icon).xsmall().text_color(ink))
                 })
                 .child(label)
         }))
@@ -1760,9 +1832,8 @@ pub fn brand_mark(brand: gentle_core::provider_brand::Brand, size: Rems) -> gpui
 /// the reader's default, so a glance finds where each part starts, and
 /// code spans (paths, commands, names) in their own tint, so they stand
 /// out of the prose as landmarks. The tint darkens on a light theme, where
-/// the theme's teal is too pale to read. Their backing is solid (the
-/// popover color with a touch of the tint): the panes are glass, and a
-/// translucent wash over a busy theme backdrop lets the code get lost.
+/// the theme's teal is too pale to read. Their backing is the popover
+/// color with a touch of the tint.
 /// It goes through the highlight every code span takes, table cells
 /// included.
 pub fn prose_style() -> gpui_kit::component::text::TextViewStyle {
@@ -1927,19 +1998,6 @@ pub(crate) fn sidebar_section_tab(
             )
         })
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-}
-
-/// The running tab's loading streak. Its absolute overlay never changes row
-/// measurements or adds an interactive surface. Reduced motion uses a
-/// stationary outline rather than a moving streak.
-#[track_caller]
-pub(crate) fn tab_work_orbit(radius: Rems, reduce_motion: bool) -> Div {
-    let overlay = div().absolute().inset_0().rounded(radius);
-    if reduce_motion {
-        overlay.border_1().border_color(accent().opacity(0.65))
-    } else {
-        overlay.child(orbit(accent(), radius))
-    }
 }
 
 /// A five-second orbit with a pause on each side, for compaction in progress.
@@ -2475,258 +2533,94 @@ mod tests {
         assert_eq!(tail("a", 5), ("a".to_string(), 0));
     }
 
-    /// The glass at `transparency`, Opacity 0 (the clearest it gets).
-    fn clear_at(transparency: f32) -> Glass {
-        Glass {
-            transparency,
-            blur: 0.,
-            opacity: 0.,
-        }
-    }
-
     #[test]
-    fn palette_follows_the_theme() {
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let find = |name: &str| catalog.iter().find(|t| t.name == name).unwrap();
-        let cute = Palette::new(find("Gentleman-Cute"), clear_at(0.));
-        assert!(!cute.light);
-        assert_eq!(cute.fg, Hsla::from(rgb(0xf6eff3)));
-        assert_eq!(cute.border_strong, Hsla::from(rgb(0x563040)));
-        let latte = Palette::new(find("Catppuccin Latte"), clear_at(0.));
-        assert!(latte.light);
-        assert!(latte.fg.l < latte.window_bg.l);
-    }
-
-    #[test]
-    fn transparency_fades_glass_but_not_text_or_modals() {
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let cute = catalog.iter().find(|t| t.name == "Gentleman-Cute").unwrap();
-        let (solid, clear) = (
-            Palette::new(cute, clear_at(0.)),
-            Palette::new(cute, clear_at(1.)),
-        );
-        for (a, b) in [
-            (solid.window_bg, clear.window_bg),
-            (solid.panel, clear.panel),
-            (solid.surface, clear.surface),
+    fn both_palettes_keep_solid_brand_surfaces_and_control_edges() {
+        let catalog = themes::load_catalog();
+        for (name, bg, card, hover, edge, control, selected) in [
+            (
+                "BBC Shell Light",
+                0xfbfbfc,
+                0xffffff,
+                0xf7f8f9,
+                0xe8eaed,
+                0xe5e7eb,
+                0xd5d8dc,
+            ),
+            (
+                "BBC Shell",
+                0x0d1117,
+                0x161b22,
+                0x21262d,
+                0x30363d,
+                0x30363d,
+                0x484f58,
+            ),
         ] {
-            assert!(b.a < a.a, "{b:?} should be clearer than {a:?}");
+            let t = catalog.iter().find(|t| t.name == name).unwrap();
+            let p = Palette::new(t);
+            assert_eq!(p.light, p.fg.l < p.window_bg.l, "{name}");
+            for (actual, expected) in [
+                (p.window_bg, bg),
+                (p.screen, bg),
+                (p.well, bg),
+                (p.panel, card),
+                (p.surface, card),
+                (p.popover, card),
+                (p.surface_hover, hover),
+                (p.raised, t.raised),
+                (p.fg, t.fg),
+                (p.border, edge),
+                (p.control, control),
+                (p.border_strong, selected),
+                (p.primary, 0xdb2777),
+            ] {
+                assert_eq!(actual, Hsla::from(rgb(expected)), "{name}");
+            }
         }
-        assert_eq!(solid.fg, clear.fg);
-        assert_eq!(solid.accent, clear.accent);
-        // Menus, the palette and screens stay solid even at full transparency.
-        assert_eq!(clear.popover.a, 1.);
-        assert_eq!(clear.screen.a, 1.);
-        // Out-of-range values clamp instead of going negative.
-        assert_eq!(Palette::new(cute, clear_at(3.)), clear);
     }
 
     #[test]
-    fn glass_follows_transparency_and_opacity_lifts_the_text_areas() {
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let cute = catalog.iter().find(|t| t.name == "Gentleman-Cute").unwrap();
-        let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
-        let fade = |solid: f32, floor: f32, clear: f32| solid - (solid - floor) * clear;
-        // Out of the box (Opacity 0) every glass role is the transparency's
-        // fade: the panes show as much of the blurred desktop as the chrome.
-        let p = Palette::new(cute, clear_at(0.6));
-        assert_eq!(Glass::DEFAULT.opacity, 0.);
-        assert!(close(p.window_bg.a, fade(0.9, 0.3, 0.6)));
-        assert!(close(p.border.a, 0.69));
-        assert!(close(p.panel.a, fade(0.93, 0.16, 0.6)));
-        assert!(close(p.surface.a, fade(0.94, 0.4, 0.6)));
-        assert!(close(p.well.a, fade(0.92, 0.45, 0.6)));
-        // More transparency, clearer panes.
-        let clear = Palette::new(cute, clear_at(1.));
-        assert!(clear.panel.a < p.panel.a, "{:?}", clear.panel);
-        // Opacity lifts the text areas from the fade to opaque, step by step.
-        let mut last = 0.;
-        for opacity in [0., 0.25, 0.5, 0.75, 1.] {
-            let p = Palette::new(
-                cute,
-                Glass {
-                    opacity,
-                    ..clear_at(1.)
-                },
-            );
-            assert!(p.panel.a > last, "opacity {opacity}: {:?}", p.panel);
-            last = p.panel.a;
-            // The chrome doesn't follow Opacity.
-            assert_eq!(p.window_bg, clear.window_bg);
-        }
-        assert_eq!(last, 1.);
-        // Blur is the backdrop's business: the palette doesn't change.
-        let blurred = Glass {
-            blur: 1.,
-            ..clear_at(0.6)
-        };
-        assert_eq!(Palette::new(cute, blurred), p);
-    }
-
-    /// Every text and UI color of `p` against every backing it sits on, as
-    /// composited over `backdrop`: `(role, ratio, target)`.
-    fn contrasts(p: &Palette, backdrop: u32, pictured: bool) -> Vec<(&'static str, f64, f64)> {
+    fn text_and_ui_meet_aa_on_both_palettes() {
         use gentle_core::contrast::{AA_TEXT, AA_UI, Rgb, ratio};
-        let split = |c: Hsla| {
-            let c = gpui_kit::Rgba::from(c);
-            (Rgb([c.r, c.g, c.b].map(f64::from)), f64::from(c.a))
-        };
-        let over = |c: Hsla, below: Rgb| {
-            let (c, a) = split(c);
-            c.over(a, below)
-        };
-        // Panes sit on the window's ground, or right on a theme's backdrop;
-        // cards, wells and rows on a pane.
-        let ground = if pictured {
-            Rgb::hex(backdrop)
-        } else {
-            over(p.window_bg, Rgb::hex(backdrop))
-        };
-        let pane = over(p.panel, ground);
-        let mut backings = vec![pane, split(p.popover).0, split(p.screen).0];
-        for role in [p.surface, p.surface_hover, p.raised, p.well] {
-            backings.push(over(role, pane));
-        }
-        let roles = [
-            ("fg", p.fg, AA_TEXT),
-            ("muted", p.muted, AA_TEXT),
-            ("accent", p.accent, AA_TEXT),
-            ("faint", p.faint, AA_UI),
-            ("info", p.info, AA_UI),
-            ("success", p.success, AA_UI),
-            ("danger", p.danger, AA_UI),
-            ("warning", p.warning, AA_UI),
-            ("input", p.input, AA_UI),
-        ];
-        let mut out: Vec<_> = roles
-            .iter()
-            .map(|&(name, c, target)| {
-                let worst = backings
-                    .iter()
-                    .map(|&b| ratio(split(c).0, b))
-                    .fold(f64::INFINITY, f64::min);
-                (name, worst, target)
-            })
-            .collect();
-        // Labels on accent buttons.
-        out.push((
-            "on_accent",
-            ratio(split(p.on_accent).0, split(p.accent).0),
-            AA_TEXT,
-        ));
-        out
-    }
 
-    #[test]
-    fn every_builtin_theme_meets_aa_with_opaque_text_areas() {
-        // Text (fg, muted, links in the accent) at 4.5:1; faint hints,
-        // status colors and input borders at 3:1; with Opacity at 100 %
-        // (where the slider points anyone who finds the glass hard to
-        // read), over a black and a white backdrop, at any Transparency.
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let mut failures = Vec::new();
-        for theme in &catalog {
-            for transparency in [0., 0.6, 1.] {
-                let glass = Glass {
-                    opacity: 1.,
-                    ..clear_at(transparency)
-                };
-                let p = Palette::new(theme, glass);
-                for backdrop in gentle_core::contrast::WORST_BACKDROPS {
-                    let pictured = theme.background.is_some();
-                    for (role, ratio, target) in contrasts(&p, backdrop, pictured) {
-                        if ratio < target {
-                            failures.push(format!(
-                                "{} {role} {ratio:.2} < {target} over #{backdrop:06x} at {glass:?}",
-                                theme.name
-                            ));
-                        }
-                    }
+        let opaque = |c: Hsla| {
+            assert_eq!(c.a, 1.);
+            let c = gpui_kit::Rgba::from(c);
+            Rgb([c.r, c.g, c.b].map(f64::from))
+        };
+        for theme in themes::load_catalog() {
+            let p = Palette::new(&theme);
+            for (role, ink, target) in [
+                ("fg", p.fg, AA_TEXT),
+                ("muted", p.muted, AA_TEXT),
+                ("accent", p.accent, AA_TEXT),
+                ("faint", p.faint, AA_UI),
+                ("info", p.info, AA_UI),
+                ("success", p.success, AA_UI),
+                ("danger", p.danger, AA_UI),
+                ("warning", p.warning, AA_UI),
+                ("input", p.input, AA_UI),
+            ] {
+                for backing in [
+                    p.window_bg,
+                    p.panel,
+                    p.surface,
+                    p.surface_hover,
+                    p.raised,
+                    p.well,
+                    p.popover,
+                    p.screen,
+                ] {
+                    let contrast = ratio(opaque(ink), opaque(backing));
+                    assert!(
+                        contrast >= target,
+                        "{} {role} {contrast:.2} < {target} on {backing:?}",
+                        theme.name
+                    );
                 }
             }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
-    }
-
-    #[test]
-    fn ink_that_already_reads_is_left_alone() {
-        // Gentleman-Cute's own text colors read on their glass: no nudge.
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let cute = catalog.iter().find(|t| t.name == "Gentleman-Cute").unwrap();
-        let p = Palette::new(cute, Glass::DEFAULT);
-        assert_eq!(p.fg, Hsla::from(rgb(cute.fg)));
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn linux_default_keeps_glass_readable_without_desktop_blur() {
-        // Linux compositors rarely blur behind a window (X11 never does), so
-        // until the user moves the slider the desktop must not read through.
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let cute = catalog.iter().find(|t| t.name == "Gentleman-Cute").unwrap();
-        let p = Palette::new(cute, Glass::DEFAULT);
-        for surface in [p.window_bg, p.panel, p.surface] {
-            assert!(
-                surface.a >= 0.8,
-                "{surface:?} lets the desktop show through"
-            );
-        }
-    }
-
-    #[test]
-    fn solid_surfaces_stay_opaque_at_any_transparency() {
-        // A theme asking for solid surfaces (the way Studio does) keeps every
-        // glass role alpha 1.0 whatever the transparency, in its own colors.
-        let text = r##"{
-            "name": "Solid Check",
-            "solid": true,
-            "vars": {"bg": "#1b1b1d"},
-            "colors": {"text": "#ececec", "userMessageBg": "#2a2a2e"}
-        }"##;
-        let theme = crate::shared::themes::parse_pi_theme(
-            text,
-            crate::shared::themes::Source::Gentle,
-            None,
-        )
-        .unwrap();
-        assert!(theme.solid);
-        let raised = Hsla::from(rgb(0x2a2a2e));
-        for clear in [0., 0.6, 1.] {
-            let p = Palette::new(&theme, clear_at(clear));
-            for surface in [p.window_bg, p.panel, p.surface, p.well, p.screen, p.popover] {
-                assert_eq!(surface.a, 1., "at transparency {clear}");
-            }
-            // The theme's own colors, not OLED's black.
-            assert_eq!(p.raised, raised, "at transparency {clear}");
-            assert!(p.panel != Hsla::from(rgb(0x000000)));
-        }
-        // Nothing left fades: the whole palette is the same at any setting.
-        let all = Glass {
-            transparency: 1.,
-            blur: 1.,
-            opacity: 1.,
-        };
-        assert_eq!(
-            Palette::new(&theme, clear_at(0.)),
-            Palette::new(&theme, all)
-        );
-    }
-
-    #[test]
-    fn oled_surfaces_stay_true_black_at_any_transparency() {
-        let catalog = crate::shared::themes::load_catalog(Vec::new(), Vec::new());
-        let oled = catalog
-            .iter()
-            .find(|t| t.name == crate::shared::themes::OLED_THEME)
-            .unwrap();
-        let black = Hsla::from(rgb(0x000000));
-        for clear in [0., 0.6, 1.] {
-            let p = Palette::new(oled, clear_at(clear));
-            for surface in [p.window_bg, p.panel, p.well, p.screen] {
-                assert_eq!(surface, black, "at transparency {clear}");
-            }
-            // Layers above black stay opaque too, so nothing behind them glows.
-            assert_eq!((p.surface.a, p.popover.a, p.raised.a), (1., 1., 1.));
+            assert!(ratio(opaque(p.on_accent), opaque(p.accent)) >= AA_TEXT);
+            assert!(ratio(opaque(p.on_primary), opaque(p.primary)) >= AA_TEXT);
         }
     }
 

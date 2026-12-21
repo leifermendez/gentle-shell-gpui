@@ -40,6 +40,9 @@ pub(in super::super) struct TabList {
     focus: FocusHandle,
     /// The list's scroll, which its scrollbar in the sidebar tracks too.
     pub(super) scroll: ScrollHandle,
+    pub(super) search_open: bool,
+    /// Keep the group reachable from the switcher before any bots exist.
+    pub(super) show_local_bots: bool,
     /// While browsing: the highlighted tab's id, and where focus was.
     browsing: Option<(Option<usize>, Option<FocusHandle>)>,
     /// The highlight moved: scroll it into view when it is next laid out.
@@ -95,6 +98,8 @@ impl TabList {
         Self {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            search_open: false,
+            show_local_bots: false,
             browsing: None,
             reveal: Default::default(),
             groups: Default::default(),
@@ -654,6 +659,32 @@ mod tests {
         });
         draw(cx);
         assert_eq!(order(&ws, 0, cx), vec![12, 11]);
+    }
+
+    #[::gpui::test]
+    fn numbered_tabs_follow_factory_groups_only_in_the_expanded_navigator(cx: &mut TestAppContext) {
+        let (ws, mut cx) = fixture(cx);
+        let cx = &mut cx;
+        ws.update(cx, |ws, cx| {
+            let pane = ws.focused_pane().unwrap();
+            ws.panes.get_mut(&pane).unwrap().running = true;
+            cx.notify();
+        });
+        draw(cx);
+        // The waiting tab now precedes the running one. A numbered shortcut
+        // opens the first visible row without changing the saved order.
+        assert_eq!(order(&ws, 0, cx), vec![12, 11]);
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.on_activate_tab1(&ActivateTab1, window, cx))
+        });
+        draw(cx);
+        assert_eq!(shown(&ws, cx), 12);
+        ws.update(cx, |ws, cx| ws.set_sidebar_compact(true, cx));
+        draw(cx);
+        assert_eq!(order(&ws, 0, cx), vec![11, 12]);
+        ws.update(cx, |ws, cx| ws.set_tab_layout(TabLayout::Horizontal, cx));
+        draw(cx);
+        assert_eq!(order(&ws, 0, cx), vec![11, 12]);
     }
 
     /// The first row in view of workspace `space`'s own list, and where.

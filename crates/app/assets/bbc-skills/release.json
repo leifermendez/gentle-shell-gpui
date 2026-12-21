@@ -1,0 +1,8 @@
+{
+  "version": "3.15.1",
+  "packages": {
+    "cli": "sha512-4spci5EHQTeUz9Dicj8zqH4ax4tBMN/kEgCTeJSF1EVLc+3lpPOsEbSzg6TYGoGNwsqTTiFPl/0AeX2LonQGPQ==",
+    "cli-core": "sha512-rWBIvH/bgfvUAFk/vUKrRDMEQve57IvSeIhiVcVw92Um+X+TIP5N+xGM/s6gYfrhNJL2MyGbWUrVWBHebqLD9A==",
+    "tool-depot": "sha512-ZRADdOWcMAS9AsgVItWFkxRLmOBDWj+Lk8HAFQ4yO+xyiACFzHu9mBV1I8r58KGtgiJhnyvFZ5X3zU0M52DjpA=="
+  }
+}

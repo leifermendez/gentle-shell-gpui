@@ -48,8 +48,9 @@ impl Workspace {
         if self.ask_for_workspace(window, cx) {
             return;
         }
-        let cwd = self.active_cwd(cx);
-        self.open_tab(PaneKind::Agent, cwd, None, None, window, cx);
+        // A terminal may have changed drives, or a restored tab may belong
+        // to an older root. Neither changes where a new agent starts.
+        self.open_agent_tab(self.root(), window, cx);
     }
 
     pub(super) fn on_new_terminal_tab(

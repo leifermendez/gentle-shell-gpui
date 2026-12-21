@@ -1,17 +1,39 @@
-//! The sidebar's pieces, measured like the Files sidebar: a 40 px header,
-//! the compact search field, 26 px rows, section labels, and the Agent /
-//! Terminal tiles at the bottom.
+//! Expanded navigator: search, workspace groups, session rows and actions.
 
-use super::super::badge::workspace_avatar;
+use super::super::badge::navigator_avatar;
 use super::super::menu::WorkspaceMenuSource;
 use super::*;
 use crate::shared::language;
 
 /// A row, as tall as a Files tree row.
 pub(super) const ROW: f32 = 26.;
-/// A tab row's indent under its workspace row: the chevron and its gap, so
-/// the tab's icon lines up with the workspace's badge.
+/// The indent for single-line entries beneath a group.
 pub(super) const INDENT: f32 = 22.;
+
+/// Single-line entries beneath groups (split panes, machines and bots).
+pub(super) fn single_row(row: Stateful<Div>) -> Stateful<Div> {
+    row.flex_none().h(rems(32. / 16.)).rounded(rems(8. / 16.))
+}
+
+pub(super) fn section_label(label: impl Into<SharedString>) -> Div {
+    ui::section_label(label)
+        .min_w_0()
+        .truncate()
+        .font_family(ui::mono())
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(rems(11. / 16.))
+        .text_color(ui::muted())
+}
+
+fn subtitle(text: String, color: Hsla) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_size(rems(12. / 16.))
+        .line_height(rems(1.))
+        .text_color(color)
+        .child(text)
+}
 
 impl Workspace {
     /// The navigator's own compact/expand control, mirroring the right rail.
@@ -26,7 +48,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .justify_center()
-            .rounded_md()
+            .rounded(rems(8. / 16.))
             .cursor_pointer()
             .text_color(ui::muted())
             .hover(|d| d.bg(ui::surface_hover()))
@@ -60,13 +82,14 @@ impl Workspace {
             .flex_none()
             .px_2()
             .pb_1p5()
-            .gap_1()
-            .child(self.sidebar_compact_button(false, cx))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.close_sidebar_search(window, cx);
+            }))
             .child(
                 ui::field()
                     .flex_1()
                     .min_w_0()
-                    .h(rems(30. / 16.))
+                    .rounded(rems(8. / 16.))
                     // The field's own Cut/Copy/Paste menu is the only one.
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .child(Icon::new(IconName::Search).small().text_color(ui::faint()))
@@ -106,21 +129,63 @@ impl Workspace {
         !self.tab_search.read(cx).value().trim().is_empty()
     }
 
-    /// A direct workspace creation action, next to the list it affects.
-    pub(super) fn workspace_section(&self, cx: &mut Context<Self>) -> Div {
+    fn close_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab_list.search_open = false;
+        self.tab_search
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// With just one workspace its controls fit beside the navigator tools.
+    /// They stay reachable even when the timeline has scrolled away.
+    pub(super) fn workspace_section(
+        &self,
+        space: Option<Stateful<Div>>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let open = self.tab_list.search_open || self.searching(cx);
         h_flex()
             .px_2()
-            .pt_2()
-            .pb_1()
-            .justify_between()
-            .child(ui::section_label(language::text(
-                cx,
-                "workspace.sidebar.workspaces",
-            )))
+            .flex_none()
+            .py_1p5()
+            .gap_1()
+            .child(div().flex_1().min_w_0().map(|d| match space {
+                Some(row) => d.child(row),
+                None => d.child(section_label(language::text(
+                    cx,
+                    "workspace.sidebar.workspaces",
+                ))),
+            }))
+            .child(
+                ActionButton::new("sidebar-tab-search")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(if open { IconName::X } else { IconName::Search }))
+                    .tooltip(language::text(
+                        cx,
+                        if open {
+                            "workspace.factory.close_search"
+                        } else {
+                            "workspace.tabs.search_placeholder"
+                        },
+                    ))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if open {
+                            this.close_sidebar_search(window, cx);
+                        } else {
+                            this.tab_list.search_open = true;
+                            this.tab_search
+                                .update(cx, |state, cx| state.focus(window, cx));
+                            cx.notify();
+                        }
+                    })),
+            )
             .child(
                 Self::new_workspace_button("sidebar-new-workspace", IconName::FolderPlus, cx)
                     .debug_selector(|| "sidebar-new-workspace".into()),
             )
+            .child(self.sidebar_compact_button(false, cx))
     }
 
     /// The row a search with no match leaves, at `indent`.
@@ -136,18 +201,89 @@ impl Workspace {
             .child(text)
     }
 
-    /// A tab as a 26 px row: kind icon in its state's tone, title, pin,
-    /// status dot and pane count; the shown tab raised, with the accent
-    /// marker on its left. Selected tabs, the shown one included, are raised
-    /// and ringed in petal.
-    pub(super) fn tab_row(
-        &self,
-        tab: &TabEntry,
-        indent: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// Put the live state on the second line, leaving the full first line
+    /// to the title or its inline rename field.
+    fn session_label(&self, tab: &TabEntry, cx: &mut Context<Self>) -> Div {
+        let (_, tone, detail) = tab.status();
+        let progress = tab
+            .todo
+            .as_ref()
+            .filter(|_| crate::features::session::todo_style::tab_progress(cx));
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(rems(3. / 16.))
+            .py(rems(5. / 16.))
+            .when(tab.shown, |d| {
+                d.ml(rems(-4. / 16.))
+                    .px_2p5()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(ui::blue_bg())
+            })
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(rems(18. / 16.))
+                    .child(self.tab_title(tab, cx))
+                    .when(tab.pinned, |d| {
+                        d.child(Icon::new(IconName::Pin).xsmall().text_color(ui::muted()))
+                    })
+                    .when(tab.panes > 1, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(ui::muted())
+                                .child(tab.panes.to_string()),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap_1p5()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .px_1p5()
+                            .rounded(rems(4. / 16.))
+                            .font_family(ui::mono())
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(ui::code_rems(10.))
+                            .line_height(rems(1.))
+                            .text_color(ui::blue_on())
+                            .bg(ui::blue_bg())
+                            .child(pane_kind_name(tab.kind, cx)),
+                    )
+                    .when_some(progress, |d, brief| {
+                        let tip = brief.lines.clone();
+                        d.child(
+                            div()
+                                .id(("sidebar-tab-todo", tab.id))
+                                .min_w_0()
+                                .truncate()
+                                .font_family(ui::mono())
+                                .text_size(ui::code_rems(11.))
+                                .text_color(ui::fg())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(tip.clone()).build(window, cx)
+                                })
+                                .child(brief.progress.label()),
+                        )
+                    })
+                    .child(subtitle(language::text(cx, detail), tone)),
+            )
+    }
+
+    /// Only the text block is blue, so the spine stays continuous.
+    pub(super) fn tab_row(&self, tab: &TabEntry, last: bool, cx: &mut Context<Self>) -> AnyElement {
         let tip = tab.tooltip(cx);
         let selected = self.is_tab_selected(tab.space, tab.id);
+        let (icon, tone, _) = tab.status();
         let id = tab.id;
         let close_tip: SharedString = format!(
             "{} \"{}\"",
@@ -165,16 +301,11 @@ impl Workspace {
             .child(self.track_tab_row(tab.id, TabListKind::Accordion))
             .flex_none()
             .w_full()
-            .h(rems(ROW / 16.))
-            .pl(rems((6. + indent) / 16.))
-            .pr_2()
-            .gap_1p5()
-            .rounded_md()
-            // Every row keeps the ring's width so none shifts when selected.
-            .border_1()
-            .border_color(gpui_kit::transparent_black())
-            .when(tab.shown || selected, |d| d.bg(ui::raised()))
-            .when(selected, |d| d.border_color(ui::petal().opacity(0.45)))
+            .min_w_0()
+            .items_start()
+            .gap_2p5()
+            .rounded(rems(8. / 16.))
+            .when(selected, |d| d.bg(ui::raised()))
             .when(self.is_tab_highlighted(tab.id), |d| {
                 d.bg(ui::petal().opacity(0.18))
                     .child(self.reveal_highlight(tab.space))
@@ -185,65 +316,37 @@ impl Workspace {
             .when(!self.popups_open(), |d| {
                 d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
-            .when(tab.shown, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(rems(6. / 16.))
-                        .bottom(rems(6. / 16.))
-                        .w(px(2.))
-                        .rounded_full()
-                        .bg(ui::petal()),
-                )
-            })
-            .child(Self::tab_icon(tab))
-            .child(self.tab_title(
-                tab,
-                ui::SIDEBAR_TEXT_SIZE,
-                if tab.shown { ui::fg() } else { ui::muted() },
-                cx,
-            ))
-            .when(tab.pinned, |d| {
-                d.child(Icon::new(IconName::Pin).xsmall().text_color(ui::faint()))
-            })
-            .children(tab.status_dot(cx.reduce_motion()))
-            .when_some(
-                tab.todo
-                    .as_ref()
-                    .filter(|_| crate::features::session::todo_style::tab_progress(cx)),
-                |d, brief| {
-                    d.child(crate::features::workspace::view::tab_todo_ring(
-                        ("sidebar-tab-todo", tab.id),
-                        brief,
-                        13.,
-                    ))
-                },
+            .child(timeline::spine(false, last))
+            .child(timeline::node(icon, tone))
+            .child(self.session_label(tab, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .mt(rems(if tab.shown { 10. } else { 8. } / 16.))
+                    .min_w(rems(18. / 16.))
+                    .max_w(rems(44. / 16.))
+                    .truncate()
+                    .text_right()
+                    .font_family(ui::mono())
+                    .text_size(ui::code_rems(11.))
+                    .text_color(ui::muted())
+                    .group_hover("sidebar-tab", |s| s.invisible())
+                    .children(self.tab_age(id, cx)),
             )
-            .when(tab.panes > 1, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .font_family(ui::mono())
-                        .text_size(ui::code_rems(ui::SIDEBAR_METADATA_SIZE))
-                        .text_color(ui::faint())
-                        .child(tab.panes.to_string()),
-                )
-            })
             .child(
                 div()
                     .id(("sidebar-close-tab", id))
-                    .flex_none()
+                    .absolute()
+                    .right_0()
+                    .top(rems(6. / 16.))
                     .size(rems(18. / 16.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_md()
                     .text_color(ui::faint())
-                    // Reserve the same space in every row, even before hover.
-                    .when(!tab.shown, |d| {
-                        d.invisible().group_hover("sidebar-tab", |s| s.visible())
-                    })
+                    .invisible()
+                    .group_hover("sidebar-tab", |s| s.visible())
                     // No `.occlude()`: it would stop the row from counting as
                     // hovered, hiding this button the moment the pointer
                     // reaches it. Mouse-down (either button) and click stop propagation.
@@ -296,27 +399,24 @@ impl Workspace {
             .enumerate()
             .map(|(index, (pane, title, kind, running, needs_you))| {
                 let selected = entry.shown && pane.is_some() && pane == entry.pane;
-                let color = if needs_you {
-                    ui::warning()
-                } else if running {
-                    ui::accent()
-                } else {
-                    ui::muted()
-                };
+                let tone = activity_color(running, needs_you);
                 h_flex()
                     .id(SharedString::from(format!(
                         "sidebar-split-{tab_id}-{index}"
                     )))
                     .relative()
-                    .h(rems(ROW / 16.))
                     .pl(rems(30. / 16.))
                     .pr_2()
                     .gap_1p5()
-                    .rounded_md()
+                    .map(single_row)
                     .cursor_pointer()
                     .when(selected, |d| d.bg(ui::raised()))
                     .hover(|d| d.bg(ui::surface_hover()))
-                    .child(Icon::new(kind.icon()).small().text_color(color))
+                    .child(
+                        Icon::new(kind.icon())
+                            .small()
+                            .text_color(tone.unwrap_or_else(ui::muted)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -326,11 +426,7 @@ impl Workspace {
                             .text_color(ui::fg())
                             .child(title),
                     )
-                    .children(expanded_agent_status(
-                        running,
-                        needs_you,
-                        cx.reduce_motion(),
-                    ))
+                    .when_some(tone, |d, color| d.child(status_light(Some(color))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(pane) = pane {
                             this.reveal_pane(pane, window, cx);
@@ -353,8 +449,8 @@ impl Workspace {
             .collect()
     }
 
-    /// A workspace as a 26 px row: `chevron` (open or closed) when it
-    /// folds, its badge, name, activity dot and tab count. A right-click
+    /// A workspace row: `chevron` (open or closed) when it
+    /// folds, its badge, name and activity dot. A right-click
     /// opens its menu. The chevron only folds the group; the name selects
     /// the workspace with one click. Dragging a row reorders workspaces.
     pub(super) fn space_row(
@@ -372,13 +468,13 @@ impl Workspace {
             .relative()
             .flex_none()
             .w_full()
-            .h(rems(ROW / 16.))
-            .pl(rems(4. / 16.))
-            .pr_2()
-            .gap_1p5()
-            .rounded_md()
+            .h(rems(34. / 16.))
+            .gap_1()
+            .rounded(rems(8. / 16.))
             .cursor_pointer()
-            .when(space.current, |d| d.bg(ui::raised()))
+            .when(space.current && self.spaces.len() > 1, |d| {
+                d.bg(ui::raised())
+            })
             .hover(|d| d.bg(ui::surface_hover()))
             .when(!self.popups_open(), |d| {
                 d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -401,7 +497,7 @@ impl Workspace {
                     h_flex()
                         .id(("workspace-chevron", index))
                         .flex_none()
-                        .h(rems(ROW / 16.))
+                        .h_full()
                         .px_1()
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -434,7 +530,9 @@ impl Workspace {
                             }))
                         },
                     )
-                    .child(workspace_avatar(&space.mark))
+                    .when(self.spaces.len() > 1, |d| {
+                        d.child(navigator_avatar(&space.mark, space.current))
+                    })
                     .map(|d| {
                         if self.renaming_workspace(index, WorkspaceMenuSource::SidebarRow) {
                             d.child(self.workspace_rename_input(cx))
@@ -444,30 +542,16 @@ impl Workspace {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(rems(ui::SIDEBAR_TEXT_SIZE / 16.))
+                                    .text_size(rems(13. / 16.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if space.current { ui::fg() } else { ui::muted() })
+                                    .text_color(ui::fg())
                                     .child(space.name.clone()),
                             )
                         }
                     })
                     .when_some(space.dot(cx), |d, (color, _)| {
-                        d.child(
-                            div()
-                                .size(rems(6. / 16.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(color),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(ui::mono())
-                            .text_size(ui::code_rems(ui::SIDEBAR_METADATA_SIZE))
-                            .text_color(ui::faint())
-                            .child(space.tabs.to_string()),
-                    ),
+                        d.child(status_light(Some(color)))
+                    }),
             )
             .child(
                 h_flex()

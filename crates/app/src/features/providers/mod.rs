@@ -4,6 +4,7 @@
 //! machine, with its own helper and credentials (`remote::open_login`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gentle_core::backend::Backend;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -34,6 +35,7 @@ pub enum ProvidersEvent {
 
 /// The other machine whose credentials the screen is about: a tab follows
 /// one of its sessions.
+#[derive(Clone)]
 pub(crate) struct OnMachine {
     /// Its key fingerprint.
     pub fingerprint: String,
@@ -61,13 +63,19 @@ pub struct ProvidersView {
     pending_logout: Option<ProviderInfo>,
     helper: Option<login::Helper>,
     error: Option<String>,
-    providers: Vec<ProviderInfo>,
+    providers: Arc<[ProviderInfo]>,
+    /// Only a pending catalogue request owns a deadline, never an OAuth flow.
+    loading: Option<Task<()>>,
+    local_cwd: Option<PathBuf>,
+    local_home: Option<PathBuf>,
     filter: Entity<InputState>,
     /// The custom-provider form: any OpenAI-compatible endpoint.
     custom: Option<custom::Custom>,
     name: Entity<InputState>,
     base_url: Entity<InputState>,
     api_key: Entity<InputState>,
+    /// A context window typed on the custom-provider review (`1M`, `128k`).
+    custom_context: Entity<InputState>,
     /// The form's key, until the engine's API-key prompt for the new
     /// provider takes it; never written anywhere by this app.
     custom_key: Option<String>,
@@ -182,6 +190,10 @@ impl ProvidersView {
                 .masked(true)
                 .placeholder(language::text(cx, "providers.custom.key_placeholder"))
         });
+        let custom_context = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(language::text(cx, "providers.custom.other_placeholder"))
+        });
         let submit_on_enter = |this: &mut Self,
                                _: &Entity<InputState>,
                                event: &InputEvent,
@@ -197,7 +209,7 @@ impl ProvidersView {
             cx.subscribe_in(&answer, window, submit_on_enter),
             cx.subscribe_in(&name, window, |_, _, _: &InputEvent, _, cx| cx.notify()),
             cx.subscribe_in(&base_url, window, |_, _, _: &InputEvent, _, cx| cx.notify()),
-            // Enter on the key adds the provider, like the form's button.
+            // Enter on the key reads the models, like the form's button.
             cx.subscribe_in(
                 &api_key,
                 window,
@@ -207,18 +219,33 @@ impl ProvidersView {
                     }
                 },
             ),
+            cx.subscribe_in(
+                &custom_context,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.apply_typed_context(None, cx);
+                    } else {
+                        cx.notify();
+                    }
+                },
+            ),
         ];
         Self {
             mode,
             pending_logout: None,
             helper: None,
             error: None,
-            providers: Vec::new(),
+            providers: Arc::default(),
+            loading: None,
+            local_cwd: None,
+            local_home: None,
             filter,
             custom: None,
             name,
             base_url,
             api_key,
+            custom_context,
             custom_key: None,
             answer,
             secret,

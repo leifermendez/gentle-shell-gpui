@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+pub mod lanes;
 pub mod steps;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +127,7 @@ pub enum Item {
 /// and the other items are not steps.
 pub fn step_open_by_default(item: &Item) -> Option<bool> {
     match item {
+        Item::Tool { .. } if crate::bbc::document(item).is_some() => None,
         Item::Tool { name, .. } if name == crate::genui::TOOL => None,
         Item::Tool { status, images, .. } => {
             Some(*status == ToolStatus::Failed || !images.is_empty())
@@ -316,6 +318,7 @@ impl Transcript {
                     ix,
                     Item::Tool {
                         name,
+                        args,
                         output,
                         details,
                         ..
@@ -325,12 +328,21 @@ impl Transcript {
                     let partial = content_text(&event["partialResult"]["content"]);
                     let mut changed = *output != partial;
                     *output = partial;
-                    // A gentle_ui review waiting for the user's decisions
-                    // shows its surface while the call runs.
+                    // A review or Factory run updates the same surface until
+                    // the final result replaces it, never a row per event.
                     let shown = &event["partialResult"]["details"];
-                    if name == crate::genui::TOOL && !shown.is_null() && *details != *shown {
+                    if (name == crate::genui::TOOL || name == crate::bbc::TOOL)
+                        && !shown.is_null()
+                        && *details != *shown
+                    {
                         *details = shown.clone();
                         changed = true;
+                    } else if changed
+                        && matches!(name.as_str(), "bash" | "powershell")
+                        && let Some(command) = args["command"].as_str()
+                        && let Some(progress) = crate::bbc::shell_progress(command, output)
+                    {
+                        *details = progress;
                     }
                     if changed {
                         self.touch(ix);
@@ -672,10 +684,22 @@ impl Transcript {
         if text.trim().is_empty() {
             return;
         }
+        let kind = str_field(message, "customType");
+        let mut details = message["details"].clone();
+        if kind == "gentle-jobs.notice" {
+            if let Some(doc) = crate::bbc::job_factory(&text) {
+                if !details.is_object() {
+                    details = serde_json::json!({});
+                }
+                details["bbc"] = doc;
+            } else if let Some(object) = details.as_object_mut() {
+                object.remove("bbc");
+            }
+        }
         self.push(Item::Custom {
-            kind: str_field(message, "customType"),
+            kind,
             text,
-            details: message["details"].clone(),
+            details,
         });
     }
 

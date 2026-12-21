@@ -1,8 +1,8 @@
-//! BBC Shell's startup banner: the braille BuilderBot symbol and the pixel
+//! BBC Shell's startup banner: the braille BuilderBot symbol and the optional pixel
 //! "BBC Shell" wordmark, drawn as real pixels instead of terminal glyphs. The
 //! symbol is the BuilderBot logo mark packed into braille cells, and the
 //! wordmark is a bold italic in half-block pixels with a `▒` drop shadow;
-//! palettes and `banner.json` semantics from gentle-pi
+//! visibility flags from gentle-pi’s `banner.json` and
 //! `extensions/startup-banner.ts`.
 
 use std::path::Path;
@@ -254,45 +254,18 @@ pub struct BannerConfig {
     /// Shows the symbol; named after `banner.json`'s `showRose`.
     pub show_rose: bool,
     pub show_text_logo: bool,
-    pub palette: Palette,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Palette {
-    Pink,
-    Cyan,
-    Yellow,
-    Green,
-}
-
-impl Palette {
-    /// (symbol, logo ink, logo shadow)
-    fn colors(self) -> (Rgba, Rgba, Rgba) {
-        let c = |r: u32, g: u32, b: u32| rgb((r << 16) | (g << 8) | b);
-        match self {
-            Self::Pink => (c(255, 118, 195), c(255, 118, 195), c(120, 45, 80)),
-            Self::Cyan => (c(95, 210, 255), c(105, 220, 255), c(25, 80, 100)),
-            Self::Yellow => (c(255, 210, 95), c(255, 215, 105), c(105, 75, 25)),
-            Self::Green => (c(110, 220, 145), c(120, 230, 150), c(30, 95, 50)),
-        }
-    }
 }
 
 impl Default for BannerConfig {
     fn default() -> Self {
         Self {
             show_rose: true,
-            show_text_logo: true,
-            palette: Palette::Pink,
+            show_text_logo: false,
         }
     }
 }
 
-/// A solid theme's banner colors: the symbol blooms in `petal` (the theme's
-/// accent — what `ui::petal()` reads), the wordmark is written in its
-/// `fg`, and the shadow dims from the ink (like the fixed palettes: dimmer
-/// and grayer than the ink). Other themes keep the palette `banner.json`
-/// chose, so this only runs for solid ones.
+/// The symbol follows the BBC accent and the wordmark uses the foreground.
 fn solid_colors(petal: Hsla, fg: Hsla) -> (Hsla, Hsla, Hsla) {
     let shadow = Hsla {
         l: fg.l * 0.44,
@@ -317,12 +290,6 @@ pub fn read_config(config_home: &Path) -> BannerConfig {
         show_text_logo: value["showTextLogo"]
             .as_bool()
             .unwrap_or(default.show_text_logo),
-        palette: match value["color"].as_str() {
-            Some("cyan") => Palette::Cyan,
-            Some("yellow") => Palette::Yellow,
-            Some("green") => Palette::Green,
-            _ => Palette::Pink,
-        },
     }
 }
 
@@ -395,21 +362,7 @@ fn lighten(color: Hsla, by: f32) -> Hsla {
 /// with reduced motion the symbol doesn't float at all.
 pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement {
     let art = &*ART;
-    // A solid theme tints the banner in its own colors; every other theme
-    // keeps the palette banner.json chose (which stays read-only).
-    let (symbol_base, ink, shadow) = if themes::solid() {
-        // The petal is the theme's accent (the same color; the palette only
-        // carries it under `accent`).
-        let (petal, fg) = themes::palette(|p| (p.accent, p.fg));
-        solid_colors(petal, fg)
-    } else {
-        let (symbol_color, ink, shadow) = config.palette.colors();
-        (
-            Hsla::from(symbol_color),
-            Hsla::from(ink),
-            Hsla::from(shadow),
-        )
-    };
+    let (symbol_base, ink, shadow) = themes::palette(|p| solid_colors(p.accent, p.fg));
     let logo_size = size(
         px(art.logo_size.0 as f32 * scale),
         px(art.logo_size.1 as f32 * scale),
@@ -421,7 +374,10 @@ pub fn banner(config: BannerConfig, scale: f32, reveal: f32) -> impl IntoElement
     // Without the wordmark there is nothing to center the symbol against, so
     // it is drawn from its own ink and grown to fill the space it has.
     let (crop, dot) = if config.show_text_logo {
-        ((0.0, 0.0, art.symbol_size.0 as f32, art.symbol_size.1 as f32), dot)
+        (
+            (0.0, 0.0, art.symbol_size.0 as f32, art.symbol_size.1 as f32),
+            dot,
+        )
     } else {
         let (x0, y0, x1, y1) = art.symbol_bounds;
         (
@@ -541,8 +497,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 #[cfg(test)]
 mod tests {
     use super::{
-        ART, BannerConfig, Palette, SLANT, SYMBOL, SYMBOL_SHADE, bloom_times, pen_times,
-        read_config,
+        ART, BannerConfig, SLANT, SYMBOL, SYMBOL_SHADE, bloom_times, pen_times, read_config,
     };
 
     #[test]
@@ -615,7 +570,9 @@ mod tests {
     fn config_falls_back_per_field() {
         let dir = std::env::temp_dir().join(format!("gs-banner-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(read_config(&dir), BannerConfig::default());
+        let default = read_config(&dir);
+        assert!(default.show_rose);
+        assert!(!default.show_text_logo);
         std::fs::write(
             dir.join("banner.json"),
             r#"{"showRose":false,"color":"cyan"}"#,
@@ -625,10 +582,11 @@ mod tests {
             read_config(&dir),
             BannerConfig {
                 show_rose: false,
-                show_text_logo: true,
-                palette: Palette::Cyan
+                show_text_logo: false,
             }
         );
+        std::fs::write(dir.join("banner.json"), r#"{"showTextLogo":true}"#).unwrap();
+        assert!(read_config(&dir).show_text_logo);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

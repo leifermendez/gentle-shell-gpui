@@ -1,10 +1,9 @@
-/* BBC Shell on the phone. Tokens: design/system.md (the Gentleman-Cute theme).
-   Two tokens are not in system.md:
-   --error is the theme's own `error` color (crates/app/themes/Gentleman-Cute.json);
-   it marks a session that stopped with an error and every destructive action.
+/* BBC Shell on the phone. These tokens are local to the web client;
+   it does not load the desktop theme catalog.
+   --error marks a session that stopped with an error and every destructive action.
    --line is the border of a field, a radio, a checkbox and a switch: the text
    color mixed into the raised surface so it keeps 3:1 against every surface
-   it sits on (system.md's --edge is 1.45:1, which is for panel hairlines). */
+   it sits on (--edge is for panel hairlines). */
 :root {
   --bg: #060407;
   --fg: #F6EFF3;

@@ -165,6 +165,7 @@ actions!(
 
 // Both compact rails follow the right activity bar's width.
 const COMPACT_SIDEBAR_WIDTH: f32 = right_sidebar::ACTIVITY_BAR_WIDTH;
+const FACTORY_SIDEBAR_WIDTH: f32 = 300.;
 
 /// What the window tells whoever embeds things in it (the sidebar's owner).
 pub enum WorkspaceEvent {
@@ -738,7 +739,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let saved = workspaces::load();
-        let layout_profiles = LayoutProfiles::from_saved(&saved);
+        let mut layout_profiles = LayoutProfiles::from_saved(&saved);
+        // Only seed a new Expanded profile. Even a saved 260 px width may
+        // have been chosen deliberately, and the Files dock is independent.
+        if saved.presentation.is_none() {
+            layout_profiles.expanded.tabs_width = FACTORY_SIDEBAR_WIDTH;
+        }
         let presentation = layout_profiles.current().clone();
         let mut restored = Vec::new();
         let spaces: Vec<Space> = saved
@@ -786,8 +792,6 @@ impl Workspace {
             cx.on_release(|this, cx| this.save_now(cx)),
             // The title-bar update pill follows this app's own update state.
             cx.observe_global::<crate::features::app_update::AppUpdate>(|_, cx| cx.notify()),
-            // The water reminder paints over the window while it shows.
-            cx.observe_global::<crate::features::hydration::Hydration>(|_, cx| cx.notify()),
             // The tab order chosen in Configuration redraws the tab lists.
             cx.observe_global::<tab_order::Choice>(|_, cx| cx.notify()),
             // A language chosen later is read again where the tab bar kept what

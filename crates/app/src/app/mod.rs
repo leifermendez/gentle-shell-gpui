@@ -120,6 +120,9 @@ pub fn run(
     url: Option<String>,
     requests: async_channel::Receiver<instance::Incoming>,
 ) {
+    let host = std::thread::Builder::new()
+        .name("host-setup".into())
+        .spawn(crate::prepare_host);
     let app = gpui_kit::application().with_assets(assets::AppAssets);
     // Under a Wayland session the window runs on XWayland, where the in-app
     // browser can embed (`platform::display`).
@@ -131,27 +134,37 @@ pub fn run(
     app.run(move |cx| {
         gpui_kit::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
-        themes::init(cx);
-        crate::features::browser::init(cx);
-        #[cfg(target_os = "macos")]
-        crate::platform::icons::set_dock_icon();
-        app_update::init(cx);
-        crate::features::hydration::init(cx);
-        crate::features::remote::init(cx);
-        crate::shared::kisses::init(cx);
-        crate::shared::panel_borders::init(cx);
-        crate::features::genui::mode::init(cx);
-        crate::features::session::input_style::init(cx);
-        crate::features::session::chat_width::init(cx);
-        crate::shared::language::init(cx);
-        crate::features::session::todo_style::init(cx);
-        crate::features::session::thinking_view::init(cx);
-        crate::shared::vim_keys::init(cx);
-        crate::shared::command_key::init(cx);
-        crate::features::backend::init(cx);
-        workspace::last_tab::init(cx);
-        workspace::remote_close::init(cx);
-        workspace::tab_order::init(cx);
+        // No feature (including background backend discovery) should see a
+        // partial PATH, extension list, device policy or config migration.
+        match host {
+            Ok(worker) => {
+                if let Err(panic) = worker.join() {
+                    std::panic::resume_unwind(panic);
+                }
+            }
+            Err(_) => crate::prepare_host(),
+        }
+        themes::with_startup_settings(themes::store_path(), || {
+            themes::init(cx);
+            crate::features::browser::init(cx);
+            #[cfg(target_os = "macos")]
+            crate::platform::icons::set_dock_icon();
+            app_update::init(cx);
+            crate::features::remote::init(cx);
+            crate::shared::panel_borders::init(cx);
+            crate::features::genui::mode::init(cx);
+            crate::features::session::input_style::init(cx);
+            crate::features::session::chat_width::init(cx);
+            crate::shared::language::init(cx);
+            crate::features::session::todo_style::init(cx);
+            crate::features::session::thinking_view::init(cx);
+            crate::shared::vim_keys::init(cx);
+            crate::shared::command_key::init(cx);
+            crate::features::backend::init(cx);
+            workspace::last_tab::init(cx);
+            workspace::remote_close::init(cx);
+            workspace::tab_order::init(cx);
+        });
         crate::features::diagnostics::start(cx);
 
         let key_messages = bind_keys(cx);
@@ -186,10 +199,17 @@ pub fn run(
             ..TitleBar::window_options()
         };
         integration::register(cx);
-        // The window's root view is the backdrop's shell around the
-        // workspace, so a moving scene redraws the shell, not the workspace.
-        let mut built = None;
-        let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| {
+        let (handle, workspace) = gpui_kit::open_window(options, cx, |window, cx| {
+            if crate::shared::diagnostics::enabled() {
+                let window_ms = crate::shared::diagnostics::since_launch(std::time::Instant::now());
+                window.on_next_frame(move |_, _| {
+                    let frame_ms =
+                        crate::shared::diagnostics::since_launch(std::time::Instant::now());
+                    eprintln!(
+                        "Diagnostics: window_ms={window_ms} first_frame_callback_ms={frame_ms}"
+                    );
+                });
+            }
             let workspace = cx
                 .new(|cx| Workspace::new(folder.clone(), prompt.clone(), url.clone(), window, cx));
             integration::attach_sidebar(&workspace, window, cx);
@@ -208,17 +228,9 @@ pub fn run(
                     .update(cx, |w, cx| w.may_close(window, cx))
                     .unwrap_or(true)
             });
-            built = Some(workspace.clone());
-            // The scene reads the shown tab's conversation.
-            let shown = workspace.clone();
-            cx.new(|_| {
-                crate::shared::backdrop::Shell::new(workspace, move |cx| {
-                    shown.read(cx).scene_app(cx)
-                })
-            })
+            workspace
         })
         .expect("failed to open the BBC Shell window");
-        let workspace = built.expect("open_window ran its build closure");
         // ⌘Q / Ctrl+Q and the menu's Quit ask first too. A key's action
         // arrives while the window is busy dispatching it: ask after.
         let quitting = workspace.downgrade();
@@ -438,20 +450,23 @@ pub(crate) fn bind_keys_from(user: keymap::Keymap, cx: &mut App) -> Vec<String> 
     workspace::sidebars::bind_keys(cx);
     crate::features::canvas::bind_keys(cx);
     crate::features::terminal::bind_keys(cx);
-    // Defaults with no context: a user entry in a context never beats these.
-    let globals: Vec<String> = cx
-        .key_bindings()
-        .borrow()
-        .bindings()
-        .filter(|b| b.predicate().is_none())
-        .map(|b| {
-            b.keystrokes()
-                .iter()
-                .map(keystroke_string)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect();
+    // Only contextual user entries need the list of global chords.
+    let globals: Vec<String> = if user.bindings.iter().any(|b| b.context.is_some()) {
+        cx.key_bindings()
+            .borrow()
+            .bindings()
+            .filter(|b| b.predicate().is_none())
+            .map(|b| {
+                b.keystrokes()
+                    .iter()
+                    .map(keystroke_string)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let defaults = bound_keys(cx);
     cx.set_global(Bound {
         defaults: defaults.clone(),
@@ -476,13 +491,14 @@ pub(crate) fn bind_keys_from(user: keymap::Keymap, cx: &mut App) -> Vec<String> 
             ),
         }
     }
+    let changed = !bindings.is_empty();
     cx.bind_keys(bindings);
-    if let Some(issue) = user
-        .leader
-        .as_deref()
-        .and_then(|prefix| keymap::leader_warning(prefix, &bound_keys(cx)))
-    {
-        messages.push(issue.describe());
+    if let Some(prefix) = user.leader.as_deref() {
+        // With no overrides the defaults are already the full live keymap.
+        let live = if changed { bound_keys(cx) } else { defaults };
+        if let Some(issue) = keymap::leader_warning(prefix, &live) {
+            messages.push(issue.describe());
+        }
     }
     cx.set_global(LoadedKeymap(user));
     messages
@@ -494,14 +510,21 @@ pub(crate) fn bind_keys_from(user: keymap::Keymap, cx: &mut App) -> Vec<String> 
 fn bound_keys(cx: &App) -> Vec<keymap::DefaultKey> {
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
-    let all: Vec<_> = keymap.bindings().collect();
-    let unbind = |b: &&KeyBinding| b.action().as_any().is::<NoAction>();
-    all.iter()
+    // Only unbinds can mask earlier actions. Avoid scanning the entire
+    // remaining keymap for every binding on startup.
+    let unbind = |b: &KeyBinding| b.action().as_any().is::<NoAction>();
+    let unbinds: Vec<_> = keymap
+        .bindings()
+        .enumerate()
+        .filter(|(_, b)| unbind(b))
+        .collect();
+    keymap
+        .bindings()
         .enumerate()
         .filter(|(i, b)| {
             !unbind(b)
-                && !all[i + 1..].iter().any(|later| {
-                    unbind(later)
+                && !unbinds.iter().any(|(j, later)| {
+                    j > i
                         && later.keystrokes() == b.keystrokes()
                         && (later.predicate().is_none() || later.predicate() == b.predicate())
                 })

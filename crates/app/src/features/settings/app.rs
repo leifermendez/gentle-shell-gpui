@@ -8,6 +8,7 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::SettingsView;
 use super::layout::{Tone, actions, note, row, section};
 use crate::{
     features::app_update,
@@ -32,7 +33,7 @@ pub(super) fn version(cx: &App) -> String {
 }
 
 /// This app's own version and its updates from GitHub releases.
-pub(super) fn app_section(cx: &App) -> Div {
+pub(super) fn app_section(show_notes: bool, cx: &mut Context<SettingsView>) -> Div {
     let status = app_update::status(cx).clone();
     let line = |tone: Tone, text: String| div().pt_2().child(note(tone, text));
     let releases_label = language::text(cx, "settings.updates.github_releases");
@@ -290,15 +291,31 @@ pub(super) fn app_section(cx: &App) -> Div {
     ))
     .child(state)
     .child(
-        actions().mt_2().child(
-            ActionButton::new("app-update-check")
-                .secondary()
-                .small()
-                .icon(Icon::new(IconName::RefreshCw))
-                .label(language::text(cx, "settings.updates.check"))
-                .loading(matches!(status, app_update::Status::Checking))
-                .disabled(status.busy())
-                .on_click(|_, _, cx| app_update::check(true, cx)),
-        ),
+        actions()
+            .mt_2()
+            .child(
+                ActionButton::new("app-update-history")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(if show_notes {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    }))
+                    .label(language::text(cx, "settings.updates.notes.section"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_changelog_visible(!this.changelog.visible, cx)
+                    })),
+            )
+            .child(
+                ActionButton::new("app-update-check")
+                    .secondary()
+                    .small()
+                    .icon(Icon::new(IconName::RefreshCw))
+                    .label(language::text(cx, "settings.updates.check"))
+                    .loading(matches!(status, app_update::Status::Checking))
+                    .disabled(status.busy())
+                    .on_click(|_, _, cx| app_update::check(true, cx)),
+            ),
     )
 }

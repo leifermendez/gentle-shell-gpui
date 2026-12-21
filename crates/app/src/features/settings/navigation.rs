@@ -143,10 +143,8 @@ pub(super) enum SettingsPage {
     IntegrationsMusic,
     IntegrationsTower,
     RemoteAccess,
-    NotificationsAlerts,
-    NotificationsWater,
+    Notifications,
     Extensions,
-    UpdatesNews,
     UpdatesApp,
     UpdatesTools,
     AboutApp,
@@ -166,7 +164,7 @@ struct PageInfo {
 
 impl SettingsPage {
     /// Every page, in the rail's order.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 31] = [
         Self::GeneralShell,
         Self::GeneralBackend,
         Self::GeneralWorkspaces,
@@ -191,10 +189,8 @@ impl SettingsPage {
         Self::IntegrationsMusic,
         Self::IntegrationsTower,
         Self::RemoteAccess,
-        Self::NotificationsAlerts,
-        Self::NotificationsWater,
+        Self::Notifications,
         Self::Extensions,
-        Self::UpdatesNews,
         Self::UpdatesApp,
         Self::UpdatesTools,
         Self::AboutApp,
@@ -266,14 +262,14 @@ impl SettingsPage {
                 "settings-nav-appearance-themes",
                 "settings.nav.appearance.themes",
                 "settings.nav.appearance.themes.description",
-                "theme themes color colors dark light import share link library animated background backgrounds picture image photo wallpaper video movie custom fit cover contain tile position dim parallax drop gentle pi popular fondo fondos imagen paralaje",
+                "theme themes color colors bbc shell dark light brand kit brandkit claro oscuro marca",
             ),
             Self::AppearanceEffects => (
                 C::Appearance,
                 "settings-nav-appearance-effects",
                 "settings.nav.appearance.effects",
                 "settings.nav.appearance.effects.description",
-                "transparency window opacity blur glass contrast readable readability accessibility scene motion decorations typing kisses hearts particles panel borders border outline edge lines oled",
+                "motion genui animate unfocused panel borders border outline edge lines movimiento bordes",
             ),
             Self::AppearanceTerminal => (
                 C::Appearance,
@@ -373,19 +369,12 @@ impl SettingsPage {
                 "settings.nav.remote_access.description",
                 "remote access host hosting listen listening address port reach reachable pair pairing code qr link phone paired devices revoke connections network lan vpn tailscale",
             ),
-            Self::NotificationsAlerts => (
+            Self::Notifications => (
                 C::Notifications,
                 "settings-nav-notifications-alerts",
-                "settings.nav.notifications.alerts",
-                "settings.nav.notifications.alerts.description",
+                "settings.nav.notifications",
+                "settings.nav.notifications.description",
                 "notification notifications sounds alert alerts toggle status turn ended needs you context threshold preview",
-            ),
-            Self::NotificationsWater => (
-                C::Notifications,
-                "settings-nav-notifications-water",
-                "settings.nav.notifications.water",
-                "settings.nav.notifications.water.description",
-                "water hydration reminder frequency",
             ),
             Self::Extensions => (
                 C::Extensions,
@@ -394,19 +383,12 @@ impl SettingsPage {
                 "settings.nav.extensions.description",
                 "package packages extension extensions install remove npm git local updates version management advanced",
             ),
-            Self::UpdatesNews => (
-                C::Updates,
-                "settings-nav-updates-news",
-                "settings.nav.updates.news",
-                "settings.nav.updates.news.description",
-                "release notes changelog history what's new",
-            ),
             Self::UpdatesApp => (
                 C::Updates,
                 "settings-nav-updates-app",
                 "settings.nav.updates.app",
                 "settings.nav.updates.app.description",
-                "update upgrade app version install check github restart",
+                "update upgrade app version install check github restart release notes changelog history what's new novedades",
             ),
             Self::UpdatesTools => (
                 C::Updates,
@@ -783,10 +765,17 @@ mod tests {
             }
         }
         assert_eq!(order, Category::ALL, "a category's pages sit together");
-        // Remote access and Extensions are each their own page; the others
-        // unfold.
+        // Single-page categories open directly, without a second click.
         let leaves: Vec<_> = Category::ALL.into_iter().filter(|c| !c.unfolds()).collect();
-        assert_eq!(leaves, [Category::RemoteAccess, Category::Extensions]);
+        assert_eq!(
+            leaves,
+            [
+                Category::RemoteAccess,
+                Category::Notifications,
+                Category::Extensions
+            ]
+        );
+        assert_eq!(SettingsPage::Notifications.parent_label(), None);
         assert_eq!(SettingsPage::Extensions.parent_label(), None);
         assert_eq!(SettingsPage::RemoteAccess.parent_label(), None);
         assert_eq!(
@@ -834,10 +823,10 @@ mod tests {
     fn search_requires_all_terms_and_ignores_whitespace_and_case() {
         let text = english();
         let effects = SettingsPage::AppearanceEffects;
-        assert!(effects.matches_query("  WiNdOw   TRANSPARENCY  ", &text));
-        assert!(SettingsPage::NotificationsWater.matches_query("HYDRATION water", &text));
+        assert!(effects.matches_query("  PaNeL   BORDERS  ", &text));
+        assert!(SettingsPage::Notifications.matches_query("ALERTS sounds", &text));
         assert!(SettingsPage::ModelsDefaults.matches_query("thinking effort", &text));
-        assert!(!effects.matches_query("blur no-such-option", &text));
+        assert!(!effects.matches_query("motion no-such-option", &text));
         assert!(!SettingsPage::Extensions.matches_query("theme", &text));
         for page in Category::Appearance.pages() {
             assert!(!page.matches_query("vim keys", &text));
@@ -855,9 +844,7 @@ mod tests {
     #[test]
     fn settings_are_found_on_the_page_that_shows_them() {
         let locations = [
-            ("water reminder", SettingsPage::NotificationsWater),
-            ("hydration", SettingsPage::NotificationsWater),
-            ("sounds", SettingsPage::NotificationsAlerts),
+            ("sounds", SettingsPage::Notifications),
             ("claude bridge", SettingsPage::ModelsProviders),
             ("sign-ins", SettingsPage::ModelsProviders),
             ("mcp servers", SettingsPage::IntegrationsMcp),
@@ -866,10 +853,10 @@ mod tests {
             ("tower", SettingsPage::IntegrationsTower),
             ("terminal theme", SettingsPage::AppearanceTerminal),
             ("banner", SettingsPage::AppearanceTerminal),
-            ("scene motion", SettingsPage::AppearanceEffects),
-            ("blur", SettingsPage::AppearanceEffects),
-            ("theme library", SettingsPage::AppearanceThemes),
-            ("import theme", SettingsPage::AppearanceThemes),
+            ("genui motion", SettingsPage::AppearanceEffects),
+            ("animate unfocused", SettingsPage::AppearanceEffects),
+            ("bbc light", SettingsPage::AppearanceThemes),
+            ("brand kit", SettingsPage::AppearanceThemes),
             ("font", SettingsPage::AppearanceTypography),
             ("reading desk", SettingsPage::AppearanceTypography),
             ("placement", SettingsPage::AppearanceTools),
@@ -881,7 +868,9 @@ mod tests {
             ("agent ui", SettingsPage::AgentsAgentUi),
             ("packages npm", SettingsPage::Extensions),
             ("engram", SettingsPage::UpdatesTools),
-            ("changelog", SettingsPage::UpdatesNews),
+            ("changelog", SettingsPage::UpdatesApp),
+            ("what's new", SettingsPage::UpdatesApp),
+            ("novedades", SettingsPage::UpdatesApp),
             ("vim keys", SettingsPage::KeyboardKeymap),
             ("leader", SettingsPage::KeyboardKeymap),
             ("rebind", SettingsPage::KeyboardShortcuts),
@@ -899,9 +888,9 @@ mod tests {
         // Enter lands on the page that owns the setting, not on one that
         // only names it (Tool placement names every tool).
         for (query, owner) in [
-            ("blur", SettingsPage::AppearanceEffects),
+            ("panel borders", SettingsPage::AppearanceEffects),
             ("font", SettingsPage::AppearanceTypography),
-            ("hydration", SettingsPage::NotificationsWater),
+            ("context threshold", SettingsPage::Notifications),
             ("vim keys", SettingsPage::KeyboardKeymap),
             ("wsl", SettingsPage::GeneralBackend),
             ("engram version", SettingsPage::UpdatesTools),
@@ -933,7 +922,7 @@ mod tests {
             ("where agents run", SettingsPage::GeneralBackend),
             ("phone", SettingsPage::DevicesDevices),
             ("mcp servers", SettingsPage::IntegrationsMcp),
-            ("notifications", SettingsPage::NotificationsAlerts),
+            ("notifications", SettingsPage::Notifications),
         ] {
             assert_eq!(first(query), Some(owner), "{query:?}");
         }

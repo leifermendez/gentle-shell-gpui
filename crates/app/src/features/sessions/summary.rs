@@ -3,7 +3,7 @@
 //! length.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -97,9 +97,9 @@ pub(super) fn summarize(file: File, path: &Path) -> std::io::Result<Option<Sessi
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as i64);
-    let mut reader = BufReader::new(file);
+    // Limit the read itself: one JSONL record can contain a whole inline image.
+    let mut reader = BufReader::new(file).take(MAX_SCAN_BYTES);
     let mut line = Vec::new();
-    let mut scanned = 0u64;
     let mut header: Option<(String, PathBuf, Option<i64>)> = None;
     let mut name = None;
     let mut first_message: Option<String> = None;
@@ -108,16 +108,17 @@ pub(super) fn summarize(file: File, path: &Path) -> std::io::Result<Option<Sessi
     let mut model = None;
     let mut truncated = false;
     loop {
-        if scanned >= MAX_SCAN_BYTES {
-            truncated = !reader.fill_buf().map_or(true, |b| b.is_empty());
-            break;
-        }
         line.clear();
-        let read = reader.read_until(b'\n', &mut line)?;
-        if read == 0 {
+        if reader.read_until(b'\n', &mut line)? == 0 {
             break;
         }
-        scanned += read as u64;
+        if reader.limit() == 0 && !reader.get_mut().fill_buf()?.is_empty() {
+            truncated = true;
+            // A final line without a newline is complete only at real EOF.
+            if !line.ends_with(b"\n") {
+                break;
+            }
+        }
         let Ok(entry) = serde_json::from_slice::<LightEntry>(&line) else {
             continue;
         };

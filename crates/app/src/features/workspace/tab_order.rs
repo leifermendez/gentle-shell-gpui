@@ -169,6 +169,19 @@ impl Workspace {
 
     /// Workspace `space`'s tab positions in the order they are drawn.
     pub(super) fn tab_display_order(&self, space: usize, cx: &App) -> Vec<usize> {
+        if self.factory_visible() {
+            return self
+                .tab_entries(space, cx)
+                .into_iter()
+                .map(|entry| entry.index)
+                .collect();
+        }
+        self.base_tab_order(space, cx)
+    }
+
+    /// The configured order within a status group, or across the whole
+    /// workspace in the horizontal strip and compact rail.
+    pub(super) fn base_tab_order(&self, space: usize, cx: &App) -> Vec<usize> {
         let Some(space) = self.spaces.get(space) else {
             return Vec::new();
         };

@@ -45,6 +45,32 @@ fn a_row_subtitle_trims_the_message_it_shows() {
 }
 
 #[test]
+fn summary_stops_inside_a_long_line_but_keeps_a_final_record_at_the_limit() {
+    use gentle_core::sessions::MAX_SCAN_BYTES;
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let tmp = TempDir::new("scan-limit");
+    let path = tmp.0.join("large.jsonl");
+    let mut file = std::fs::File::create(&path).unwrap();
+    writeln!(file, "{}", header("abc", "/w", "2024-12-03T14:00:00.000Z")).unwrap();
+    let last = user("u1", "end", 1);
+    let remaining = MAX_SCAN_BYTES - file.stream_position().unwrap() - last.len() as u64;
+    std::io::copy(&mut std::io::repeat(b' ').take(remaining), &mut file).unwrap();
+    let offset = file.stream_position().unwrap();
+    file.write_all(last.as_bytes()).unwrap();
+    let exact = read_summary(&path).unwrap();
+    assert_eq!(exact.first_message.as_deref(), Some("end"));
+    assert!(!exact.truncated);
+
+    // Shift the message past the limit without adding a newline.
+    file.seek(SeekFrom::Start(offset)).unwrap();
+    write!(file, " {last}").unwrap();
+    let cut = read_summary(&path).unwrap();
+    assert!(cut.truncated);
+    assert_eq!(cut.message_count, 0);
+    assert_eq!(cut.first_message, None);
+}
+
+#[test]
 fn summaries_are_cached_by_mtime_and_len() {
     use std::time::Duration;
     let tmp = TempDir::new("cache");

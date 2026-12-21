@@ -66,7 +66,6 @@ impl SettingsView {
                     .map(|(style, label)| Choice {
                         label: label.into(),
                         thumb: miniatures::task_list(input, *style, reading).into_any_element(),
-                        trailing: None,
                     })
                     .collect();
                 stacked(

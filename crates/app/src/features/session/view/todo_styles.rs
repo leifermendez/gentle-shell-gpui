@@ -29,11 +29,8 @@ use crate::shared::ui::ScrollArea as _;
 
 /// The side panel's width, and the narrowest conversation it leaves; below
 /// that the list shows as the island.
-const PANEL_W: f32 = 292.;
+const PANEL_WIDTH: f32 = 340.;
 const PANEL_MIN_REST: f32 = 480.;
-/// The pane width from which the panel floats beside the centered
-/// conversation column (720 px) instead of taking its own width.
-const PANEL_FLOAT_MIN: f32 = 720. + 2. * (PANEL_W + 24.);
 /// Helpers and jobs a panel section lists before "Show N more".
 const PANEL_ROWS: usize = 4;
 /// Rows the Tasks card shows before folding a long list.
@@ -92,7 +89,7 @@ pub(super) fn tone(progress: Progress) -> Hsla {
     } else if progress.blocked > 0 {
         ui::warning()
     } else {
-        ui::accent()
+        ui::info()
     }
 }
 
@@ -100,7 +97,7 @@ pub(super) fn tone(progress: Progress) -> Hsla {
 fn status_color(status: &str) -> Hsla {
     match status {
         "done" => ui::success(),
-        "in_progress" => ui::accent(),
+        "in_progress" => ui::info(),
         "blocked" => ui::warning(),
         "dropped" => ui::faint(),
         _ => ui::border_strong(),
@@ -142,13 +139,12 @@ fn heading(progress: Progress, cx: &App) -> Div {
 fn panel_card(name: String, count: String, bar: Option<Div>, rows: Vec<AnyElement>) -> Div {
     v_flex()
         .flex_none()
-        .p_1p5()
+        .p_2()
         .gap_0p5()
-        .rounded_xl()
-        .bg(ui::popover_bg().opacity(0.82))
+        .rounded_lg()
+        .bg(ui::surface())
         .border_1()
-        .border_color(ui::border_strong().opacity(0.5))
-        .shadow_sm()
+        .border_color(ui::border())
         .child(
             h_flex()
                 .px_2()
@@ -312,7 +308,7 @@ impl RenderOnce for PanelTaskRow {
             .map(str::to_string);
         let note_color = match task.status.as_str() {
             "blocked" => ui::warning(),
-            "in_progress" => ui::accent(),
+            "in_progress" => status_color("in_progress"),
             _ => ui::faint(),
         };
         h_flex()
@@ -326,7 +322,7 @@ impl RenderOnce for PanelTaskRow {
             .items_start()
             .rounded_lg()
             .when(task.status == "in_progress", |d| {
-                d.bg(ui::accent().opacity(0.07))
+                d.bg(note_color.opacity(0.10))
             })
             .child(
                 div()
@@ -430,7 +426,7 @@ impl SessionView {
             return style;
         }
         let pane = self.todo_pane_width(rem_size);
-        if pane - PANEL_W >= PANEL_MIN_REST {
+        if pane - PANEL_WIDTH >= PANEL_MIN_REST {
             TodoStyle::Panel
         } else {
             TodoStyle::Island
@@ -442,14 +438,14 @@ impl SessionView {
     fn todo_pane_width(&self, rem_size: Pixels) -> f32 {
         let rem = f32::from(rems(1. / 16.).to_pixels(rem_size));
         let column = self.todo.panel_shown.get() && !self.todo.panel_floats.get();
-        self.pane_width.get() / rem + if column { PANEL_W } else { 0. }
+        self.pane_width.get() / rem + if column { PANEL_WIDTH } else { 0. }
     }
 
     /// The panel floats over the conversation's right side when the pane is
     /// wide enough for the centered column and the panel side by side, so
     /// the conversation stays centered in the pane.
     pub(super) fn todo_panel_floats(&self, rem_size: Pixels) -> bool {
-        self.todo_pane_width(rem_size) >= PANEL_FLOAT_MIN
+        self.todo_pane_width(rem_size) >= 720. + 2. * (PANEL_WIDTH + 24.)
     }
 
     /// The message rail sits on the conversation's left edge, as a ruler,
@@ -938,7 +934,7 @@ impl SessionView {
                 .debug_selector(|| "todo-panel".into())
                 .when(floats, |d| d.absolute().top_0().right_0().bottom_0())
                 .flex_none()
-                .w(rems(PANEL_W / 16.))
+                .w(rems(PANEL_WIDTH / 16.))
                 .h_full()
                 .child(
                     v_flex()

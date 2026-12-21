@@ -10,13 +10,14 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::SettingsView;
 use super::layout::{Tone, actions, note, section_described};
 use super::services::changelog::{self, Note, Project, Texts};
-use super::{SettingsView, navigation::SettingsPage};
 use crate::shared::{language, ui};
 
 #[derive(Default)]
 pub(super) struct Changelog {
+    pub(super) visible: bool,
     project: Project,
     loading: bool,
     result: Option<Result<Vec<Note>, String>>,
@@ -25,18 +26,22 @@ pub(super) struct Changelog {
     _task: Option<Task<()>>,
 }
 
-impl Changelog {
-    pub(super) fn needs_load(&self) -> bool {
-        !self.loading && self.result.is_none()
-    }
-}
-
 impl SettingsView {
     pub(crate) fn show_changelog(&mut self, cx: &mut Context<Self>) {
-        self.navigate_to(SettingsPage::UpdatesNews, cx);
+        self.show_updates(cx);
+        self.set_changelog_visible(true, cx);
     }
 
-    pub(super) fn load_changelog(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn set_changelog_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.changelog.visible = visible;
+        if visible && !self.changelog.loading && self.changelog.result.is_none() {
+            self.load_changelog(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn load_changelog(&mut self, cx: &mut Context<Self>) {
         let project = self.changelog.project;
         let texts = Texts::of(cx);
         self.changelog.loading = true;

@@ -7,6 +7,17 @@ use crate::shared::language;
 /// The title bar's height; overlay screens open below it.
 pub(super) const TITLE_BAR_HEIGHT: f32 = 36.;
 
+/// The BBC card's hairline replaces only the default neutral edge. Explicit
+/// theme, custom and off choices still belong to Panel borders.
+pub(super) fn panel_edge(cx: &App) -> Hsla {
+    use crate::shared::panel_borders;
+    if panel_borders::choice(cx) == gentle_core::panel_borders::PanelBorders::Neutral {
+        ui::border()
+    } else {
+        panel_borders::edge(cx)
+    }
+}
+
 /// Paint and clip the content inside the width allocated by the row; `edge`
 /// is the panel border's color ([`crate::shared::panel_borders::edge`]).
 fn sidebar_surface(side: Side, edge: Hsla, content: impl IntoElement) -> Div {
@@ -17,7 +28,7 @@ fn sidebar_surface(side: Side, edge: Hsla, content: impl IntoElement) -> Div {
             Side::Tabs => "tabs-slide-surface".into(),
             Side::Files => "files-slide-surface".into(),
         })
-        .rounded_xl()
+        .rounded(rems(8. / 16.))
         .bg(ui::panel())
         .border_1()
         .border_color(edge)
@@ -113,11 +124,12 @@ impl Workspace {
         )
         .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
             if event.click_count() == 2 {
-                let width = match side {
-                    Side::Tabs => &mut this.tabs_sidebar_width,
-                    Side::Files => &mut this.files_sidebar_width,
-                };
-                *width = gentle_core::workspaces::SIDEBAR_DEFAULT_WIDTH;
+                match side {
+                    Side::Tabs => this.tabs_sidebar_width = FACTORY_SIDEBAR_WIDTH,
+                    Side::Files => {
+                        this.files_sidebar_width = gentle_core::workspaces::SIDEBAR_DEFAULT_WIDTH
+                    }
+                }
                 this.schedule_save(cx);
                 cx.notify();
             }
@@ -276,6 +288,10 @@ impl Render for Workspace {
         let plan = self.responsive_plan(window_px_at_100, scale, now, cx);
         let geometry = plan.layout;
         let (tabs_width, tabs_gap) = geometry.tabs;
+        // During a slide the actual width can be below the minimum.
+        let show_brand = tabs_width >= gentle_core::workspaces::SIDEBAR_MIN_WIDTH
+            && f32::from(window.viewport_size().height) / scale
+                >= TITLE_BAR_HEIGHT + responsive::ROW_GAP + sidebars::BRANDED_NAV_HEIGHT;
         let (files_width, files_gap) = geometry.files;
         let right_overlay =
             self.sidebar_visible && plan.overlay == Some(responsive::Auxiliary::Right);
@@ -571,7 +587,8 @@ impl Render for Workspace {
                         cx.listener(|this, _, window, cx| this.request_quit(window, cx)),
                     )
                     .h(rems(TITLE_BAR_HEIGHT / 16.))
-                    .bg(gpui_kit::transparent_black())
+                    .bg(ui::panel())
+                    .border_color(ui::border())
                     .child(
                         h_flex()
                             // Fill gpui-component's bar without counting toward
@@ -621,16 +638,7 @@ impl Render for Workspace {
                                             .debug_selector(|| "title-new-workspace".into()),
                                         )
                                     })
-                                    .when(horizontal_tabs, |row| {
-                                        row.child(
-                                            div()
-                                                .flex_none()
-                                                .w(px(1.))
-                                                .h(rems(14. / 16.))
-                                                .bg(ui::border()),
-                                        )
-                                        .child(self.render_tabs(cx))
-                                    }),
+                                    .when(horizontal_tabs, |row| row.child(self.render_tabs(cx))),
                             )
                             .child(
                                 h_flex()
@@ -864,8 +872,8 @@ impl Render for Workspace {
                                 )
                                 .child(sidebar_surface(
                                     Side::Tabs,
-                                    crate::shared::panel_borders::edge(cx),
-                                    self.render_tab_sidebar(geometry.compact, cx),
+                                    panel_edge(cx),
+                                    self.render_tab_sidebar(geometry.compact, show_brand, cx),
                                 ))
                                 .when(
                                     !geometry.compact
@@ -906,7 +914,7 @@ impl Render for Workspace {
                                 .relative()
                                 .child(sidebar_surface(
                                     Side::Files,
-                                    crate::shared::panel_borders::edge(cx),
+                                    panel_edge(cx),
                                     view.cached(StyleRefinement::default().size_full()),
                                 ))
                                 .when(
@@ -968,7 +976,7 @@ impl Render for Workspace {
                         .shadow(crate::shared::floating::shadow(false))
                         .child(sidebar_surface(
                             Side::Files,
-                            crate::shared::panel_borders::edge(cx),
+                            panel_edge(cx),
                             v_flex()
                                 .size_full()
                                 .child(
@@ -1103,9 +1111,6 @@ impl Render for Workspace {
             })
             .when_some(self.surge, |root, (run, _, level)| {
                 root.child(crate::shared::surge::overlay(run, level))
-            })
-            .when_some(crate::features::hydration::playing(cx), |root, run| {
-                root.child(crate::features::hydration::overlay(run, cx))
             });
         // Siblings: keys typed in the floating PTY never dispatch into the
         // screens, panes or workspace shortcuts underneath it.
@@ -1194,7 +1199,6 @@ pub(super) mod tests {
             crate::shared::backdrop::init(cx);
             crate::features::browser::init(cx);
             crate::features::app_update::init(cx);
-            crate::features::hydration::init(cx);
         });
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -1462,7 +1466,6 @@ pub(super) mod tests {
             crate::shared::backdrop::init(cx);
             crate::features::browser::init(cx);
             crate::features::app_update::init(cx);
-            crate::features::hydration::init(cx);
             cx.bind_keys([KeyBinding::new("ctrl-alt-k", OpenWorkspaces, None)]);
         });
         let downs = Rc::new(Cell::new(0usize));
@@ -1503,8 +1506,7 @@ pub(super) mod tests {
     /// control without the workspace chip's occlude + mouse-down stop, so
     /// pressing it reached TitleBar's drag handler: Windows answered
     /// HTCAPTION (the click was lost) and holding it moved the window. The
-    /// press must stay on the button, and the click must open the switcher
-    /// on Workspaces, as Ctrl+Alt+K and the sidebar + do.
+    /// press must stay on the button, and the click must start adding a workspace.
     #[gpui_kit::test]
     fn title_new_workspace_press_does_not_reach_the_title_bar_drag(cx: &mut TestAppContext) {
         let (workspace, downs, mut cx) = probed_vertical_workspace(cx);
@@ -1525,9 +1527,21 @@ pub(super) mod tests {
         cx.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::none());
         cx.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
-        // A plain click opens the palette on Workspaces.
         cx.simulate_click(at, Modifiers::none());
         cx.run_until_parked();
+        #[cfg(windows)]
+        {
+            cx.simulate_path_prompt_response(|options| {
+                assert!(options.directories && !options.files && !options.multiple);
+                None
+            });
+            cx.run_until_parked();
+            workspace.read_with(&cx, |ws, _| {
+                assert!(ws.overlay.is_none());
+                assert_eq!(ws.spaces.len(), 1, "cancel leaves the workspace alone");
+            });
+        }
+        #[cfg(not(windows))]
         workspace.read_with(&cx, |ws, cx| {
             let Some((Overlay::Palette(view), _)) = &ws.overlay else {
                 panic!("the click opens the palette");
@@ -1537,10 +1551,9 @@ pub(super) mod tests {
         assert_eq!(downs.get(), 0);
     }
 
-    /// The other two ways to the same switcher keep working: the Ctrl+Alt+K
-    /// shortcut and the sidebar + next to WORKSPACES.
+    /// Searching stays separate from picking a new Windows folder.
     #[gpui_kit::test]
-    fn shortcut_and_sidebar_plus_still_open_the_workspaces_palette(cx: &mut TestAppContext) {
+    fn shortcut_searches_and_sidebar_plus_adds_a_workspace(cx: &mut TestAppContext) {
         let (workspace, _downs, mut cx) = probed_vertical_workspace(cx);
         let assert_workspaces = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
             workspace.read_with(cx, |ws, cx| {
@@ -1566,6 +1579,24 @@ pub(super) mod tests {
             .center();
         cx.simulate_click(at, Modifiers::none());
         cx.run_until_parked();
+        #[cfg(windows)]
+        {
+            let path = std::env::temp_dir().join(format!("bbc-picker-{}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+            cx.run_until_parked();
+            workspace.read_with(&cx, |ws, _| {
+                assert_eq!(ws.spaces.len(), 2);
+                assert_eq!(ws.spaces[0].root, std::env::temp_dir());
+                assert_eq!(
+                    ws.root(),
+                    crate::features::workspaces::root_key(path.clone())
+                );
+                assert!(ws.overlay.is_none());
+            });
+            std::fs::remove_dir(path).unwrap();
+        }
+        #[cfg(not(windows))]
         assert_workspaces(&workspace, &mut cx);
     }
 }

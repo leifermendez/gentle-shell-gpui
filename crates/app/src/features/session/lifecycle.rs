@@ -370,6 +370,7 @@ impl SessionView {
         // known version.
         self.backend.version = None;
         self.backend.startup = crate::features::diagnostics::StartupClock::start();
+        self.remote_shown = None;
         self.models.loaded = false;
         // This tab now has a backend of its own to ask: the previous one's
         // Desktop answers and event numbering are gone.
@@ -472,6 +473,9 @@ impl SessionView {
                 });
                 return;
             }
+            // Only a directly spawned backend needs its launcher resolved
+            // here. The local server resolves its own, and may already have
+            // the agent running even if the launcher is no longer on PATH.
             let built = cx
                 .background_executor()
                 .spawn(async move {
@@ -481,21 +485,23 @@ impl SessionView {
                         .map(|file| (crate::features::canvas::AGENT_ENV.to_string(), file))
                         .into_iter()
                         .collect();
-                    let spec = crate::features::backend::launch_spec(&runs_on, &cwd, &env, &files)?;
-                    let resolved = std::time::Instant::now();
+                    let target = if here {
+                        LaunchTarget::Server(served_launch(&env, &files))
+                    } else {
+                        LaunchTarget::Direct(crate::features::backend::launch_spec(
+                            &runs_on, &cwd, &env, &files,
+                        )?)
+                    };
                     // A conversation listed from this computer's view of the
                     // backend's home reads there as the backend's path.
                     let resume = resume.map(|path| {
                         let path = path.to_string_lossy();
                         runs_on.path(&path).unwrap_or_else(|| path.into_owned())
                     });
-                    // What this machine's server adds to its own launch for
-                    // the tab.
-                    let launch = here.then(|| served_launch(&env, &files));
-                    anyhow::Ok((spec, runs_on, resume, resolved, launch))
+                    anyhow::Ok((target, runs_on, resume, cwd, Instant::now()))
                 })
                 .await;
-            let (mut spec, runs_on, resume, resolved, launch) = match built {
+            let (target, runs_on, resume, cwd, resolved) = match built {
                 Ok(built) => built,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
@@ -505,14 +511,14 @@ impl SessionView {
                     return;
                 }
             };
-            let started = match launch {
-                Some(launch) => {
+            let started = match &target {
+                LaunchTarget::Server(launch) => {
                     let asked = this.update(cx, |_, cx| {
                         crate::features::remote::start_here(
                             served.as_deref(),
                             attach,
                             &folder,
-                            &launch,
+                            launch,
                             resume.as_deref(),
                             cx,
                         )
@@ -557,12 +563,12 @@ impl SessionView {
                             .map_err(anyhow::Error::msg),
                     }
                 }
-                None => {
+                LaunchTarget::Direct(spec) => {
+                    let mut spec = spec.clone();
                     if let Some(path) = &resume {
                         spec.args.push("--session".into());
                         spec.args.push(path.clone());
                     }
-                    let spec = spec.clone();
                     cx.background_executor()
                         .spawn(async move { PiProcess::spawn(&spec) })
                         .await
@@ -584,8 +590,16 @@ impl SessionView {
             // before (`--version` is a cold Node start).
             let probe = {
                 let runs_on = runs_on.clone();
-                cx.background_executor()
-                    .spawn(async move { crate::features::backend::shell_version(&runs_on, &spec) })
+                cx.background_executor().spawn(async move {
+                    match target {
+                        LaunchTarget::Server(_) => {
+                            crate::features::backend::installed_shell_version(&runs_on, &cwd)
+                        }
+                        LaunchTarget::Direct(spec) => {
+                            crate::features::backend::shell_version(&runs_on, &spec)
+                        }
+                    }
+                })
             };
             let ok = this.update(cx, |this, cx| {
                 this.backend.status = BackendStatus::Ready(link);
@@ -596,7 +610,11 @@ impl SessionView {
                 if let Some(path) = launched {
                     this.session_file = Some(path);
                 }
-                this.refresh_state(cx);
+                // The server always leads with a snapshot of get_state and
+                // get_messages. Only direct children need explicit reads.
+                if !here {
+                    this.refresh_state(cx);
+                }
                 // Kept until the switch lands, so the window saves this
                 // path rather than the blank session it replaces.
                 if let Some(path) = this.backend.pending_session.clone() {
@@ -832,35 +850,55 @@ async fn this_machine_up(
     cx: &mut AsyncWindowContext,
 ) -> Result<(), String> {
     use crate::features::remote::MachineState;
-    let deadline = std::time::Instant::now() + THIS_MACHINE_WAIT;
-    loop {
-        let state = this
-            .update(cx, |_, cx| crate::features::remote::this_machine(cx))
-            .ok()
-            .flatten();
-        let why = match state {
-            Some(MachineState::Connected) => return Ok(()),
-            Some(MachineState::Connecting) if std::time::Instant::now() < deadline => {
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
-                continue;
-            }
-            Some(MachineState::Connecting) => ServerTrouble::NoAnswer {
-                secs: THIS_MACHINE_WAIT.as_secs(),
-            },
-            Some(MachineState::Unreachable(why) | MachineState::Refused(why)) => {
-                return Err(local_agent_error(ServerTrouble::Down(&why)));
-            }
-            None => ServerTrouble::Down("this machine's server isn't connected"),
-        };
-        return Err(local_agent_error(why));
-    }
+    use crate::features::remote::{Remote, this_machine};
+    // Subscribe in the same UI update as the first read. The server isn't
+    // usable until its list arrives, which may follow the connection itself.
+    let (state, waiting) = this
+        .update(cx, |_, cx| {
+            let state = this_machine(cx);
+            let waiting = matches!(state, Some(MachineState::Connecting)).then(|| {
+                let (tx, rx) = async_channel::bounded(1);
+                let observer = cx.observe_global::<Remote>(move |_, cx| {
+                    let state = this_machine(cx);
+                    if !matches!(state, Some(MachineState::Connecting)) {
+                        let _ = tx.try_send(state);
+                    }
+                });
+                (observer, rx)
+            });
+            (state, waiting)
+        })
+        .unwrap_or_default();
+    let state = if let Some((_observer, rx)) = waiting {
+        smol::future::or(async { rx.recv().await.unwrap_or_default() }, async {
+            cx.background_executor().timer(THIS_MACHINE_WAIT).await;
+            Some(MachineState::Connecting)
+        })
+        .await
+    } else {
+        state
+    };
+    let why = match state {
+        Some(MachineState::Connected) => return Ok(()),
+        Some(MachineState::Connecting) => ServerTrouble::NoAnswer {
+            secs: THIS_MACHINE_WAIT.as_secs(),
+        },
+        Some(MachineState::Unreachable(why) | MachineState::Refused(why)) => {
+            return Err(local_agent_error(ServerTrouble::Down(&why)));
+        }
+        None => ServerTrouble::Down("this machine's server isn't connected"),
+    };
+    Err(local_agent_error(why))
 }
 
 /// How long a tab waits for this machine's server before it says the
 /// server didn't answer.
 const THIS_MACHINE_WAIT: Duration = Duration::from_secs(15);
+
+enum LaunchTarget {
+    Server(pi_rpc::remote::relay::Launch),
+    Direct(pi_rpc::LaunchSpec),
+}
 
 /// What this machine's server adds to its own launch for a local tab: the
 /// tab's variables (`env`, and its canvas in `files`), the app's instance
@@ -876,7 +914,17 @@ fn served_launch(
     if let Some(record) = crate::platform::instance::record_path() {
         variables.push((crate::platform::instance::AGENT_ENV.into(), text(&record)));
     }
-    let options = pi_rpc::LaunchOptions::current();
+    let mut options = pi_rpc::LaunchOptions::current();
+    // This extension registers nothing without the paired canvas. Skip
+    // importing its TypeScript and dependencies in ordinary agent tabs.
+    if !files
+        .iter()
+        .any(|(key, _)| key == crate::features::canvas::AGENT_ENV)
+    {
+        options
+            .extensions
+            .retain(|path| !path.ends_with(crate::features::canvas::EXTENSION_FILE));
+    }
     pi_rpc::remote::relay::Launch {
         env: variables,
         system_prompt: options.system_prompt.as_deref().map(text),
@@ -1611,6 +1659,33 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A newly connected server still owes its session list. A refusal
+    /// while waiting reaches the tab without advancing the test clock.
+    #[gpui::test]
+    fn a_waiting_tab_wakes_on_a_server_change(cx: &mut gpui::TestAppContext) {
+        use crate::features::remote::{MachineState, set_this_machine};
+        let (view, cx) = super::super::view_tests::tab(cx);
+        cx.update(|_, cx| {
+            crate::features::remote::load(None, None, false, cx);
+            set_this_machine(MachineState::Connecting, cx);
+        });
+        let (tx, rx) = async_channel::bounded(1);
+        view.update_in(cx, |_, window, cx| {
+            cx.spawn_in(window, async move |this, cx| {
+                let result = super::this_machine_up(&this, cx).await;
+                tx.try_send(result).unwrap();
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| set_this_machine(MachineState::Connected, cx));
+        cx.run_until_parked();
+        assert!(rx.is_empty(), "session list not received yet");
+        cx.update(|_, cx| set_this_machine(MachineState::Refused("offline".into()), cx));
+        cx.run_until_parked();
+        assert!(rx.try_recv().unwrap().unwrap_err().contains("offline"));
+    }
+
     /// A local tab's agent runs only in this machine's server: with the
     /// server down, the tab fails saying why and starts no agent in the
     /// app. Its Try again asks the server again.
@@ -1673,7 +1748,7 @@ mod tests {
         use pi_rpc::remote::relay::{Activity, SessionInfo};
         use std::io::BufRead as _;
 
-        // The tab resolves a launcher before it asks the server.
+        // Isolate the launcher's background version check.
         if crate::features::workspace::isolated_with_shell(
             "features::session::lifecycle::tests::restart_follows_again_a_session_this_machine_s_server_still_runs",
             false,
@@ -1752,7 +1827,7 @@ mod tests {
         use pi_rpc::remote::relay::SessionInfo;
         use std::io::BufRead as _;
 
-        // The tab resolves a launcher before it asks the server.
+        // Isolate the launcher's background version check.
         if crate::features::workspace::isolated_with_shell(
             "features::session::lifecycle::tests::a_reopened_tab_follows_again_the_closed_session_its_server_keeps",
             false,

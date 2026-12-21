@@ -53,7 +53,6 @@ flowchart TD
 | `questionnaire`: which question of a pending `ask_user_question` a Select dialog is (its `"<header>: <question>"` title among the feed's questions; none for a single question, no match or an ambiguous one) | `session/view/dialogs.rs`: the dialog's "Question 2 of 3" label and step row. |
 | `usage`: subscription window models and parsers (Codex, NaN), grouping, account claim; session records, statistics aggregation, ISO dates and civil days | `usage/`: reading `auth.json`, resolving keys (`$VAR`, `!command`), HTTP requests, walking and caching session files, clock and local time offset. |
 | `profiles`: routing model, `profiles.json` format, pins, agent frontmatter, notes, the Claude account names and profile bindings of `claude-profile-accounts.json` (never its tokens) | `profiles/`: homes and agent discovery, atomic writes, saved and materialized routing, Pi settings, pin and worktree files, Make default. |
-| `hydration`: the water reminder's settings (`hydration` in the app's `settings.json`) and when the next one is due | `hydration/`: the clock from launch, the timer, saving the setting, the drops animation. |
 | `remote_host`: Remote access's setting (`remoteHost` in the app's `settings.json`: on or off, the listen address and port, the address others reach the machine by), its defaults and what a typed address or port may be; `remote_machines`: the machines this computer reaches (`machines.json`'s format, pairing a host again, a name) | `remote/`: sending the setting to this machine's server (which listens with `pi_rpc::remote::Host`, `crates/server/src/pairing.rs`), asking it for pairing codes and devices and showing its answers, the title bar's Host chip (`workspace/render.rs`); `remote/machines.rs`: pairing with a machine, reading and saving `machines.json`, keeping each machine connected; `settings/remote.rs`: the Remote access page; `shared/qr.rs`: drawing the pairing QR. |
 | `diagnostics`: a recording's lines (header, sample per tab and process tree, each tab's backend startup steps and the login `PATH` read), grouping a process table into the trees under the app, rates, file names and retention, the report that ranks a recording, and a crash log entry | `diagnostics/`: the sampler (`sysinfo`, the tabs, writing the file), each tab's `StartupClock`, `--diagnostics-report`, the panic hook that writes `crash.log` (`crash.rs`); `shared/diagnostics.rs`: the frame, render and poll counters every view calls, and the launch the startup steps count from. |
 | `markdown`: where the Mermaid blocks are in a document; a sent message as the Markdown its bubble renders (`sent_message`: HTML fragments literal, line breaks kept; `trim_folded`) | `files/mermaid.rs`: drawing them with merman's CLI (installed on demand by `setup`), measured with the system sans font, light or dark theme, and swapping them for images in the file preview and the conversation (`session/view.rs`: `shown_markdown`, `markdown_view`), with the install banner where they can't be drawn yet; `session/view.rs`: the bubble (`BubbleText`, `user_bubble`), its images only from `data:` URLs and local files (`files::offline_image`). |
@@ -89,11 +88,11 @@ crates/
 │       ├── cli.rs               # arguments (`[FOLDER] [--cwd] [-p TEXT]`) and initial folder
 │       ├── features/            # one folder per feature; its entry point is mod.rs
 │       │   ├── session/  workspace/  workspaces/  sessions/  palette/  profiles/  settings/  usage/  setup/
-│       │   ├── browser/  devices/  music/  files/  terminal/  git/  history/  providers/  memory/  onboarding/  notices/  alerts/  hydration/  docs/  remote/
+│       │   ├── browser/  devices/  music/  files/  terminal/  git/  history/  providers/  memory/  onboarding/  notices/  alerts/  docs/  remote/
 │       │   └── app_update/  updates/  welcome/  genui/  diagnostics/  canvas/  tower/  review/  agents_dock/  acp/
 │       ├── platform/            # OS integration: single instance, agent command shims, Dock and window icons, installed editors, power state, whether a terminal's shell is idle, the system's trash
 │       └── shared/              # pieces used by several features, with no logic of their own:
-│                                # ui, overlay (live indicators' layer), floating, themes, backdrop (theme scenes), assets, banner, surge, pane, gentle_state, qr
+│                                # ui, overlay (live indicators' layer), floating, themes, backdrop (Agent UI motion and rasterization), assets, banner, surge, pane, gentle_state, qr
 ├── core/                        # shared pure logic (gentle-core)
 ├── pi-rpc/
 └── server/                      # gentle-shell-server: host (sessions, clients, relay), bridge (stdio), service (start, stop, systemd)
@@ -217,7 +216,7 @@ settings/
 ├── background.rs   # background subagents policy and gentle-ai section
 ├── upgrade.rs      # gentle-shell upgrade, its result and the card
 ├── packages.rs     # install and remove packages
-└── notifications.rs, theme.rs, app.rs, models.rs, devices.rs, maestro.rs, music.rs, hydration.rs, agent_ui.rs, remote.rs  # one section each
+└── notifications.rs, theme.rs, app.rs, models.rs, devices.rs, maestro.rs, music.rs, agent_ui.rs, remote.rs  # one section each
 
 palette/mod.rs       # PaletteView, actions, events, categories
 palette/

@@ -1,3 +1,5 @@
+//! Resolve the agent launcher and environment so background commands work outside a login shell.
+
 use anyhow::{Result, anyhow};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -990,25 +992,88 @@ fn spawn_retrying_busy(
     }
 }
 
+/// Why [`output_within_stdin`] did not deliver a result.
+#[derive(Debug)]
+pub enum LaunchError {
+    /// The process could not be spawned (binary not found, permissions, etc.).
+    Spawn,
+    /// Stdin could not be piped, or delivering the payload failed.
+    Pipe,
+    /// The deadline elapsed; the child was killed.
+    Timeout,
+}
+
 /// Run `command` with its stdout piped and return whether it succeeded and
-/// what it printed; `None` when it can't start or outlives `timeout` (it is
-/// killed then). Stdout is read on a thread of its own, so neither a full
-/// pipe nor a background process that inherited it (an ssh-agent started by
-/// a shell's rc file) can keep the caller waiting past the deadline.
+/// what it printed; `None` on spawn failure or timeout (child killed).
+/// Stdout is read on a thread of its own so neither a full pipe nor a
+/// background process that inherited it can keep the caller waiting past the
+/// deadline.
 pub fn output_within(
     command: &mut std::process::Command,
     timeout: std::time::Duration,
 ) -> Option<(bool, String)> {
-    use std::io::Read as _;
-    use std::sync::mpsc::{self, RecvTimeoutError};
-    use std::time::Instant;
+    let deadline = std::time::Instant::now() + timeout;
+    run_piped(command, None, deadline).ok()
+}
 
-    let deadline = Instant::now() + timeout;
-    let mut child = spawn_retrying_busy(command.stdout(std::process::Stdio::piped()), deadline)?;
+/// Like [`output_within`] but writes `stdin_payload` to the child's stdin on
+/// a detached background thread and closes it when done.
+///
+/// Pass large or special-character payloads this way instead of as command-
+/// line arguments.  On Windows, `.cmd` launchers mangle quotes, `%` and
+/// newlines, and cmd.exe caps the command line at 8 191 characters.
+///
+/// The writer is detached so a stall cannot hold the caller past `timeout`.
+/// Returns `Err(LaunchError::Spawn)` when the process cannot be started,
+/// `Err(LaunchError::Pipe)` when stdin cannot be piped or delivery fails,
+/// `Err(LaunchError::Timeout)` when the deadline is reached (child killed),
+/// or `Ok((exit_ok, output))` on completion.
+pub fn output_within_stdin(
+    command: &mut std::process::Command,
+    stdin_payload: Vec<u8>,
+    timeout: std::time::Duration,
+) -> Result<(bool, String), LaunchError> {
+    let deadline = std::time::Instant::now() + timeout;
+    run_piped(command, Some(stdin_payload), deadline)
+}
+
+/// Shared implementation: spawn `command`, optionally write `stdin_payload`
+/// on a detached thread, drain stdout, and drive `child` to `deadline`.
+fn run_piped(
+    command: &mut std::process::Command,
+    stdin_payload: Option<Vec<u8>>,
+    deadline: std::time::Instant,
+) -> Result<(bool, String), LaunchError> {
+    use std::io::{Read as _, Write as _};
+    use std::sync::mpsc;
+
+    if stdin_payload.is_some() {
+        command.stdin(std::process::Stdio::piped());
+    }
+    command.stdout(std::process::Stdio::piped());
+
+    let mut child = spawn_retrying_busy(command, deadline).ok_or(LaunchError::Spawn)?;
     // A run killed at its deadline may leave processes it started; they end
     // with the app at the latest (Windows; elsewhere a no-op).
     crate::job::contain(&child);
-    let mut stdout = child.stdout.take()?;
+
+    let write_rx = if let Some(payload) = stdin_payload {
+        let Some(mut stdin) = child.stdin.take() else {
+            return Err(LaunchError::Pipe);
+        };
+        let (tx, rx) = mpsc::sync_channel::<bool>(1);
+        // Detached writer; drop closes the write end (child reads EOF).
+        std::thread::spawn(move || {
+            let _ = tx.send(stdin.write_all(&payload).is_ok());
+        });
+        Some(rx)
+    } else {
+        None
+    };
+
+    let Some(mut stdout) = child.stdout.take() else {
+        return Err(LaunchError::Pipe);
+    };
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
@@ -1018,8 +1083,34 @@ pub fn output_within(
             }
         }
     });
+
+    match read_timed(child, rx, deadline) {
+        None => Err(LaunchError::Timeout),
+        Some((ok, output)) => {
+            if ok
+                && let Some(wr) = write_rx
+                && wr.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                    != Ok(true)
+            {
+                return Err(LaunchError::Pipe);
+            }
+            Ok((ok, output))
+        }
+    }
+}
+
+/// Drive `child` to completion within `deadline`, draining its piped stdout
+/// through `rx`.  Returns `None` on timeout (child is killed and waited).
+/// Used by both [`output_within`] and [`output_within_stdin`].
+fn read_timed(
+    mut child: std::process::Child,
+    rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    deadline: std::time::Instant,
+) -> Option<(bool, String)> {
+    use std::sync::mpsc::RecvTimeoutError;
+
     let mut out = Vec::new();
-    let mut exited: Option<(std::process::ExitStatus, Instant)> = None;
+    let mut exited: Option<(std::process::ExitStatus, std::time::Instant)> = None;
     loop {
         match rx.recv_timeout(std::time::Duration::from_millis(20)) {
             Ok(chunk) => out.extend_from_slice(&chunk),
@@ -1030,11 +1121,11 @@ pub fn output_within(
         if exited.is_none()
             && let Ok(Some(status)) = child.try_wait()
         {
-            exited = Some((status, Instant::now()));
+            exited = Some((status, std::time::Instant::now()));
         }
         match exited {
             Some((_, at)) if at.elapsed() >= DRAIN_GRACE => break,
-            None if Instant::now() >= deadline => {
+            None if std::time::Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -2437,5 +2528,97 @@ mod managed_tests {
         );
         assert_eq!(reg_value("    Path    REG_DWORD    0x1\r\n", "Path"), None);
         assert_eq!(expand_vars("50% off", lookup), "50% off");
+    }
+}
+
+/// Regression tests for [`output_within_stdin`]: verify that a long JSON
+/// prompt arrives intact via stdin and is never passed through argv.
+///
+/// Named with `output_within` so `cargo test -p pi-rpc output_within` finds
+/// them.
+#[cfg(test)]
+mod output_within_stdin_tests {
+    use super::*;
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    /// A UTF-8 payload well over 8 191 bytes that includes non-ASCII
+    /// characters to cover multi-byte sequences through the pipeline.
+    fn long_payload() -> Vec<u8> {
+        // Each Japanese mora is 3 UTF-8 bytes; 3 000 repetitions → 45 000 bytes.
+        format!("\"{}\"", "あいうえお".repeat(3000)).into_bytes()
+    }
+
+    /// On Unix: `/bin/cat` echoes stdin to stdout byte-for-byte.
+    #[cfg(unix)]
+    #[test]
+    fn output_within_stdin_delivers_long_payload_to_process() {
+        let payload = long_payload();
+        let expected = String::from_utf8(payload.clone()).unwrap();
+
+        let mut cmd = crate::command("/bin/cat");
+        cmd.stderr(Stdio::null());
+
+        let result = output_within_stdin(&mut cmd, payload, Duration::from_secs(10));
+        let (ran, output) = result.expect("cat must complete within timeout");
+        assert!(ran, "cat must exit successfully");
+        assert_eq!(output, expected, "stdin payload must arrive intact");
+    }
+
+    /// On Windows: a fake `.cmd` shim (the installed gentle-shell npm launcher
+    /// is also a `.cmd`) bytes-copies stdin to stdout via PowerShell's raw
+    /// `Stream.CopyTo` so no character-encoding conversion is applied.
+    #[cfg(windows)]
+    #[test]
+    fn output_within_stdin_delivers_long_payload_via_cmd_shim() {
+        let dir = std::env::temp_dir().join(format!("pi-rpc-stdin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cmd_path = dir.join("echo_stdin.cmd");
+
+        // The shim byte-copies stdin → stdout using raw Stream API so no
+        // .NET character encoding is applied; the bytes arrive unchanged.
+        std::fs::write(
+            &cmd_path,
+            "@echo off\r\n\
+             powershell -NoProfile -NonInteractive -Command \
+             \"$s=[Console]::OpenStandardInput();\
+             $o=[Console]::OpenStandardOutput();\
+             $s.CopyTo($o)\"\r\n",
+        )
+        .unwrap();
+
+        let payload = long_payload();
+        let expected = String::from_utf8(payload.clone()).unwrap();
+        assert!(
+            expected.len() > 8191,
+            "payload ({} bytes) must exceed the Windows argv limit",
+            expected.len()
+        );
+
+        let mut cmd = crate::command(&cmd_path);
+        cmd.stderr(Stdio::null());
+
+        let result = output_within_stdin(&mut cmd, payload, Duration::from_secs(30));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (ran, output) = result.expect("cmd shim must complete within timeout");
+        assert!(ran, "echo shim must exit with success");
+        // Trim any CRLF that PowerShell may append after the stream copy.
+        assert_eq!(
+            output.trim_end_matches(['\r', '\n']),
+            expected.trim_end_matches(['\r', '\n']),
+            "stdin payload must be echoed back intact through the .cmd shim"
+        );
+    }
+
+    /// Spawning a nonexistent binary must return `Err(LaunchError::Spawn)`.
+    #[test]
+    fn output_within_stdin_spawn_failure_returns_launch_error() {
+        let mut cmd = crate::command("__no_such_binary_pi_rpc_test__");
+        let result = output_within_stdin(&mut cmd, b"hello".to_vec(), Duration::from_secs(1));
+        assert!(
+            matches!(result, Err(LaunchError::Spawn)),
+            "spawning a nonexistent binary must return Err(LaunchError::Spawn), got {result:?}"
+        );
     }
 }

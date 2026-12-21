@@ -65,6 +65,9 @@ const TITLE_CHARS: usize = 48;
 /// Requests a tab makes of its window.
 pub enum SessionEvent {
     OpenProviders,
+    /// Workspace tools invoked from this pane's activity header.
+    ToggleTerminal,
+    FocusChanges,
     /// An extension's `notify`, for the window's notification center.
     /// Warnings and errors are also toasted by the tab itself.
     Notice {
@@ -225,12 +228,6 @@ pub struct SessionView {
     /// When the composer last took the keyboard: its pulse plays for
     /// `PULSE` from then (see `composer_shell`), a frame at a time.
     composer_pulse: Option<std::time::Instant>,
-    /// Pixel kisses floating up from the caret as you type: when each was
-    /// blown, where, and its number (for its own drift and size).
-    kisses: Vec<(std::time::Instant, Point<Pixels>, usize)>,
-    kisses_blown: usize,
-    /// The composer's text length last time, to tell typing from deleting.
-    composer_len: usize,
     /// The `@` file menu's files and highlight (see `view::path_menu`):
     /// references are inline text, so nothing here becomes a tile.
     path_menu: view::PathMenu,
@@ -272,9 +269,9 @@ pub struct SessionView {
     /// The background job output on screen and its poll.
     job_output: agents::JobOutputView,
     todo: state::TodoIsland,
-    /// Bit, the summary mascot over the conversation: what its extension
-    /// last published and where it was dragged, for as long as the tab runs.
-    bit: Entity<crate::features::bit::BitMascot>,
+    /// Local presentation only: switching views must not change the transcript.
+    diagram_open: bool,
+    diagram_end: Option<usize>,
     git: state::GitStatus,
     models: state::Models,
     usage: state::Usage,
@@ -313,7 +310,7 @@ pub struct SessionView {
     live_layer: Entity<crate::shared::overlay::LiveLayer>,
     /// What the window was last told about: see [`SessionEvent::ChromeChanged`].
     chrome: Option<Chrome>,
-    /// The pane's own width, measured each frame; narrow layouts adapt to it.
+    /// The chat's own width, measured each frame; narrow layouts adapt to it.
     pane_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// Files are being dragged over this tab: it wears its drop veil. Written
     /// in two places: [`SessionView::follow_file_drag`], from every drag move
@@ -367,6 +364,9 @@ pub fn skill_source_text(source: &SkillSource, cx: &App) -> String {
         format!("{place} · {}", language::text(cx, key))
     };
     match source {
+        SkillSource::BbcCommand | SkillSource::BbcSkill => {
+            language::text(cx, "session.skill_source.bbc")
+        }
         SkillSource::Package { spec, scope } => scoped(spec, scope),
         SkillSource::Folder { dir, scope } => scoped(dir, scope),
         SkillSource::Launch { from } => format!(
@@ -420,7 +420,6 @@ impl SessionView {
                     InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                     InputEvent::Change => {
                         this.sync_tokens(window, cx);
-                        this.blow_kiss(cx);
                         cx.notify();
                     }
                     InputEvent::Focus | InputEvent::Blur => {
@@ -508,14 +507,14 @@ impl SessionView {
             // A language chosen later: the composer and the two pickers keep
             // the prompt they were made with until they are given the new one.
             cx.observe_global_in::<language::InterfaceLanguage>(window, |this, window, cx| {
+                // Factory projections contain localized field labels.
+                this.transcript.touch_all();
                 this.refresh_placeholders(window, cx)
             }),
         ];
         let live_slots = crate::shared::overlay::LiveSlots::default();
         let live_layer = cx.new(|_| crate::shared::overlay::LiveLayer::new(live_slots.clone()));
         let paths = std::sync::Arc::new(view::PathLookup::new(cwd.clone()));
-        let session = cx.entity().downgrade();
-        let bit = cx.new(|_| crate::features::bit::BitMascot::new(session));
         let mut this = Self {
             cwd,
             backend: state::Backend::new(prompt),
@@ -545,9 +544,6 @@ impl SessionView {
             composer,
             composer_focused: false,
             composer_pulse: None,
-            kisses: Vec::new(),
-            kisses_blown: 0,
-            composer_len: 0,
             path_menu: view::PathMenu::default(),
             attachments: Vec::new(),
             files: Vec::new(),
@@ -566,7 +562,8 @@ impl SessionView {
             _agents_ticker: Task::ready(()),
             job_output: agents::JobOutputView::default(),
             todo: state::TodoIsland::default(),
-            bit,
+            diagram_open: false,
+            diagram_end: None,
             git: state::GitStatus::default(),
             models: state::Models::default(),
             usage: state::Usage::default(),
@@ -777,8 +774,17 @@ impl SessionView {
         if let Some(at) = &self.remote {
             return format!("{} · {}", at.title, at.machine_name);
         }
-        self.named_title()
-            .unwrap_or_else(|| ui::split_path(&self.cwd).1)
+        self.named_title().map_or_else(
+            || ui::split_path(&self.cwd).1,
+            |title| {
+                let caption = gentle_core::text::session_caption(&title);
+                if caption.len() == title.len() {
+                    title
+                } else {
+                    caption.to_owned()
+                }
+            },
+        )
     }
 
     /// What the conversation is about, when something says so: the session's
@@ -922,22 +928,13 @@ impl SessionView {
     /// runs, then the session's Pi and extension commands. Unsupported user
     /// commands remain visible as SOON; internal channels are excluded.
     pub fn commands(&self) -> Vec<gentle_core::commands::SlashCommand> {
-        let mut rows = gentle_core::commands::menu(
+        gentle_core::commands::menu(
             builtins::BUILTINS,
             &self.desktop.sections().pi_commands(),
             &self.desktop.sections().extension_commands(),
             &self.commands,
-        );
-        // Every skill row says where it comes from, or that Pi did not say.
-        for row in rows.iter_mut().filter(|row| row.name.starts_with("skill:")) {
-            row.source = Some(
-                self.skill_sources
-                    .get(&row.name)
-                    .cloned()
-                    .unwrap_or(SkillSource::Unknown),
-            );
-        }
-        rows
+            &self.skill_sources,
+        )
     }
 
     /// The same availability policy used by the menus and direct submission.
@@ -1006,20 +1003,6 @@ impl SessionView {
     /// tell a notice from an earlier one in the same pane.
     pub fn conversation(&self) -> u64 {
         self.conversation
-    }
-
-    /// What the theme's scene reads of this conversation (`g.app`).
-    pub fn scene_app(&self) -> crate::shared::backdrop::AppState {
-        crate::shared::backdrop::AppState {
-            context: self
-                .usage
-                .context_percent
-                .map(|percent| (percent / 100.).clamp(0., 1.)),
-            tokens: self.usage.context_tokens,
-            window: self.usage.context_window,
-            compacting: self.usage.compacting,
-            compactions: self.usage.compactions,
-        }
     }
 
     /// Current model, then the reported default, then by provider, keeping catalog order.

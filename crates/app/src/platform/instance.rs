@@ -151,7 +151,35 @@ fn read_record(path: &Path) -> Result<Record, String> {
 
 /// The running app's address and token, if one is recorded.
 fn record(path: &Path) -> Option<Record> {
-    read_record(path).ok()
+    let record = read_record(path).ok()?;
+    // Windows can spend the entire 400 ms connect timeout on a closed
+    // loopback port. A normal exit leaves this record behind. Skip only a
+    // confirmed dead owner; access denied and PID reuse still try the IPC.
+    #[cfg(windows)]
+    if owner_exited(record.pid) {
+        return None;
+    }
+    Some(record)
+}
+
+#[cfg(windows)]
+fn owner_exited(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: query-only handle, closed exactly once after reading its exit code.
+    unsafe {
+        let process = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(process) => process,
+            Err(error) => return error.code() == ERROR_INVALID_PARAMETER.to_hresult(),
+        };
+        let mut exit = 0;
+        let read = GetExitCodeProcess(process, &mut exit);
+        let _ = CloseHandle(process);
+        read.is_ok() && exit != STILL_ACTIVE.0 as u32
+    }
 }
 
 fn forward(path: &Path, request: &OpenRequest) -> bool {
@@ -449,6 +477,25 @@ mod tests {
             Some(Ok(Output::Workspaces(Vec::new())))
         );
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_previous_owners_port_is_not_contacted_after_exit() {
+        let dir = crate::TestDir::new();
+        let path = dir.0.join("instance.json");
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "exit 0"])
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        // A different listener has since acquired the port.
+        let rx = listen(&path).unwrap();
+        let mut record = super::read_record(&path).unwrap();
+        record.pid = child.id();
+        std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(!forward(&path, &OpenRequest::default()));
+        assert!(rx.is_empty());
     }
 
     #[test]

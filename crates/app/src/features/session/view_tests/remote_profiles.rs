@@ -329,6 +329,99 @@ fn profiles(session: &Entity<SessionView>, cx: &mut VisualTestContext) -> Entity
     view
 }
 
+/// The same relay serves local tabs. Its initial snapshot confirms both
+/// the model and the preloaded conversation without requesting them again.
+#[gpui::test]
+fn a_local_snapshot_finishes_startup_without_replaying_the_history(cx: &mut TestAppContext) {
+    use super::super::state::{Preload, Provisional};
+    let (view, cx) = super::tab(cx);
+    let file = std::env::temp_dir().join("served.jsonl");
+    let messages = vec![json!({"role":"user", "content":"already here"})];
+    view.update(cx, |view, cx| {
+        view.backend.startup = crate::features::diagnostics::StartupClock::start();
+        view.models.provisional = Provisional::Reading;
+        view.backend.preload = Preload::Reading;
+        view.show_preloaded(messages.clone(), cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, _| {
+        view.expanded_code.insert((0, 0, 0));
+    });
+    let mut played = Played::attach(&view, cx);
+    let host = |request: &Value| {
+        if request["type"] == "attach" {
+            return vec![relay::snapshot(
+                "7",
+                json!(messages),
+                json!({"model": glm(), "sessionFile": file, "thinkingLevel": "high"}),
+                vec![],
+            )];
+        }
+        studio(request)
+    };
+    played.play(&view, cx, &host, connected(&view));
+    view.read_with(cx, |view, _| {
+        assert!(view.backend_settled());
+        assert_eq!(view.session_file.as_ref(), Some(&file));
+        assert_eq!(view.models.provisional, Provisional::Off);
+        assert_eq!(view.models.thinking, "high");
+        assert_eq!(view.backend.preload, Preload::Off);
+        assert!(view.expanded_code.contains(&(0, 0, 0)));
+        let timing = view.resources().startup.unwrap();
+        assert!(timing.state_ms.is_some() && timing.messages_ms.is_some());
+    });
+    assert_eq!(super::user_texts(&view, cx), ["already here"]);
+    let commands: Vec<_> = played
+        .sent
+        .iter()
+        .filter_map(|request| request["command"]["type"].as_str())
+        .collect();
+    assert!(!commands.contains(&"get_state") && !commands.contains(&"get_messages"));
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|&&cmd| cmd == "get_available_models")
+            .count(),
+        1
+    );
+}
+
+#[gpui::test]
+fn an_incomplete_local_snapshot_falls_back_to_direct_reads(cx: &mut TestAppContext) {
+    let (view, cx) = super::tab(cx);
+    let mut played = Played::attach(&view, cx);
+    let host = |request: &Value| {
+        if request["type"] == "attach" {
+            return vec![relay::snapshot("7", Value::Null, Value::Null, vec![])];
+        }
+        studio(request)
+    };
+    played.play(&view, cx, &host, |played, cx| {
+        view.read_with(cx, |view, _| {
+            view.models.current.is_some() && view.backend_settled()
+        }) && played
+            .sent
+            .iter()
+            .any(|request| request["command"]["type"] == "get_messages")
+    });
+}
+
+#[gpui::test]
+fn a_remote_snapshot_never_adopts_the_hosts_file(cx: &mut TestAppContext) {
+    let (view, cx) = remote_tab(cx);
+    view.update(cx, |view, cx| {
+        view.apply_snapshot(
+            &json!({
+                "messages": [],
+                "state": {"model": glm(), "sessionFile": "/other-machine/session.jsonl"}
+            }),
+            cx,
+        );
+        assert!(view.models.current.is_some());
+        assert!(view.session_file.is_none());
+    });
+}
+
 /// The probe goes over the relay and answers: the tab knows its machine's
 /// Gentle Shell serves its config and applies profiles, offers that
 /// machine's models, and Profiles reads its stores there.

@@ -487,7 +487,7 @@ done"#;
         let agent = gentle_core::acp::agents::cursor();
         let spec = AcpSpec::serve(&agent, "/opt/cursor-agent".into(), "/work".into());
         assert_eq!(spec.program, PathBuf::from("/opt/cursor-agent"));
-        assert_eq!(spec.args, ["acp"]);
+        assert_eq!(spec.args, ["--trust", "acp"]);
         assert_eq!(spec.cwd, PathBuf::from("/work"));
         assert_eq!(
             spec.env,

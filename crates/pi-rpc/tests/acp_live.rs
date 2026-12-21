@@ -26,7 +26,7 @@ fn cursor_agent_opens_a_session_with_mode_and_model_pickers() {
     std::fs::create_dir_all(&folder).unwrap();
     let (agent, _incoming) = AcpProcess::spawn(&AcpSpec {
         program,
-        args: vec!["acp".into()],
+        args: vec!["--trust".into(), "acp".into()],
         cwd: folder.clone(),
         env: Vec::new(),
     })

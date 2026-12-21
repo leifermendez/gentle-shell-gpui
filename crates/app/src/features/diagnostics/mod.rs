@@ -248,13 +248,7 @@ fn snapshot(seconds: f64, cx: &mut App) -> (AppSample, Vec<(u64, TabResources)>)
     let app = AppSample {
         windows: cx.windows().len(),
         theme,
-        // A hidden backdrop runs no scene, whatever its motion choice.
-        motion: if crate::shared::backdrop::decorations(cx).shown() {
-            crate::shared::backdrop::motion_now(cx).label()
-        } else {
-            "Hidden"
-        }
-        .to_string(),
+        motion: crate::shared::backdrop::motion_now(cx).label().to_string(),
         frames,
         renders,
         ticks,

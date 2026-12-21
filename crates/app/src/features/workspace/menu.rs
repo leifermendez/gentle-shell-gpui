@@ -281,8 +281,7 @@ impl Workspace {
                 PopupMenuItem::new(language::text(cx, "workspace.menu.new_workspace"))
                     .icon(Icon::new(IconName::FolderPlus))
                     .on_click(move |_, window, cx| {
-                        let _ = new_space
-                            .update(cx, |this, cx| this.open_workspace_switcher(window, cx));
+                        let _ = new_space.update(cx, |this, cx| this.new_workspace(window, cx));
                     }),
             )
             .separator()

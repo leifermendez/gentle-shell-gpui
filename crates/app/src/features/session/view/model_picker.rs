@@ -5,7 +5,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Size, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -149,7 +149,7 @@ impl SessionView {
     ) -> impl IntoElement {
         let weak = cx.entity().downgrade();
         // While the backend starts, the agent home's default stands in for
-        // "No model", muted and turning, until `get_state` names the real one.
+        // "No model". The muted dot and tooltip don't need animation frames.
         let provisional = match self.backend.status {
             BackendStatus::Starting | BackendStatus::Ready(_) if self.models.current.is_none() => {
                 self.models.provisional.shown()
@@ -179,10 +179,7 @@ impl SessionView {
             } else {
                 language::text(cx, "session.picker.choose_model")
             })
-            .map(|button| match provisional {
-                Some(_) => button.child(ui::spinner(Size::XSmall, ui::muted())),
-                None => button.child(div().size(rems(7. / 16.)).rounded_full().bg(dot)),
-            })
+            .child(div().size(rems(7. / 16.)).rounded_full().bg(dot))
             .child(
                 div()
                     .min_w_0()
@@ -192,9 +189,19 @@ impl SessionView {
             )
             .dropdown_caret(true);
 
-        let models = self.filtered_models(cx);
+        // The controlled popover re-renders on open. Don't clone and sort
+        // the entire provider catalog for every closed composer frame.
+        let models = if self.live.model_picker {
+            self.filtered_models(cx)
+        } else {
+            Vec::new()
+        };
         let cursor = self.live.model_cursor.min(models.len().saturating_sub(1));
-        let current = self.models.current.clone();
+        let current = self
+            .models
+            .current
+            .as_ref()
+            .and_then(|current| models.iter().position(|model| model == current));
         let search = self.model_search.clone();
         let has_any = !self.models.available.is_empty();
         let loading = models_loading(self.models.loaded, &self.backend.status);
@@ -261,7 +268,7 @@ impl SessionView {
                                 .child(ui::section_label(provider.to_string())),
                         );
                     }
-                    let is_current = current.as_ref() == Some(model);
+                    let is_current = current == Some(i);
                     let pick = model.clone();
                     let weak = weak.clone();
                     list = list.child(

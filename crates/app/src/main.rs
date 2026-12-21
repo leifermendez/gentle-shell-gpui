@@ -1,3 +1,5 @@
+//! Route CLI and helper invocations before starting or contacting the single desktop instance.
+
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
@@ -115,6 +117,12 @@ fn main() {
             );
         }
     }
+    app::run(folder, prompt, url, requests);
+}
+
+/// Host setup runs alongside GPUI startup, in dependency order. In particular,
+/// the BBC Skills install selects the version used by `apply_toolchain_path`.
+fn prepare_host() {
     // `gentle-open` and `gentle-device` live in the toolchain folder the
     // agents get on PATH; create them before that PATH is computed.
     platform::shims::install();
@@ -125,14 +133,14 @@ fn main() {
     ));
     // The generative UI extension (`gentle_ui` tool) every agent loads, the
     // `browser` and `screen` tools, the canvas tools (active only in an
-    // agent opened beside a canvas) and Bit, the summary mascot.
+    // agent opened beside a canvas) and the offline BBC skill catalog.
     pi_rpc::set_extensions(
         features::genui::install()
             .into_iter()
             .chain(features::browser::install_extension())
             .chain(features::screen::install_extension())
             .chain(features::canvas::install_extension())
-            .chain(features::bit::install_extension())
+            .chain(setup::bbc_skills::install())
             .collect(),
     );
     // Toolchains onboarding installed into the app's own folders.
@@ -151,5 +159,4 @@ fn main() {
             eprintln!("Could not copy the agent engine's settings to its new folder: {error}")
         }
     }
-    app::run(folder, prompt, url, requests);
 }

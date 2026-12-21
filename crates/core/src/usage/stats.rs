@@ -173,7 +173,7 @@ pub struct StatsSummary {
 }
 
 pub fn aggregate_stats(
-    sessions: &[SessionRecord],
+    sessions: &[impl std::borrow::Borrow<SessionRecord>],
     range: StatsRange,
     now: i64,
     offset_secs: i64,
@@ -195,6 +195,7 @@ pub fn aggregate_stats(
         })
         .collect();
     for session in sessions {
+        let session = session.borrow();
         let project_key = if session.cwd.is_empty() {
             session.dir.as_str()
         } else {

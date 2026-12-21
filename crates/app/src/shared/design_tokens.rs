@@ -1,22 +1,12 @@
-//! `docs/design-tokens.svg`, built from the palette the app paints with: each
-//! Gentle Shell theme embedded in the catalog through `ui::Palette::new`,
-//! laid out by `gentle_core::design_board`. The test fails while the
-//! committed board differs from what the code resolves today.
+//! `docs/design-tokens.svg`, built from both BBC Shell palettes through
+//! `ui::Palette::new` and laid out by `gentle_core::design_board`. The test
+//! fails while the committed board differs from what the code resolves today.
 
-use gentle_core::design_board::{self, Board, GlassValues, Surfaces, Swatch, ThemeTokens, Tokens};
+use gentle_core::design_board::{self, Board, Swatch, ThemeTokens, Tokens};
 use gpui_kit::Hsla;
 
-use crate::shared::themes::{self, Glass, Source, Theme};
+use crate::shared::themes::{self, Theme};
 use crate::shared::ui::Palette;
-
-/// The glass the board is resolved at: the macOS and Windows defaults
-/// (`Glass::DEFAULT` there; Linux starts nearly solid), fixed so the board
-/// is the same whichever OS generates it.
-const GLASS: Glass = Glass {
-    transparency: 0.6,
-    blur: 0.,
-    opacity: 0.,
-};
 
 const REGENERATE: &str =
     "UPDATE_DESIGN_TOKENS=1 cargo test -p gentle-shell-gpui --bin gentle-shell-gpui design_tokens";
@@ -31,17 +21,10 @@ fn swatch(c: Hsla) -> Swatch {
 /// `theme`'s tokens, each read from the `Palette` field its `ui` function
 /// returns.
 fn theme_tokens(theme: &Theme) -> ThemeTokens {
-    let p = Palette::new(theme, GLASS);
+    let p = Palette::new(theme);
     ThemeTokens {
         name: theme.name.clone(),
         light: p.light,
-        surfaces: if theme.oled {
-            Surfaces::Oled
-        } else if theme.solid {
-            Surfaces::Solid
-        } else {
-            Surfaces::Glass
-        },
         backdrop: theme.bg,
         window: swatch(p.window_bg),
         tokens: Tokens {
@@ -74,22 +57,11 @@ fn theme_tokens(theme: &Theme) -> ThemeTokens {
     }
 }
 
-/// The board for the embedded Gentle Shell themes, in catalog order.
+/// The board for both BBC Shell themes, in catalog order.
 fn board_svg() -> String {
-    let themes = themes::load_catalog(Vec::new(), Vec::new())
-        .iter()
-        .filter(|t| t.source == Source::Gentle)
-        .map(theme_tokens)
-        .collect();
     design_board::svg(&Board {
-        glass: GlassValues {
-            transparency: GLASS.transparency,
-            blur: GLASS.blur,
-            opacity: GLASS.opacity,
-        },
-        glass_note: "the macOS and Windows defaults; Linux starts at 0.15".to_string(),
         regenerate: REGENERATE.to_string(),
-        themes,
+        themes: themes::load_catalog().iter().map(theme_tokens).collect(),
     })
 }
 
@@ -111,13 +83,5 @@ mod tests {
             committed == fresh,
             "docs/design-tokens.svg is stale (the palette or the board changed). Regenerate it with:\n  {REGENERATE}"
         );
-    }
-
-    /// The board shows the glass people get out of the box; on Linux the
-    /// default is lower on purpose, so only the other systems can check it.
-    #[cfg(not(target_os = "linux"))]
-    #[test]
-    fn board_glass_is_the_default() {
-        assert_eq!(GLASS, Glass::DEFAULT);
     }
 }

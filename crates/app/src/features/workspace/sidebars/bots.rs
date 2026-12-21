@@ -196,13 +196,11 @@ impl Workspace {
                     .id(SharedString::from(format!("bots-header-{target}")))
                     .relative()
                     .track_focus(&focus)
-                    .flex_none()
                     .w_full()
-                    .h(rems(ROW / 16.))
                     .pl(rems(8. / 16.))
                     .pr_2()
                     .gap_1p5()
-                    .rounded_md()
+                    .map(parts::single_row)
                     .border_1()
                     .border_color(gpui_kit::transparent_black())
                     .focus_visible(|s| s.border_color(ui::petal()))
@@ -217,7 +215,7 @@ impl Workspace {
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
-                            .child(ui::section_label(label)),
+                            .child(parts::section_label(label)),
                     )
                     .when(can_create, |d| {
                         d.child(
@@ -267,6 +265,7 @@ impl Workspace {
         self.read_bot(key, expanded, cx);
         let machine = bots::machine(target, cx);
         let (working, needs_you) = machine.map_or((0, false), |m| bots::bot_doing(m, bot));
+        let tone = activity_color(working > 0, needs_you && working == 0);
         let meta = if working > 0 {
             Some(language::text(cx, "bots.meta.working").replace("{}", &working.to_string()))
         } else if needs_you {
@@ -304,13 +303,11 @@ impl Workspace {
                     .debug_selector(move || selector)
                     .group("sidebar-bot")
                     .track_focus(&focus)
-                    .flex_none()
                     .w_full()
-                    .h(rems(ROW / 16.))
                     .pl(rems(BOT_INDENT / 16.))
                     .pr_2()
                     .gap_1p5()
-                    .rounded_md()
+                    .map(parts::single_row)
                     .border_1()
                     .border_color(gpui_kit::transparent_black())
                     .focus_visible(|s| s.border_color(ui::petal()))
@@ -350,11 +347,7 @@ impl Workspace {
                             .text_color(ui::faint())
                             .child(meta)
                     }))
-                    .children(super::expanded_agent_status(
-                        working > 0,
-                        needs_you && working == 0,
-                        cx.reduce_motion(),
-                    ))
+                    .when_some(tone, |d, color| d.child(status_light(Some(color))))
                     .child(
                         div()
                             .id(SharedString::from(format!("bot-settings-{target}-{bot}")))
@@ -523,11 +516,10 @@ impl Workspace {
             None => format!("{title} · {word}"),
         }
         .into();
-        let indicator = match doing {
-            Doing::Working => super::expanded_agent_status(true, false, cx.reduce_motion()),
-            Doing::NeedsYou => super::expanded_agent_status(false, true, cx.reduce_motion()),
-            Doing::Starting => super::expanded_agent_status(true, false, cx.reduce_motion()),
-            Doing::Failed => Some(super::failed_agent_status()),
+        let tone = match doing {
+            Doing::Working | Doing::Starting => Some(ui::info()),
+            Doing::NeedsYou => Some(ui::warning()),
+            Doing::Failed => Some(ui::danger()),
             _ => None,
         };
         let selector = format!("bot-assignment-{id}");
@@ -537,13 +529,11 @@ impl Workspace {
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
             .track_focus(&focus)
-            .flex_none()
             .w_full()
-            .h(rems(ROW / 16.))
             .pl(rems(ASSIGNMENT_INDENT / 16.))
             .pr_2()
             .gap_1p5()
-            .rounded_md()
+            .map(parts::single_row)
             .border_1()
             .border_color(gpui_kit::transparent_black())
             .focus_visible(|s| s.border_color(ui::petal()))
@@ -583,7 +573,7 @@ impl Workspace {
                     })
                     .child(word),
             )
-            .children(indicator)
+            .when_some(tone, |d, color| d.child(status_light(Some(color))))
             .into_any_element()
     }
 
@@ -673,12 +663,10 @@ impl Workspace {
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
             .track_focus(focus)
-            .flex_none()
             .w_full()
-            .h(rems(ROW / 16.))
             .pl(rems(ASSIGNMENT_INDENT / 16.))
             .pr_2()
-            .rounded_md()
+            .map(parts::single_row)
             .border_1()
             .border_color(gpui_kit::transparent_black())
             .focus_visible(|s| s.border_color(ui::petal()))
@@ -1338,6 +1326,11 @@ impl Workspace {
         self.close_popups(window, cx);
         self.set_tab_layout(TabLayout::Vertical, cx);
         self.set_sidebar_compact(false, cx);
+        if target == THIS_MACHINE {
+            self.tab_list.show_local_bots = true;
+        }
+        self.tab_search
+            .update(cx, |state, cx| state.set_value("", window, cx));
         self.bots
             .focus_handle(&Row::Header(target.clone()).focus_key(), cx)
             .focus(window, cx);

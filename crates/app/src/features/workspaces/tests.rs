@@ -1,3 +1,5 @@
+//! Protect saved layouts and tab state across workspace file migrations and round trips.
+
 use std::path::PathBuf;
 
 use super::store::{load_from, save_to};
@@ -292,6 +294,41 @@ fn a_folder_reached_another_way_keys_the_same_workspace() {
     // A folder that can't be resolved keeps its path.
     let missing = base.join("missing");
     assert_eq!(super::root_key(missing.clone()), missing);
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn recover_only_an_empty_drive_root_with_a_real_pasted_folder() {
+    let base = std::env::temp_dir().join(format!("ws-paste-{}", std::process::id()));
+    let target = base.join("my project");
+    std::fs::create_dir_all(&target).unwrap();
+    let target = super::root_key(target);
+    let mut saved = sample();
+    saved.current = 0;
+    saved.workspaces[0].name = format!("\"{}\"", target.display());
+    saved.workspaces[0].root = PathBuf::from(r"Z:\");
+    let mut with_tabs = saved.clone();
+    super::store::heal_pasted_root(&mut with_tabs);
+    assert_eq!(with_tabs, saved);
+
+    saved.workspaces[0].tabs.clear();
+    for (name, root, other) in [
+        (base.join("absent"), PathBuf::from(r"Z:\"), base.clone()),
+        (target.clone(), base.clone(), base.clone()),
+        (target.clone(), PathBuf::from(r"Z:\"), target.clone()),
+    ] {
+        let mut state = saved.clone();
+        state.workspaces[0].name = name.display().to_string();
+        state.workspaces[0].root = root;
+        state.workspaces[1].root = other;
+        let before = state.clone();
+        super::store::heal_pasted_root(&mut state);
+        assert_eq!(state, before);
+    }
+    super::store::heal_pasted_root(&mut saved);
+    assert_eq!(saved.workspaces[0].root, target);
+    assert_eq!(saved.workspaces[0].name, "my project");
     std::fs::remove_dir_all(&base).unwrap();
 }
 

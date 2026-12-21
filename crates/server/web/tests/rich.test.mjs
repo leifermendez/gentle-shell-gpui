@@ -1,3 +1,5 @@
+// Verify mobile transcript, Markdown and interactive surface rendering with a minimal DOM.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

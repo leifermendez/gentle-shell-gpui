@@ -6,9 +6,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The fields `gh issue list --json` is asked for. `comments` is left out:
-/// it carries every comment's whole body.
-pub const FIELDS: &str = "number,title,state,labels,assignees,author,createdAt,updatedAt,url,closedByPullRequestsReferences";
+/// The fields `gh issue list --json` and `gh issue view --json` are asked for.
+/// `comments` is left out: it carries every comment's whole body.
+/// `closedByPullRequestsReferences` is left out too: GitHub CLI 2.44 rejects
+/// it, and a newer CLI still fills `pull_requests` when the answer has it.
+pub const FIELDS: &str = "number,title,state,labels,assignees,author,createdAt,updatedAt,url";
 
 /// How many issues one listing asks for.
 pub const LIMIT: u32 = 100;
@@ -36,6 +38,38 @@ pub fn list_args(filter: Filter) -> Vec<String> {
     }
     let limit = LIMIT.to_string();
     args.extend(["--limit", &limit, "--json", FIELDS]);
+    args.into_iter().map(str::to_string).collect()
+}
+
+/// Like [`list_args`] but with a configurable `limit` (for pagination).
+pub fn list_args_paginated(filter: Filter, limit: u32) -> Vec<String> {
+    let state = match filter {
+        Filter::Open | Filter::Mine => "open",
+        Filter::Closed => "closed",
+    };
+    let mut args = vec!["issue", "list", "--state", state];
+    if filter == Filter::Mine {
+        args.extend(["--assignee", "@me"]);
+    }
+    let limit_str = limit.to_string();
+    args.extend(["--limit", &limit_str, "--json", FIELDS]);
+    args.into_iter().map(str::to_string).collect()
+}
+
+/// Like [`list_args_paginated`] but includes the `body` field for AI excerpts.
+pub fn list_args_with_body(filter: Filter, limit: u32) -> Vec<String> {
+    const BODY_FIELDS: &str =
+        "number,title,state,labels,assignees,author,createdAt,updatedAt,url,body";
+    let state = match filter {
+        Filter::Open | Filter::Mine => "open",
+        Filter::Closed => "closed",
+    };
+    let mut args = vec!["issue", "list", "--state", state];
+    if filter == Filter::Mine {
+        args.extend(["--assignee", "@me"]);
+    }
+    let limit_str = limit.to_string();
+    args.extend(["--limit", &limit_str, "--json", BODY_FIELDS]);
     args.into_iter().map(str::to_string).collect()
 }
 
@@ -80,6 +114,8 @@ pub struct Issue {
     pub url: String,
     /// Pull requests that close the issue when merged.
     pub pull_requests: Vec<u64>,
+    /// Issue body, present only when fetched with the body fields variant.
+    pub body: Option<String>,
 }
 
 /// A GitHub issue or pull request a message points at.
@@ -88,6 +124,50 @@ pub struct Issue {
 pub enum Mention {
     Issue(u64),
     PullRequest(u64),
+}
+
+impl Mention {
+    /// The GitHub number. Issues and pull requests share one sequence, so
+    /// the number identifies the subject inside a repository.
+    pub fn number(self) -> u64 {
+        match self {
+            Self::Issue(number) | Self::PullRequest(number) => number,
+        }
+    }
+}
+
+/// The repository and the issue or pull request a GitHub URL names.
+pub fn github_url(url: &str) -> Option<(String, String, Mention)> {
+    let path = url
+        .trim()
+        .split("github.com/")
+        .nth(1)?
+        .trim_end_matches('/');
+    let mut parts = path.split('/');
+    let owner = parts.next().filter(|part| !part.is_empty())?;
+    let repo = parts.next().filter(|part| !part.is_empty())?;
+    let kind = parts.next()?;
+    let number = parts.next()?.split(['?', '#']).next()?.parse().ok()?;
+    let mention = match kind {
+        "issues" => Mention::Issue(number),
+        "pull" => Mention::PullRequest(number),
+        _ => return None,
+    };
+    Some((owner.to_string(), repo.to_string(), mention))
+}
+
+/// Whether `url` is an issue or pull request of `owner/repo`.
+pub fn url_in_repo(url: &str, owner: &str, repo: &str) -> bool {
+    github_url(url).is_some_and(|(url_owner, url_repo, _)| {
+        url_owner.eq_ignore_ascii_case(owner) && url_repo.eq_ignore_ascii_case(repo)
+    })
+}
+
+/// `gh` could not find that issue or pull request in the repository.
+pub fn unresolved(stderr: &str) -> bool {
+    stderr
+        .to_lowercase()
+        .contains("could not resolve to an issue or pull request")
 }
 
 /// Every issue and pull request `text` points at, in order: `issue 208`,
@@ -180,14 +260,32 @@ pub fn view_args(number: u64) -> Vec<String> {
 
 /// The issue in a `gh issue view --json FIELDS` answer.
 pub fn parse_issue(json: &str) -> Result<Issue, String> {
+    let json = sanitize_json(json);
+    if json.is_empty() {
+        return Err("gh returned empty output".to_string());
+    }
     let raw: RawIssue = serde_json::from_str(json).map_err(|e| e.to_string())?;
     Ok(raw.into_issue())
 }
 
 /// The issues in a `gh issue list --json FIELDS` answer.
 pub fn parse_issues(json: &str) -> Result<Vec<Issue>, String> {
+    let json = sanitize_json(json);
+    if json.is_empty() {
+        return Err("gh returned empty output".to_string());
+    }
     let raw: Vec<RawIssue> = serde_json::from_str(json).map_err(|e| e.to_string())?;
     Ok(raw.into_iter().map(RawIssue::into_issue).collect())
+}
+
+/// Strip leading/trailing whitespace and a UTF-8 BOM (\u{FEFF}) prefix so
+/// that `serde_json` reliably parses the output even on systems that prepend it.
+fn sanitize_json(json: &str) -> &str {
+    let trimmed = json.trim();
+    trimmed
+        .strip_prefix('\u{FEFF}')
+        .map(str::trim)
+        .unwrap_or(trimmed)
 }
 
 #[derive(Deserialize)]
@@ -209,6 +307,9 @@ struct RawIssue {
     url: String,
     #[serde(default, rename = "closedByPullRequestsReferences")]
     pull_requests: Vec<RawPullRequest>,
+    /// Present only when fetched with the body fields variant.
+    #[serde(default)]
+    body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -252,6 +353,7 @@ impl RawIssue {
             updated_at: self.updated_at,
             url: self.url,
             pull_requests: self.pull_requests.into_iter().map(|pr| pr.number).collect(),
+            body: self.body,
         }
     }
 }
@@ -327,13 +429,43 @@ pub fn progress(issue: &Issue, branches: &[String], tab_issues: &[u64]) -> Progr
     }
 }
 
+/// Shared by the prompt generator and `issue_from_prompt`; keeps the format in sync.
+pub const FACTORY_RUN_MARKER: &str = "bbc factory run --issue ";
+
+/// Non-empty, starts alphanumeric, ASCII letters/digits/`-`/`_`/`.` only, not `.` or `..`.
+fn is_safe_github_component(s: &str) -> bool {
+    !matches!(s, "." | "..")
+        && s.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Returns `"owner/repo"` only for an exact canonical GitHub issues URL
+/// (`https://github.com/{owner}/{repo}/issues/{number}`) with safe components.
+fn safe_repo_slug(url: &str, number: u64) -> Option<String> {
+    let path = url
+        .trim()
+        .strip_prefix("https://github.com/")?
+        .strip_suffix(&format!("/issues/{number}"))?;
+    let (owner, repo) = path.split_once('/')?;
+    if is_safe_github_component(owner) && is_safe_github_component(repo) {
+        Some(format!("{owner}/{repo}"))
+    } else {
+        None
+    }
+}
+
 /// The first prompt of an agent tab opened from `issue`.
+///
+/// Uses `bbc factory run --issue <n> --repo <owner>/<repo> --progress` when
+/// the issue URL is an exact canonical GitHub issues URL with safe components;
+/// falls back to the number-only form otherwise.
 pub fn agent_prompt(issue: &Issue) -> String {
     let number = issue.number;
-    format!(
-        "Work on GitHub issue #{number}: {}\n{}\n\nRead it first with `gh issue view {number} --comments`, then propose a plan before changing code.",
-        issue.title, issue.url
-    )
+    match safe_repo_slug(&issue.url, number) {
+        Some(slug) => format!("{FACTORY_RUN_MARKER}{number} --repo {slug} --progress"),
+        None => format!("{FACTORY_RUN_MARKER}{number} --progress"),
+    }
 }
 
 #[cfg(test)]
@@ -365,6 +497,7 @@ mod tests {
             updated_at: String::new(),
             url: format!("https://github.com/o/r/issues/{number}"),
             pull_requests,
+            body: None,
         }
     }
 
@@ -387,6 +520,34 @@ mod tests {
         assert_eq!(
             list_args(Filter::Mine),
             with(&["issue", "list", "--state", "open", "--assignee", "@me"])
+        );
+    }
+
+    #[test]
+    fn list_args_paginated_uses_given_limit() {
+        let tail = ["--limit", "200", "--json", FIELDS];
+        let with = |head: &[&str]| args(&[head, &tail[..]].concat());
+        assert_eq!(
+            list_args_paginated(Filter::Open, 200),
+            with(&["issue", "list", "--state", "open"])
+        );
+        assert_eq!(
+            list_args_paginated(Filter::Mine, 200),
+            with(&["issue", "list", "--state", "open", "--assignee", "@me"])
+        );
+    }
+
+    #[test]
+    fn list_args_with_body_includes_body_field() {
+        let result = list_args_with_body(Filter::Open, 100);
+        let json_arg = result.iter().find(|a| a.contains("body")).unwrap();
+        assert!(
+            json_arg.contains("body"),
+            "body field must be in --json fields"
+        );
+        assert!(
+            json_arg.contains("title"),
+            "title field must still be present"
         );
     }
 
@@ -426,6 +587,26 @@ mod tests {
         assert_eq!(second.state, State::Closed);
         assert_eq!(second.author, None);
         assert!(second.pull_requests.is_empty());
+    }
+
+    /// A BOM prefix (\u{FEFF}) that some environments prepend to output must
+    /// be silently stripped so the JSON parser sees a clean `[`.
+    #[test]
+    fn parses_issue_list_with_bom() {
+        let with_bom = format!("\u{FEFF}{SAMPLE}");
+        let issues = parse_issues(&with_bom).unwrap();
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].number, 172);
+    }
+
+    /// An empty response (gh wrote nothing to stdout) must return a clear error
+    /// rather than a confusing serde "expected value at line 1 column 1".
+    #[test]
+    fn empty_output_returns_clear_error() {
+        let err = parse_issues("").unwrap_err();
+        assert!(err.contains("empty"), "got: {err}");
+        let err2 = parse_issues("   \n  ").unwrap_err();
+        assert!(err2.contains("empty"), "got: {err2}");
     }
 
     #[test]
@@ -473,6 +654,39 @@ mod tests {
         );
         assert_eq!(subject("first #12, now look at issue #13"), Some(Issue(13)));
         assert_eq!(subject("hola"), None);
+    }
+
+    #[test]
+    fn asked_fields_are_ones_gh_2_44_accepts() {
+        assert!(!FIELDS.contains("closedByPullRequestsReferences"));
+        assert!(FIELDS.contains("title"));
+        assert!(FIELDS.contains("url"));
+    }
+
+    #[test]
+    fn a_github_url_names_its_repository_and_subject() {
+        assert_eq!(
+            github_url("https://github.com/builberbot/builderbot-cloud/issues/890"),
+            Some((
+                "builberbot".into(),
+                "builderbot-cloud".into(),
+                Mention::Issue(890)
+            ))
+        );
+        assert_eq!(
+            github_url("https://github.com/o/r/pull/26"),
+            Some(("o".into(), "r".into(), Mention::PullRequest(26)))
+        );
+        assert!(url_in_repo("https://github.com/O/R/issues/890", "o", "r"));
+        assert!(!url_in_repo(
+            "https://github.com/other/r/issues/890",
+            "o",
+            "r"
+        ));
+        assert!(unresolved(
+            "GraphQL: Could not resolve to an issue or pull request with the number of 890."
+        ));
+        assert!(!unresolved("gh: not logged in"));
     }
 
     #[test]
@@ -558,11 +772,41 @@ mod tests {
     }
 
     #[test]
-    fn agent_prompt_names_the_issue() {
-        let prompt = agent_prompt(&issue(172, Vec::new()));
-        assert!(prompt.contains("#172"));
-        assert!(prompt.contains("Fix login"));
-        assert!(prompt.contains("https://github.com/o/r/issues/172"));
-        assert!(prompt.contains("gh issue view 172 --comments"));
+    fn agent_prompt_generates_factory_command() {
+        assert_eq!(
+            agent_prompt(&issue(172, Vec::new())),
+            "bbc factory run --issue 172 --repo o/r --progress"
+        );
+    }
+
+    #[test]
+    fn agent_prompt_fallback_on_missing_or_unsafe_url() {
+        let mut i = issue(172, Vec::new());
+        let fallback = "bbc factory run --issue 172 --progress";
+        for url in [
+            "",
+            "https://github.com/bad owner/r/issues/172", // unsafe owner
+            "https://github.com/o/r/pull/172",           // pull request
+            "https://github.com/o/r/issues/999",         // wrong number
+            "https://notgithub.com/o/r/issues/172",      // non-GitHub host
+            "https://github.com/o/r/issues/172/files",   // trailing path
+            "https://github.com/./r/issues/172",         // dot owner
+            "https://github.com/../r/issues/172",        // dotdot owner
+        ] {
+            i.url = url.into();
+            assert_eq!(agent_prompt(&i), fallback, "url={url:?}");
+        }
+    }
+
+    #[test]
+    fn mentions_in_factory_command() {
+        assert_eq!(
+            mentions("bbc factory run --issue 172 --progress"),
+            vec![Mention::Issue(172)]
+        );
+        assert_eq!(
+            mentions("bbc factory run --issue 172 --repo o/r --progress"),
+            vec![Mention::Issue(172)]
+        );
     }
 }

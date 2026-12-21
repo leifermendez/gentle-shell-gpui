@@ -7,6 +7,7 @@ BBC Shell is a desktop app in Rust ([GPUI](https://www.gpui.rs) + gpui-kit) that
 | You're going to… | Read |
 | --- | --- |
 | Understand how the code is organized and where something new goes | [`architecture.md`](architecture.md) |
+| Find the purpose of an individual file or review memory and removal candidates | [`file-map.md`](file-map.md) |
 | Build or change a screen, a component or an animation | [`design-system.md`](design-system.md) |
 | Change a pane, toolbar, sidebar, tabs, breakpoints or responsive layout | [`design-system.md#responsive-layout`](design-system.md#responsive-layout) |
 | Talk to the agent engine, read or write its configuration, or add an outside service | [`integrations.md`](integrations.md) |
@@ -16,6 +17,7 @@ BBC Shell is a desktop app in Rust ([GPUI](https://www.gpui.rs) + gpui-kit) that
 | Know why something was decided | [`adr/`](adr/) |
 | Install the app | [`install.md`](install.md) |
 | Know everything the app does, screen by screen | [`features.md`](features.md) |
+| Start BBC Software Factory: pick an issue, run a known issue, or recap | [`factory-workflows.md`](factory-workflows.md) |
 
 ## Quick map
 

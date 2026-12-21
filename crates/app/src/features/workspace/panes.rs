@@ -172,7 +172,11 @@ impl Workspace {
         if let Some(path) = resume.clone() {
             session.update(cx, |s, cx| s.resume_when_ready(path, cx));
         }
-        self.agent_pane(session, cwd, resume, window, cx)
+        let id = self.agent_pane(session, cwd.clone(), resume, window, cx);
+        if let Some(issue) = opened_from {
+            crate::features::issues::model::IssueTabRegistry::register(cwd, id, issue, cx);
+        }
+        id
     }
 
     /// A pane for the agent `session`, in `cwd`.
@@ -332,6 +336,14 @@ impl Workspace {
                 self.open_agent_activity(id, session, helper.clone(), window, cx);
             }
             SessionEvent::OpenProviders => self.open_providers(window, cx),
+            SessionEvent::ToggleTerminal => {
+                self.focus_pane(id, window, cx);
+                self.on_toggle_floating_terminal(&super::ToggleFloatingTerminal, window, cx);
+            }
+            SessionEvent::FocusChanges => {
+                self.focus_pane(id, window, cx);
+                self.on_focus_changes(&super::FocusChanges, window, cx);
+            }
             // A double Ctrl+C on the idle agent closes its pane as ⌘W does.
             SessionEvent::CloseRequested => self.close_pane(id, window, cx),
             SessionEvent::Reveal => self.reveal_pane(id, window, cx),

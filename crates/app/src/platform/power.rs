@@ -1,5 +1,5 @@
-//! The machine's power state, so animated theme backdrops can do less when
-//! it matters: on battery, and in Low Power Mode or battery saver.
+//! The machine's power state lets Agent UI animations slow down on battery
+//! and pause in Low Power Mode or battery saver.
 
 /// How the machine is powered now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

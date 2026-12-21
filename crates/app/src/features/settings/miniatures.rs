@@ -1,8 +1,7 @@
 //! The miniatures Configuration › Appearance draws on each choice: an agent
 //! pane (conversation, composer, task list) at a few px per em, in the
-//! active theme's tokens (a theme's own, for the theme library); a
-//! background's fit; two panels with their edge. Schematic on purpose: text
-//! is drawn as lines, so nothing here needs translating.
+//! active theme's tokens; two panels with their edge. Schematic on purpose:
+//! text is drawn as lines, so nothing here needs translating.
 
 use gentle_core::input_style::InputStyle;
 use gentle_core::todo_view::TodoStyle;
@@ -11,7 +10,6 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::shared::backdrop::model::Fit;
 use crate::shared::themes;
 use crate::shared::ui::{self, Palette};
 
@@ -586,100 +584,6 @@ fn panel(em: Em) -> Div {
                 bar(em, 5., quiet(em)),
             ]
         }))
-}
-
-/// A theme library tile: the theme's window ground (its sky, for an
-/// animated theme) round a pane drawn in its palette with the composer in
-/// use, over its terminal colors.
-pub(super) fn theme(
-    p: Palette,
-    input: InputStyle,
-    sky: Option<(Hsla, Hsla)>,
-    swatches: impl IntoIterator<Item = Hsla>,
-) -> Div {
-    let em = Em { px: 5., p };
-    v_flex()
-        .w_full()
-        .gap(em.r(0.7))
-        .p(em.r(0.8))
-        .bg(p.window_bg)
-        .when_some(sky, |d, (top, bottom)| {
-            d.bg(linear_gradient(
-                180.,
-                linear_color_stop(top, 0.),
-                linear_color_stop(bottom, 1.),
-            ))
-        })
-        .child(
-            pane(
-                Look {
-                    input,
-                    todo: None,
-                    reading: false,
-                },
-                em,
-                rems(4.4),
-            )
-            .rounded(em.r(1.)),
-        )
-        .child(
-            h_flex().gap(em.r(0.6)).px(em.r(0.4)).children(
-                swatches
-                    .into_iter()
-                    .map(move |c| div().size(em.r(1.1)).rounded_full().bg(c)),
-            ),
-        )
-}
-
-/// A background's fit: a picture (a gradient with its icon) in the window's
-/// ground, covering it, contained, at its own size or tiled.
-pub(super) fn background_fit(fit: Fit) -> Div {
-    let em = Em::active(6.);
-    let picture = move || {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .bg(linear_gradient(
-                160.,
-                linear_color_stop(em.p.accent.opacity(0.75), 0.),
-                linear_color_stop(em.p.info.opacity(0.75), 1.),
-            ))
-            .child(icon(em, IconName::Image, em.p.fg.opacity(0.8)))
-    };
-    let frame = h_flex()
-        .relative()
-        .w_full()
-        .h(rems(4.6))
-        .items_center()
-        .justify_center()
-        .overflow_hidden()
-        .bg(em.p.well);
-    match fit {
-        // Larger than the frame both ways: it fills it and is cut.
-        Fit::Cover => frame.child(
-            picture()
-                .absolute()
-                .left(relative(-0.1))
-                .top(relative(-0.3))
-                .w(relative(1.2))
-                .h(relative(1.6)),
-        ),
-        Fit::Contain => frame.child(picture().h_full().w(relative(0.4))),
-        Fit::Center => frame.child(
-            picture()
-                .w(relative(0.2))
-                .h(relative(0.5))
-                .rounded(em.r(0.3)),
-        ),
-        Fit::Tile => frame
-            .flex_wrap()
-            .items_start()
-            .justify_start()
-            .children((0..10).map(move |_| picture().w(relative(0.2)).h(relative(0.5)))),
-    }
 }
 
 /// Panel borders: a navigator and an agent pane on the window's ground,

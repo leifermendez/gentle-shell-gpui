@@ -10,11 +10,21 @@ pub const SETTINGS_KEY: &str = "chatWidth";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChatWidth {
     /// A centered column of a comfortable reading width.
-    #[default]
     Reading,
     /// The pane's width, less its margins: side panels opening narrow it,
     /// closing them gives the room back.
+    #[default]
     Full,
+}
+
+/// The factory header needs space for the title, all three primary actions,
+/// the diagram shortcut and gutters. Allocate the run column only after that
+/// minimum fits, using the whole session allocation, not the resulting chat.
+pub const RUN_WIDTH: f32 = 340.;
+pub const FULL_HEADER_WIDTH: f32 = 680.;
+
+pub fn fits_run_column(allocated: f32, scale: f32) -> bool {
+    scale > 0. && allocated >= (FULL_HEADER_WIDTH + RUN_WIDTH) * scale
 }
 
 impl ChatWidth {
@@ -60,7 +70,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saved_widths_round_trip_and_unknown_ones_read_as_reading() {
+    fn saved_widths_round_trip_and_absent_width_uses_the_pane() {
         for width in ChatWidth::ALL {
             assert_eq!(ChatWidth::from_json(&width.to_json()), width);
         }
@@ -68,10 +78,19 @@ mod tests {
             ChatWidth::from_json(&Value::from(" Full ")),
             ChatWidth::Full
         );
-        assert_eq!(
-            ChatWidth::from_json(&Value::from("wide")),
-            ChatWidth::Reading
-        );
-        assert_eq!(ChatWidth::from_json(&Value::Null), ChatWidth::Reading);
+        assert_eq!(ChatWidth::from_json(&Value::from("wide")), ChatWidth::Full);
+        assert_eq!(ChatWidth::from_json(&Value::Null), ChatWidth::Full);
+    }
+
+    #[test]
+    fn side_column_reserves_the_full_chat_header_at_every_zoom() {
+        for zoom in [0.8, 1., 1.5] {
+            let wide = 1600.;
+            assert!(fits_run_column(wide, zoom));
+            assert!(!fits_run_column(wide / 2., zoom));
+            let threshold = 1020. * zoom;
+            assert!(fits_run_column(threshold, zoom));
+            assert!(!fits_run_column(threshold - 1., zoom));
+        }
     }
 }

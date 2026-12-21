@@ -7,6 +7,8 @@
 //! `models.json` is the engine's file: every unknown key it already has is
 //! kept as it is, and only the one provider entry is added or removed.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value, json};
 
 /// The API type a custom endpoint is declared with: the OpenAI-compatible
@@ -94,6 +96,12 @@ pub fn models_url(base_url: &str) -> String {
     format!("{}/models", normalized_url(base_url))
 }
 
+/// Pi's context window when a custom model declares none.
+pub const PI_CONTEXT: u64 = 128_000;
+
+/// Common context sizes offered when confirming a custom model.
+pub const CONTEXT_PRESETS: [u64; 4] = [128_000, 200_000, 262_144, 1_000_000];
+
 /// A model an endpoint lists, with the limits it states. A limit it does not
 /// state is left out of `models.json`, where the engine assumes its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +111,9 @@ pub struct Model {
     pub context_window: Option<u64>,
     /// The longest response, in tokens.
     pub max_tokens: Option<u64>,
+    /// Whether the model supports thinking. `None` when neither the endpoint
+    /// nor a previous declaration said.
+    pub reasoning: Option<bool>,
 }
 
 impl Model {
@@ -111,14 +122,31 @@ impl Model {
             id: id.to_string(),
             context_window: None,
             max_tokens: None,
+            reasoning: None,
         }
+    }
+
+    /// The context the review shows: what is known, or Pi's default.
+    pub fn shown_context(&self) -> u64 {
+        self.context_window.unwrap_or(PI_CONTEXT)
+    }
+
+    /// Whether the review treats the model as having effort levels.
+    pub fn shown_reasoning(&self) -> bool {
+        self.reasoning.unwrap_or(false)
     }
 }
 
 /// The context field names OpenAI-compatible servers use: OpenRouter-style
 /// first, then vLLM's own.
-const CONTEXT_FIELDS: [&str; 3] = ["context_length", "max_model_len", "context_window"];
+const CONTEXT_FIELDS: [&str; 4] = [
+    "context_length",
+    "max_model_len",
+    "context_window",
+    "max_context_length",
+];
 const OUTPUT_FIELDS: [&str; 2] = ["max_output_tokens", "max_completion_tokens"];
+const REASONING_PARAMS: [&str; 3] = ["reasoning", "reasoning_effort", "include_reasoning"];
 
 /// The models in a `GET /models` answer: `{"data": [{"id": …}]}`, or a bare
 /// array of ids or of objects. Sorted by id and deduplicated, so the same
@@ -128,12 +156,12 @@ pub fn parse_models(body: &str) -> Vec<Model> {
         return Vec::new();
     };
     let items = match &json {
-        Value::Array(items) => items.clone(),
+        Value::Array(items) => items,
         Value::Object(map) => match map.get("data").or_else(|| map.get("models")) {
-            Some(Value::Array(items)) => items.clone(),
-            _ => Vec::new(),
+            Some(Value::Array(items)) => items,
+            _ => return Vec::new(),
         },
-        _ => Vec::new(),
+        _ => return Vec::new(),
     };
     let mut models: Vec<Model> = items
         .iter()
@@ -143,8 +171,9 @@ pub fn parse_models(body: &str) -> Vec<Model> {
                 let id = map.get("id").or_else(|| map.get("name"))?.as_str()?;
                 Some(Model {
                     id: id.trim().to_string(),
-                    context_window: first_count(map, &CONTEXT_FIELDS),
-                    max_tokens: first_count(map, &OUTPUT_FIELDS),
+                    context_window: context_of(map),
+                    max_tokens: output_of(map),
+                    reasoning: reasoning_of(map),
                 })
             }
             _ => None,
@@ -163,29 +192,109 @@ fn first_count(map: &Map<String, Value>, fields: &[&str]) -> Option<u64> {
         .find_map(|field| map.get(*field).and_then(Value::as_u64).filter(|n| *n > 0))
 }
 
-/// `models` with the limits provider `id` already declares in `current` for
-/// the models the endpoint states none for: a window set by hand for such a
-/// model survives adding the provider again.
-pub fn keep_declared_limits(current: &str, id: &str, models: Vec<Model>) -> Vec<Model> {
-    let declared: Vec<Value> = serde_json::from_str::<Value>(current)
-        .ok()
-        .and_then(|json| json["providers"][id]["models"].as_array().cloned())
-        .unwrap_or_default();
-    let limit = |model: &str, field: &str| {
-        declared
-            .iter()
-            .find(|entry| entry["id"].as_str() == Some(model))
-            .and_then(|entry| entry[field].as_u64())
-            .filter(|n| *n > 0)
+fn nested<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Map<String, Value>> {
+    map.get(key).and_then(Value::as_object)
+}
+
+fn context_of(map: &Map<String, Value>) -> Option<u64> {
+    first_count(map, &CONTEXT_FIELDS).or_else(|| {
+        nested(map, "top_provider").and_then(|provider| first_count(provider, &CONTEXT_FIELDS))
+    })
+}
+
+fn output_of(map: &Map<String, Value>) -> Option<u64> {
+    first_count(map, &OUTPUT_FIELDS).or_else(|| {
+        nested(map, "top_provider").and_then(|provider| first_count(provider, &OUTPUT_FIELDS))
+    })
+}
+
+/// Whether the endpoint says the model can reason. A missing answer is left
+/// unknown: the review asks, and Pi otherwise assumes it cannot.
+fn reasoning_of(map: &Map<String, Value>) -> Option<bool> {
+    if let Some(flag) = map.get("reasoning").and_then(Value::as_bool) {
+        return Some(flag);
+    }
+    if let Some(flag) = map.get("supports_reasoning").and_then(Value::as_bool) {
+        return Some(flag);
+    }
+    let params = map.get("supported_parameters").and_then(Value::as_array)?;
+    params
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|name| REASONING_PARAMS.contains(&name))
+        .then_some(true)
+}
+
+/// A context window typed as tokens (`1000000`) or with a `k` / `m` suffix
+/// (`128k`, `1M`). Commas and underscores are ignored.
+pub fn parse_context(text: &str) -> Option<u64> {
+    let cleaned: String = text
+        .trim()
+        .chars()
+        .filter(|c| *c != ',' && *c != '_' && !c.is_whitespace())
+        .collect();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let lower = cleaned.to_ascii_lowercase();
+    let (number, scale) = if let Some(n) = lower.strip_suffix('m') {
+        (n, 1_000_000f64)
+    } else if let Some(n) = lower.strip_suffix('k') {
+        (n, 1_000f64)
+    } else {
+        (lower.as_str(), 1f64)
     };
+    let value: f64 = number.parse().ok()?;
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    let tokens = (value * scale).round();
+    if tokens < 1.0 || tokens > u64::MAX as f64 {
+        return None;
+    }
+    Some(tokens as u64)
+}
+
+/// `models` with the limits and reasoning flag provider `id` already
+/// declares in `current` for the models the endpoint states none for: a
+/// window or effort mode set by hand for such a model survives adding the
+/// provider again.
+pub fn keep_declared_limits(current: &str, id: &str, mut models: Vec<Model>) -> Vec<Model> {
+    let Ok(json) = serde_json::from_str::<Value>(current) else {
+        return models;
+    };
+    let Some(declared) = json["providers"][id]["models"].as_array() else {
+        return models;
+    };
+    // Borrow the first declaration per id, even if a hand-edited file repeats it.
+    let mut by_id = HashMap::with_capacity(declared.len());
+    for entry in declared {
+        if let Some(id) = entry["id"].as_str() {
+            by_id.entry(id).or_insert(entry);
+        }
+    }
+    for model in &mut models {
+        let Some(entry) = by_id.get(model.id.as_str()) else {
+            continue;
+        };
+        let limit = |field: &str| entry[field].as_u64().filter(|n| *n > 0);
+        model.context_window = model.context_window.or_else(|| limit("contextWindow"));
+        model.max_tokens = model.max_tokens.or_else(|| limit("maxTokens"));
+        model.reasoning = model.reasoning.or_else(|| entry["reasoning"].as_bool());
+    }
     models
-        .into_iter()
-        .map(|mut model| {
-            model.context_window = model
-                .context_window
-                .or_else(|| limit(&model.id, "contextWindow"));
-            model.max_tokens = model.max_tokens.or_else(|| limit(&model.id, "maxTokens"));
-            model
+}
+
+/// The models as the review confirmed them: every one declares the context
+/// it will use (Pi's default when none was chosen) and whether it reasons.
+pub fn confirmed(models: &[Model]) -> Vec<Model> {
+    models
+        .iter()
+        .map(|model| Model {
+            id: model.id.clone(),
+            context_window: Some(model.shown_context()),
+            max_tokens: model.max_tokens,
+            reasoning: Some(model.shown_reasoning()),
         })
         .collect()
 }
@@ -209,6 +318,9 @@ fn model_entry(model: &Model) -> Value {
     }
     if let Some(max) = model.max_tokens {
         entry.insert("maxTokens".into(), json!(max));
+    }
+    if let Some(reasoning) = model.reasoning {
+        entry.insert("reasoning".into(), json!(reasoning));
     }
     Value::Object(entry)
 }
@@ -251,9 +363,11 @@ pub fn remove(current: &str, id: &str) -> Result<Option<String>, String> {
 
 /// The provider ids `models.json` declares, in file order.
 pub fn ids(current: &str) -> Vec<String> {
-    serde_json::from_str::<Value>(current)
-        .ok()
-        .and_then(|json| json.get("providers").and_then(Value::as_object).cloned())
+    let Ok(json) = serde_json::from_str::<Value>(current) else {
+        return Vec::new();
+    };
+    json["providers"]
+        .as_object()
         .map(|providers| providers.keys().cloned().collect())
         .unwrap_or_default()
 }
@@ -375,17 +489,17 @@ mod tests {
             {"id":"bad","context_length":"big","max_output_tokens":0}
         ]}"#;
         let models = parse_models(body);
-        let limits: Vec<(&str, Option<u64>, Option<u64>)> = models
+        let limits: Vec<_> = models
             .iter()
-            .map(|m| (m.id.as_str(), m.context_window, m.max_tokens))
+            .map(|m| (m.id.as_str(), m.context_window, m.max_tokens, m.reasoning))
             .collect();
         assert_eq!(
             limits,
             vec![
-                ("bad", None, None),
-                ("deepseek-ai/DeepSeek-V4.1-Flash-1017", None, None),
-                ("qwen3.8-27b", Some(229376), None),
-                ("zai-org/GLM-5.3", Some(1000000), Some(131072)),
+                ("bad", None, None, None),
+                ("deepseek-ai/DeepSeek-V4.1-Flash-1017", None, None, None),
+                ("qwen3.8-27b", Some(229376), None, None),
+                ("zai-org/GLM-5.3", Some(1000000), Some(131072), None),
             ]
         );
 
@@ -413,6 +527,7 @@ mod tests {
                 id: "glm".into(),
                 context_window: Some(1000000),
                 max_tokens: None,
+                reasoning: None,
             },
             Model::named("new"),
         ];
@@ -483,5 +598,86 @@ mod tests {
         let next = remove(&current, "gone").unwrap().unwrap();
         assert_eq!(ids(&next), vec!["keep"]);
         assert_eq!(remove(&next, "gone").unwrap(), None);
+    }
+
+    #[test]
+    fn nested_openrouter_limits_and_reasoning_are_read() {
+        let body = r#"{"data":[{
+            "id":"anthropic/claude",
+            "top_provider":{"context_length":200000,"max_completion_tokens":64000},
+            "supported_parameters":["temperature","reasoning"]
+        }]}"#;
+        let models = parse_models(body);
+        assert_eq!(models[0].context_window, Some(200000));
+        assert_eq!(models[0].max_tokens, Some(64000));
+        assert_eq!(models[0].reasoning, Some(true));
+    }
+
+    #[test]
+    fn a_typed_context_accepts_tokens_and_suffixes() {
+        assert_eq!(parse_context("1000000"), Some(1_000_000));
+        assert_eq!(parse_context("1M"), Some(1_000_000));
+        assert_eq!(parse_context("1m"), Some(1_000_000));
+        assert_eq!(parse_context("128k"), Some(128_000));
+        assert_eq!(parse_context(" 1,000,000 "), Some(1_000_000));
+        assert_eq!(parse_context("1.5m"), Some(1_500_000));
+        assert_eq!(parse_context(""), None);
+        assert_eq!(parse_context("0"), None);
+        assert_eq!(parse_context("big"), None);
+    }
+
+    #[test]
+    fn a_repeated_id_uses_the_first_declaration_and_only_fills_missing_fields() {
+        let current = r#"{"providers":{"p":{"models":[
+            {"id":"m","contextWindow":200000,"maxTokens":8000,"reasoning":false},
+            {"id":"m","contextWindow":500000,"maxTokens":9000,"reasoning":true}
+        ]}}}"#;
+        let listed = parse_models(r#"[{"id":"m","context_length":1000000},"other"]"#);
+        let kept = keep_declared_limits(current, "p", listed);
+        assert_eq!(kept[0].context_window, Some(1_000_000));
+        assert_eq!(kept[0].max_tokens, Some(8_000));
+        assert_eq!(kept[0].reasoning, Some(false));
+        assert_eq!(kept[1], Model::named("other"));
+    }
+
+    #[test]
+    fn adding_a_provider_again_keeps_a_reasoning_flag_set_by_hand() {
+        let current = r#"{"providers":{"acme":{"models":[
+            {"id":"thinker","reasoning":true,"contextWindow":1000000}
+        ]}}}"#;
+        let kept = keep_declared_limits(current, "acme", vec![Model::named("thinker")]);
+        assert_eq!(kept[0].reasoning, Some(true));
+        assert_eq!(kept[0].context_window, Some(1000000));
+        let listed = vec![Model {
+            id: "thinker".into(),
+            context_window: None,
+            max_tokens: None,
+            reasoning: Some(false),
+        }];
+        assert_eq!(
+            keep_declared_limits(current, "acme", listed)[0].reasoning,
+            Some(false),
+            "the endpoint wins"
+        );
+    }
+
+    #[test]
+    fn confirming_writes_the_context_and_effort_the_review_chose() {
+        let models = confirmed(&[
+            Model::named("plain"),
+            Model {
+                id: "thinker".into(),
+                context_window: Some(1_000_000),
+                max_tokens: None,
+                reasoning: Some(true),
+            },
+        ]);
+        assert_eq!(models[0].context_window, Some(PI_CONTEXT));
+        assert_eq!(models[0].reasoning, Some(false));
+        let entry = entry("Acme", "https://a.b/v1", &models);
+        assert_eq!(entry["models"][0]["contextWindow"], PI_CONTEXT);
+        assert_eq!(entry["models"][0]["reasoning"], false);
+        assert_eq!(entry["models"][1]["contextWindow"], 1_000_000);
+        assert_eq!(entry["models"][1]["reasoning"], true);
     }
 }

@@ -20,9 +20,6 @@ const REPOSITORY: &str = "https://github.com/Gentleman-Programming/gentle-shell-
 const ISSUES: &str = "https://github.com/Gentleman-Programming/gentle-shell-gpui/issues";
 /// The README's license notice: MIT, and the trademark terms that go with it.
 const LICENSE: &str = "https://github.com/Gentleman-Programming/gentle-shell-gpui#license";
-/// The animated scenes' license, the one third-party license file in the
-/// repository.
-const SCENES_LICENSE: &str = "https://github.com/Gentleman-Programming/gentle-shell-gpui/blob/main/crates/app/themes/scenes/LICENSE";
 /// Every crate built into the app, each under the license crates.io lists.
 const DEPENDENCIES: &str =
     "https://github.com/Gentleman-Programming/gentle-shell-gpui/blob/main/Cargo.lock";
@@ -121,18 +118,9 @@ pub(super) fn third_party_section(cx: &App) -> Div {
         language::text(cx, "settings.about.third_party.section"),
         language::text(cx, "settings.about.third_party.description"),
     )
-    .child(
-        actions()
-            .mt_2()
-            .child(link(
-                "about-scenes-license",
-                language::text(cx, "settings.about.scenes_license"),
-                SCENES_LICENSE,
-            ))
-            .child(link(
-                "about-dependencies",
-                language::text(cx, "settings.about.dependencies"),
-                DEPENDENCIES,
-            )),
-    )
+    .child(actions().mt_2().child(link(
+        "about-dependencies",
+        language::text(cx, "settings.about.dependencies"),
+        DEPENDENCIES,
+    )))
 }

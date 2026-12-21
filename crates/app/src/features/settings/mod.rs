@@ -15,6 +15,7 @@ use crate::{
 mod agent_ui;
 mod app;
 mod background;
+mod brandkit;
 mod browser;
 mod bug_report;
 mod changelog;
@@ -23,7 +24,6 @@ mod devices;
 mod diagnostics;
 mod events;
 mod fonts;
-mod hydration;
 mod input_style;
 mod interface;
 mod keyboard;
@@ -109,10 +109,6 @@ pub struct SettingsView {
     package: packages::PackageUiState,
     /// Shared task for package, Gentle Shell and Pi commands.
     _job: Task<()>,
-    /// The Appearance sliders: transparency, blur, opacity.
-    glass: theme::GlassSliders,
-    /// The custom background's sliders and its last pick's note.
-    custom_background: theme::BackgroundControls,
     /// Panel borders' custom color picker.
     panel_border_color: theme::PanelBorderColor,
     /// Pending background-helper policy command and its feedback.
@@ -138,12 +134,8 @@ pub struct SettingsView {
     browsers: browser::Browsers,
     /// Engram's own update.
     engram: upgrade::EngramUpdate,
-    /// Theme: importing and sharing themes.
-    theme_share: theme::ThemeShare,
-    /// Themes: the library's search by name, and its kind filter.
-    theme_search: Entity<InputState>,
-    _theme_search: Subscription,
-    theme_filter: theme::ThemeFilter,
+    bbc_skills: upgrade::SkillsUpdate,
+    brandkit_open: bool,
     /// Fonts: the open picker, its search and cursor.
     fonts: fonts::FontsUi,
     /// Keyboard: the shortcuts list's search and key capture.
@@ -215,18 +207,6 @@ impl SettingsView {
                 _ => {}
             },
         );
-        let theme_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::shared::language::text(
-                cx,
-                "settings.appearance.themes.search",
-            ))
-        });
-        let theme_search_subscription =
-            cx.subscribe(&theme_search, |_, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            });
         let shortcut_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::shared::language::text(
                 cx,
@@ -308,8 +288,6 @@ impl SettingsView {
             package,
             load: loading::SnapshotLoad::default(),
             _job: Task::ready(()),
-            glass: theme::GlassSliders::new(cx),
-            custom_background: theme::BackgroundControls::new(cx),
             panel_border_color: theme::PanelBorderColor::new(window, cx),
             background: background::BackgroundUiState::default(),
             shell_update: upgrade::ShellUpdateUiState::default(),
@@ -323,10 +301,8 @@ impl SettingsView {
             devices: devices::Devices::default(),
             browsers: browser::Browsers::default(),
             engram: upgrade::EngramUpdate::default(),
-            theme_share: theme::ThemeShare::new(window, cx),
-            theme_search,
-            _theme_search: theme_search_subscription,
-            theme_filter: theme::ThemeFilter::default(),
+            bbc_skills: upgrade::SkillsUpdate::default(),
+            brandkit_open: false,
             fonts: fonts::FontsUi::new(window, cx),
             keymap: keyboard::KeymapUi::new(window, cx),
             _session_sub: session
@@ -372,9 +348,6 @@ impl SettingsView {
         let shortcuts = crate::shared::language::text(cx, "settings.keyboard.search");
         self.shortcut_search
             .update(cx, |state, cx| state.set_placeholder(shortcuts, window, cx));
-        let themes = crate::shared::language::text(cx, "settings.appearance.themes.search");
-        self.theme_search
-            .update(cx, |state, cx| state.set_placeholder(themes, window, cx));
         self.fonts.refresh_placeholder(window, cx);
         self.keymap.refresh_placeholder(window, cx);
         self.bug_report.refresh_placeholder(window, cx);
@@ -469,11 +442,9 @@ impl SettingsView {
         self.compact_categories_open = false;
         self.keymap.cancel_capture();
         if self.page != page {
+            self.changelog.visible = false;
             self.page = page;
             self.body_scroll.scroll_to_item(0);
-        }
-        if page == SettingsPage::UpdatesNews && self.changelog.needs_load() {
-            self.load_changelog(cx);
         }
         self.page_opened(page, cx);
         cx.notify();

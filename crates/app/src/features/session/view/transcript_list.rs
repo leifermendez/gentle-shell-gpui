@@ -11,7 +11,8 @@ use gpui_kit::*;
 use super::rail::preview;
 use super::{BubbleText, CardSpec, follows_step, line_count};
 use crate::features::session::attachments;
-use crate::shared::ui;
+use crate::shared::{language, ui};
+use gentle_core::run_panel;
 use gentle_core::scroll::{self, Estimate, RailMark};
 use gentle_core::transcript::{Block, Dirty, Item};
 
@@ -100,6 +101,8 @@ pub(super) struct HeaderKey {
 
 /// Display data derived once per change of an item, not per frame.
 pub(super) enum Prepared {
+    /// Parse BBC details only for visible rows. A new progress event replaces the cache.
+    Factory(OnceCell<Option<Box<gentle_core::bbc::Card>>>),
     /// A tool or shell card's data, built when its row first shows.
     Card(OnceCell<Option<CardSpec>>),
     /// A custom message's line count.
@@ -109,6 +112,52 @@ pub(super) enum Prepared {
     /// An answer's thinking blocks by block index, trimmed when first shown
     /// open (empty for other blocks).
     Thoughts(Vec<OnceCell<SharedString>>),
+}
+
+/// One cached caption for the rail tooltip and the recent activity row.
+pub(super) struct PromptMark {
+    pub index: usize,
+    pub label: SharedString,
+    pub skill: bool,
+}
+
+pub(super) struct ActivityBadge {
+    pub label: SharedString,
+    pub failed: bool,
+}
+
+impl ActivityBadge {
+    fn new(item: &Item, cx: &App) -> Option<Self> {
+        if let Some(badge) = run_panel::bbc_badge(item) {
+            let label = match item {
+                Item::Tool { name, .. } if name == gentle_core::bbc::SUMMARY => {
+                    language::text(cx, "bbc.card.agent")
+                }
+                _ => language::text(cx, "session.run.bbc_skill").replace("{name}", &badge.name),
+            };
+            return Some(Self {
+                label: label.into(),
+                failed: badge.failed,
+            });
+        }
+        let label = match item {
+            Item::Tool { name, .. } => match name.as_str() {
+                "ask_user_choice" => language::text(cx, "session.run.choice"),
+                "ask_user_question" => language::text(cx, "session.run.question"),
+                "powershell" => "PowerShell".to_string(),
+                _ => gentle_core::text::action_title(name),
+            },
+            Item::Shell { .. } | Item::CommandOutput { .. } => {
+                language::text(cx, "session.view.shell")
+            }
+            Item::Custom { kind, .. } => gentle_core::text::action_title(kind),
+            _ => return None,
+        };
+        Some(Self {
+            label: label.into(),
+            failed: false,
+        })
+    }
 }
 
 /// How long after it first shows a row still fades in.
@@ -123,6 +172,11 @@ pub(in crate::features::session) struct TranscriptList {
     header: Option<HeaderKey>,
     /// By transcript index.
     prepared: HashMap<usize, Prepared>,
+    /// Only the last page, independent of full tool card rendering.
+    activity: HashMap<usize, ActivityBadge>,
+    /// One bounded projection per conversation. Live tool updates replace
+    /// the same transcript item until its authoritative result arrives.
+    workflow: Option<(usize, Box<run_panel::workflow::Workflow>)>,
     /// When each animated row first rendered: it animates in only then, not
     /// each time it scrolls back into view.
     born: HashMap<(&'static str, usize), Instant>,
@@ -149,7 +203,7 @@ pub(in crate::features::session) struct TranscriptList {
     estimate: Estimate,
     stale: bool,
     /// Your messages, for the rail: transcript index and tooltip text.
-    marks: Vec<(usize, SharedString)>,
+    marks: Vec<PromptMark>,
     /// The marks laid out (close ones merged), shared with the frame that
     /// paints them, and the `(rail px, content px, mark count)` they were
     /// laid out for; `rail_stale` once row tops moved since.
@@ -228,6 +282,8 @@ impl TranscriptList {
             shape,
             header: None,
             prepared: HashMap::new(),
+            activity: HashMap::new(),
+            workflow: None,
             born: HashMap::new(),
             heights: HashMap::new(),
             weights: Vec::new(),
@@ -260,6 +316,8 @@ impl TranscriptList {
     /// The transcript was replaced: indices name other items now.
     pub(super) fn forget_items(&mut self) {
         self.prepared.clear();
+        self.activity.clear();
+        self.workflow = None;
         self.born.clear();
         self.heights.clear();
         self.weights.clear();
@@ -350,10 +408,9 @@ impl TranscriptList {
         self.rail_stale = false;
         let tops = &self.estimate.tops;
         let scale = rail / content.max(1.);
-        let ys = self
-            .marks
-            .iter()
-            .map(|(ix, _)| (tops.get(ix + 1).copied().unwrap_or(content) * scale).clamp(0., rail));
+        let ys = self.marks.iter().map(|mark| {
+            (tops.get(mark.index + 1).copied().unwrap_or(content) * scale).clamp(0., rail)
+        });
         scroll::rail_marks(ys, Rc::make_mut(&mut self.rail));
     }
 
@@ -363,8 +420,36 @@ impl TranscriptList {
     }
 
     /// Your messages: transcript index and preview, in order.
-    pub(super) fn marks(&self) -> &[(usize, SharedString)] {
+    pub(super) fn marks(&self) -> &[PromptMark] {
         &self.marks
+    }
+
+    pub(super) fn activity_badge(&self, index: usize) -> Option<&ActivityBadge> {
+        self.activity.get(&index)
+    }
+
+    pub(in crate::features::session) fn workflow(&self) -> Option<&run_panel::workflow::Workflow> {
+        self.workflow.as_ref().map(|(_, run)| run.as_ref())
+    }
+
+    /// Never attach an asynchronous read to a new run or a live tool update.
+    pub(in crate::features::session) fn apply_receipts(
+        &mut self,
+        base: u64,
+        updated: run_panel::workflow::Workflow,
+    ) -> bool {
+        let Some((_, current)) = &mut self.workflow else {
+            return false;
+        };
+        if current.issue != updated.issue
+            || current.run_id != updated.run_id
+            || current.revision != Some(base)
+            || updated.revision < current.revision
+        {
+            return false;
+        }
+        **current = updated;
+        true
     }
 
     /// The rail's marks as last laid out ([`Self::lay_rail`]).
@@ -373,24 +458,50 @@ impl TranscriptList {
     }
 
     /// Derive display data for items `from..`.
-    pub(super) fn prepare(&mut self, items: &[Item], from: usize) {
+    pub(super) fn prepare(&mut self, items: &[Item], from: usize, cx: &App) {
         self.stale = true;
         self.weights.resize(from.min(items.len()), TAIL_WEIGHT);
         // Items from `from` on are re-derived; the view re-states their fold.
         self.step_collapsed.retain(|&ix| ix < from);
         self.step_tight.retain(|&ix| ix < from);
         self.groups.retain(|&ix, _| ix < from);
-        let kept = self.marks.partition_point(|(ix, _)| *ix < from);
+        let kept = self.marks.partition_point(|mark| mark.index < from);
         self.marks.truncate(kept);
+        let start = items.len().saturating_sub(run_panel::RECENT_LIMIT);
+        self.activity.retain(|&ix, _| ix >= start && ix < from);
+        if self
+            .workflow
+            .as_ref()
+            .is_some_and(|(ix, _)| *ix >= items.len())
+        {
+            self.workflow = None;
+        }
         let changed = items.get(from..).unwrap_or_default();
         for (ix, item) in (from..).zip(changed) {
+            if ix >= start
+                && let Some(badge) = ActivityBadge::new(item, cx)
+            {
+                self.activity.insert(ix, badge);
+            }
             self.weights.push(scroll::item_weight(item, self.thinking));
             if follows_step(items, ix, self.thinking) {
                 self.step_tight.insert(ix);
             } else {
                 self.step_tight.remove(&ix);
             }
+            let factory = gentle_core::bbc::document(item).is_some();
+            if factory && let Some(run) = run_panel::workflow::Workflow::read(item, self.workflow())
+            {
+                self.workflow = Some((ix, Box::new(run)));
+            } else if self
+                .workflow
+                .as_ref()
+                .is_some_and(|(index, _)| *index == ix)
+            {
+                self.workflow = None;
+            }
             let prepared = match item {
+                _ if factory => Some(Prepared::Factory(OnceCell::new())),
                 Item::Tool { .. } | Item::Shell { .. } => Some(Prepared::Card(OnceCell::new())),
                 Item::Custom { text, .. } => Some(Prepared::Lines(line_count(text))),
                 Item::CommandOutput { notices, .. } => Some(Prepared::Lines(
@@ -400,9 +511,27 @@ impl TranscriptList {
                     // The rail and its tooltip show what was typed, never the
                     // `Attached files:` block: a prompt of files only reads
                     // as their names.
-                    let marks = attachments::summary(text);
-                    if !marks.trim().is_empty() {
-                        self.marks.push((ix, preview(&marks)));
+                    if let Some(skill) = gentle_core::text::skill_preview(text) {
+                        let label = if skill.bbc {
+                            language::text(cx, "session.run.bbc_skill")
+                                .replace("{name}", &skill.name)
+                        } else {
+                            skill.name
+                        };
+                        self.marks.push(PromptMark {
+                            index: ix,
+                            label: label.into(),
+                            skill: true,
+                        });
+                    } else {
+                        let summary = attachments::summary(text);
+                        if !summary.trim().is_empty() {
+                            self.marks.push(PromptMark {
+                                index: ix,
+                                label: preview(&summary),
+                                skill: false,
+                            });
+                        }
                     }
                     Some(Prepared::Bubble(OnceCell::new()))
                 }

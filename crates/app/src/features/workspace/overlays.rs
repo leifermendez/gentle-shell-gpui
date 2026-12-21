@@ -341,10 +341,10 @@ impl Workspace {
                 self.confirm_delete_workspace(index, window, cx)
             }
             PaletteAction::CreateWorkspace { name } => {
-                let root = self.active_cwd(cx);
+                let root = self.root();
                 self.create_workspace(Some(name), root, window, cx);
             }
-            PaletteAction::OpenFolder(folder) => self.show_folder(folder, window, cx),
+            PaletteAction::OpenFolder(folder) => self.open_workspace_folder(folder, window, cx),
             PaletteAction::SelectMachine(fingerprint) => {
                 self.selected_machine = Some(fingerprint);
                 cx.notify();
@@ -1664,7 +1664,6 @@ mod tests {
             crate::shared::backdrop::init(cx);
             crate::features::browser::init(cx);
             crate::features::app_update::init(cx);
-            crate::features::hydration::init(cx);
             cx.bind_keys([KeyBinding::new(
                 "escape",
                 CloseOverlay,
@@ -1734,8 +1733,8 @@ mod tests {
     }
 
     /// A new session (⌘N, the palette's "New session") opens a new agent tab
-    /// in the same workspace and folder, shown and focused; the tab that was
-    /// shown keeps its agent on the same conversation.
+    /// at the workspace root. A tab with its own working folder keeps both
+    /// its folder and its conversation.
     #[gpui::test]
     fn a_new_session_opens_in_a_new_agent_tab(cx: &mut TestAppContext) {
         let root = std::env::temp_dir().join(format!("gs-new-session-tab-{}", std::process::id()));
@@ -1749,7 +1748,8 @@ mod tests {
             title: None,
             served: None,
         };
-        let space = Space::new("A".into(), root.clone());
+        let workspace_root = root.join("missing-workspace");
+        let space = Space::new("A".into(), workspace_root.clone());
         with_workspace(cx, vec![space], 0, move |ws, window, cx| {
             let first = ws.restore_pane_in_space(0, &saved, window, cx).unwrap();
             ws.push_pane_tab(first, window, cx);
@@ -1767,7 +1767,8 @@ mod tests {
             assert_eq!(ws.panes[&new].item.kind, PaneKind::Agent);
             let opened = ws.panes[&new].session.clone().unwrap();
             assert_ne!(opened.entity_id(), shown.entity_id());
-            assert_eq!(opened.read(cx).cwd(), &saved.cwd, "same folder");
+            assert_eq!(opened.read(cx).cwd(), &workspace_root);
+            assert_eq!(shown.read(cx).cwd(), &saved.cwd);
 
             assert_eq!(ws.space().unwrap().tabs[0].leaves(), [first]);
             let kept = ws.panes[&first].session.clone().unwrap();
@@ -1915,6 +1916,45 @@ mod tests {
                 // Closing the screen stops the helper there.
                 cx.update(|window, cx| workspace.update(cx, |ws, cx| ws.close_overlay(window, cx)));
                 assert_eq!(next_record(&mut cx, &relay), wire::login_close("login"));
+            }
+        }
+
+        #[gpui_kit::test]
+        fn retry_reopens_the_same_machine_after_a_silent_provider_list(cx: &mut TestAppContext) {
+            let hello = json!({"type":"hello", "version":1, "login":true});
+            let (workspace, mut cx, _dir, _) = studio(cx, "silent-list", hello.clone());
+            for attempt in 0..2 {
+                let (desktop, relay) = relay_pair();
+                cx.update(|_, cx| {
+                    cx.global_mut::<TestLoginConnections>()
+                        .0
+                        .push_back((desktop, hello.clone()));
+                });
+                if attempt == 0 {
+                    cx.update(|window, cx| {
+                        workspace.update(cx, |ws, cx| ws.open_providers(window, cx))
+                    });
+                } else {
+                    let at = cx.debug_bounds("providers-retry").unwrap().center();
+                    cx.simulate_click(at, gpui_kit::Modifiers::none());
+                }
+                assert_eq!(next_record(&mut cx, &relay), wire::login_open("login"));
+                relay.send(&wire::login_opened("login")).unwrap();
+                assert_eq!(
+                    next_record(&mut cx, &relay),
+                    wire::login_input("login", &pi_rpc::LoginRequest::List)
+                );
+                assert!(cx.debug_bounds("providers-retry").is_none());
+                if attempt == 0 {
+                    cx.executor().advance_clock(Duration::from_secs(13));
+                    assert_eq!(next_record(&mut cx, &relay), wire::login_close("login"));
+                    assert!(cx.debug_bounds("providers-loading").is_none());
+                } else {
+                    cx.update(|window, cx| {
+                        workspace.update(cx, |ws, cx| ws.close_overlay(window, cx))
+                    });
+                    assert_eq!(next_record(&mut cx, &relay), wire::login_close("login"));
+                }
             }
         }
 

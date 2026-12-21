@@ -1,0 +1,14 @@
+---
+description: Validar, hacer commit local y dejar BBC Shell abierto con una sola ventana y el perfil habitual
+alwaysApply: true
+---
+
+# Flujo de trabajo de BBC Shell
+
+- Prioriza la precisión, el rendimiento y el tiempo del usuario. Reutiliza compilaciones vigentes, compila solo lo necesario y verifica el resultado antes de entregarlo.
+- Al terminar cada tarea con cambios, valida según `AGENTS.md` y haz commit local solo de los cambios de la tarea, sin esperar otra petición. No hagas push sin autorización. Si falla una validación, no hagas commit ni sustituyas la versión abierta.
+- Tras el commit, deja la versión actualizada de BBC Shell abierta para probarla. Si ya está abierta y al día, conserva la sesión (por ejemplo, si solo cambiaron reglas o documentación). Las consultas sin cambios no requieren commit ni apertura.
+- Si hace falta actualizar la ventana, prepara primero la compilación. Cierra la anterior de forma normal, espera a que salga y abre una sola vez el ejecutable nuevo sin argumentos, con el perfil habitual. No heredes variables de una prueba aislada.
+- En Windows, inicia `target\debug\gentle-shell-gpui.exe` sin `GENTLE_SHELL_GPUI_DATA_DIR` temporal para recuperar los espacios de trabajo de `%APPDATA%\bbc-shell`. Comprueba la ruta del proceso y que la ventana responda.
+- No fuerces el cierre, interrumpas agentes, sobrescribas la instalación ni edites la configuración del usuario. Respeta las confirmaciones de salida.
+- Para pruebas automatizadas, usa siempre una instancia aislada según `AGENTS.md`. No envíes clics ni teclas a la ventana del usuario.

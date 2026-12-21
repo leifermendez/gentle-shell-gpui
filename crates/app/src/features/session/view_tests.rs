@@ -52,7 +52,7 @@ fn response(request_id: &str, data: Value) -> UiRequest {
 
 /// A tab in a headless window that never starts a backend (drawing a tab
 /// starts one otherwise).
-fn tab(cx: &mut TestAppContext) -> (Entity<SessionView>, &mut VisualTestContext) {
+pub(super) fn tab(cx: &mut TestAppContext) -> (Entity<SessionView>, &mut VisualTestContext) {
     tab_in(cx, std::env::temp_dir())
 }
 
@@ -2649,6 +2649,86 @@ fn context_ring_replaces_legacy_context_meter(cx: &mut TestAppContext) {
 struct SizedSession {
     session: Entity<SessionView>,
     width: f32,
+}
+
+fn factory_history(
+    view: &mut SessionView,
+    cx: &mut Context<SessionView>,
+    block: Value,
+    actions: Value,
+) {
+    view.transcript.load_messages(&[
+        json!({"role":"assistant","content":[{"type":"toolCall","id":"factory","name":"bbc_view","arguments":{}}]}),
+        json!({"role":"toolResult","toolCallId":"factory","content":[{"type":"text","text":"BBC daily"}],
+            "details":{"bbc":{"schema":"bbc.view/v1","command":"daily","locale":"en","title":"Daily",
+                "blocks":[block],"actions":actions}}}),
+    ]);
+    view.sync_view(cx);
+    cx.notify();
+}
+
+#[gpui::test]
+fn factory_choices_only_fill_an_empty_draft(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    view.update(cx, |view,cx| factory_history(view,cx,
+        json!({"type":"header","text":"Report","fallback":"Report"}),
+        json!([{"kind":"choice","id":"decision","label":"Next step?","command":"bbc sweep apply",
+            "options":[{"value":"a","label":"Plan"},{"value":"b","label":"Stop"}]}])));
+    assert!(drawn(cx, "bbc-card-1"));
+    click(cx, "bbc-pick-1-0-0");
+    let initial = composer_text(&view, cx);
+    assert!(
+        initial.contains("Plan") && initial.contains("Next step?") && !initial.contains("apply")
+    );
+    click(cx, "bbc-pick-1-0-1");
+    assert_eq!(composer_text(&view, cx), initial);
+    type_in_composer(&view, cx, "My own draft");
+    click(cx, "bbc-pick-1-0-0");
+    assert_eq!(composer_text(&view, cx), "My own draft");
+    assert_eq!(sent_prompts(&view, cx), 0);
+}
+
+#[gpui::test]
+fn factory_tables_follow_split_width_and_interface_size(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let (root,cx) = cx.add_window_view(|window,cx| {
+        let session = cx.new(|cx| {
+            let mut view = SessionView::new(std::env::temp_dir(),None,window,cx,false);
+            view.backend.started = true;
+            factory_history(&mut view,cx,json!({"type":"table","columns":[
+                {"key":"issue","label":"Issue"},{"key":"owner","label":"Owner"},{"key":"status","label":"State"}],
+                "rows":[{"issue":"Fix","owner":"Team","status":"Open"}],"fallback":"Fix"}),json!([]));
+            view
+        });
+        SizedSession {session,width:700.}
+    });
+    for rem in [12.8, 16., 24.] {
+        cx.update(|window, _| window.set_rem_size(px(rem)));
+        for width in [700., 320.] {
+            root.update(cx, |root, cx| {
+                root.width = width;
+                root.session.update(cx, |view, cx| {
+                    view.pane_width.set(width);
+                    cx.notify();
+                });
+                cx.notify();
+            });
+            let selector = if width < 400. {
+                "bbc-table-true"
+            } else {
+                "bbc-table-false"
+            };
+            assert!(drawn(cx, selector), "{rem} / {width}");
+            let bounds = cx.debug_bounds(selector).unwrap();
+            assert!(
+                f32::from(bounds.left()) >= 0. && f32::from(bounds.right()) <= width,
+                "{bounds:?}"
+            );
+        }
+    }
 }
 
 impl gpui_kit::Render for SizedSession {
@@ -5586,6 +5666,29 @@ fn a_command_typed_in_full_still_opens_on_enter(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&tab.view, cx), "");
 }
 
+#[gpui::test]
+fn bundled_command_completes_short_and_sends_the_native_skill(cx: &mut TestAppContext) {
+    let (tab, cx) = slash_tab(&["skill:daily"], cx);
+    tab.view.update(cx, |view, _| {
+        view.skill_sources.insert(
+            "skill:daily".into(),
+            gentle_core::skill_source::SkillSource::BbcCommand,
+        );
+    });
+    type_in_composer(&tab.view, cx, "/dail");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(composer_text(&tab.view, cx), "/daily ");
+    assert_eq!(sent_prompts(&tab.view, cx), 0);
+    tab.view.update(cx, |view, cx| {
+        view.send_prompt("/daily my project".into(), cx);
+        assert_eq!(
+            view.live.pending.as_ref().unwrap().text,
+            "/skill:daily my project"
+        );
+    });
+}
+
 /// S3: picking a skill leaves its own `/skill:name` in the prompt as one
 /// inline reference marked for the composer, the caret after it for the
 /// instructions; nothing opens and nothing is sent.
@@ -5833,11 +5936,6 @@ const FAKE_BACKEND: &str = r#"while IFS= read -r line; do
         continue
       fi
       data='{}' ;;
-    *'"type":"prompt"'*) if [ -e "${1%/*}/prompts-handled" ]; then
-        data='{"disposition":"handled"}'
-      else
-        data='{}'
-      fi ;;
     *) data='{}' ;;
   esac
   printf '{"type":"response","id":"%s","success":true,"data":%s}\n' "$id" "$data"
@@ -6081,7 +6179,6 @@ fn extension_select_long_consent_scrolls_and_returns_original_option(cx: &mut Te
     );
 }
 
-#[cfg(unix)]
 fn user_texts(view: &Entity<SessionView>, cx: &mut VisualTestContext) -> Vec<String> {
     view.read_with(cx, |view, _| {
         view.transcript
@@ -6418,17 +6515,13 @@ impl gpui_kit::Render for Pane {
     }
 }
 
-/// A pane whose tab has a ready backend and its composer focused, with
-/// typing kisses on (the default) unless `reduce_motion`.
+/// A ready, focused composer after its focus pulse has settled.
 #[cfg(unix)]
-fn typing_pane(
-    cx: &mut TestAppContext,
-    reduce_motion: bool,
-) -> (Entity<SessionView>, &mut VisualTestContext, Backend) {
+fn typing_pane(cx: &mut TestAppContext) -> (Entity<SessionView>, &mut VisualTestContext, Backend) {
     use gpui_kit::AppContext as _;
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_reduce_motion(reduce_motion);
+        cx.set_reduce_motion(false);
     });
     let cwd = std::env::temp_dir();
     let (pane, cx) = cx.add_window_view(|window, cx| {
@@ -6466,61 +6559,15 @@ fn frames_for(span: std::time::Duration, cx: &mut VisualTestContext) -> usize {
     asked
 }
 
-/// Typing blows a kiss from the caret; it flies while it lives (frames are
-/// asked for) and lands after its 900 ms (none are).
+/// Once the caret has moved, normal typing must not start a frame loop.
 #[cfg(unix)]
 #[gpui::test]
-fn a_typed_kiss_rises_from_the_caret_and_lands(cx: &mut TestAppContext) {
-    let (view, cx, backend) = typing_pane(cx, false);
-    let caret = view.read_with(cx, |view, cx| {
-        let caret = view.composer.read(cx).prepaint_caret_geometry();
-        caret
-            .expect("the composer was drawn")
-            .cursor_bounds()
-            .origin
-    });
+fn typing_settles_after_the_caret_moves(cx: &mut TestAppContext) {
+    let (view, cx, backend) = typing_pane(cx);
     cx.simulate_keystrokes("a");
-    let blown: Vec<_> = view.read_with(cx, |view, _| {
-        view.kisses.iter().map(|(_, at, _)| *at).collect()
-    });
-    assert_eq!(blown, [caret]);
-    assert!(frames_for(std::time::Duration::from_millis(200), cx) > 0);
-    frames_for(std::time::Duration::from_millis(900), cx);
-    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
-    backend.stop(&view, cx);
-}
-
-/// With reduced motion the composer blows no kiss and asks for no frame.
-#[cfg(unix)]
-#[gpui::test]
-fn reduced_motion_blows_no_kiss(cx: &mut TestAppContext) {
-    let (view, cx, backend) = typing_pane(cx, true);
-    cx.simulate_keystrokes("a");
-    assert!(view.read_with(cx, |view, _| view.kisses.is_empty()));
-    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
-    backend.stop(&view, cx);
-}
-
-/// A kiss's flight redraws only the tab's live layer: the conversation is
-/// drawn for the keystroke and reused from its cache while the kiss flies.
-#[cfg(unix)]
-#[gpui::test]
-fn a_typed_kiss_redraws_only_the_live_layer(cx: &mut TestAppContext) {
-    let (view, cx, backend) = typing_pane(cx, false);
-    let renders = || super::view::RENDERS.with(std::cell::Cell::get);
-    cx.simulate_keystrokes("a");
-    // The keystroke draws the tab, and so does the next frame: an edit
-    // leaves it to draw once more, as the text area reports its moved caret
-    // while it paints (gpui-base's input element), kiss or no kiss.
-    assert!(cx.update(|window, cx| window.simulate_next_frame(cx)) > 0);
+    cx.update(|window, cx| window.simulate_next_frame(cx));
     cx.run_until_parked();
-    let flying = renders();
-    assert!(frames_for(std::time::Duration::from_secs(1), cx) > 0);
-    assert_eq!(
-        renders() - flying,
-        0,
-        "SessionView renders during the flight"
-    );
+    assert_eq!(composer_text(&view, cx), "a");
     assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
     backend.stop(&view, cx);
 }
@@ -6956,6 +7003,415 @@ fn a_path_the_agent_just_wrote_shows_in_its_answer(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[gpui::test]
+fn recent_activity_badges_expanded_skills_without_changing_the_message(cx: &mut TestAppContext) {
+    use gentle_core::transcript::Item;
+    let (view, cx) = rooted_tab(cx);
+    let daily = "<skill name=\"daily\" location=\"E:\\Projects\\repo\\.agents\\skills\\daily\\SKILL.md\">\nRun @bbcsoftwarefactory/cli daily\n</skill>\n\n#42";
+    let load = |cx: &mut VisualTestContext, message: &str| {
+        view.update(cx, |view, cx| {
+            view.transcript.load_messages(&[
+                json!({"role":"user","content":[{"type":"text","text":message}]}),
+            ]);
+            view.sync_view(cx);
+            cx.notify();
+        });
+    };
+    load(cx, daily);
+    for (width, rem) in [(1440., 16.), (390., 24.), (1800., 24.), (960., 12.8)] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        let visible = drawn(cx, "run-badge-BBC Daily");
+        assert_eq!(visible, width > 390., "{width} / {rem}");
+        if let Some(badge) = cx.debug_bounds("run-badge-BBC Daily") {
+            let run = cx.debug_bounds("run-panel").unwrap();
+            assert!(badge.left() >= run.left() && badge.right() <= run.right());
+        }
+    }
+    view.read_with(cx, |view, _| {
+        assert!(matches!(&view.transcript.items[0],Item::User { text, .. } if text == daily));
+    });
+    load(cx, "Explain <skill name=\"daily\" location=\"/example\">");
+    assert!(!drawn(cx, "run-badge-BBC Daily"));
+}
+
+#[gpui::test]
+fn recent_activity_uses_badges_for_shell_and_native_reports(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    view.update(cx, |view, cx| {
+        view.transcript.load_messages(&[
+            json!({"role":"bashExecution","command":"cd /e/private && bbc factory run --issue 7",
+                "output":"{\"state\":\"error\",\"code\":\"REPO_REQUIRED\"}","exitCode":0}),
+            json!({"role":"assistant","content":[
+                {"type":"toolCall","id":"q","name":"bash","arguments":{"command":"npx -y @bbcsoftwarefactory/cli triage-question --question private"}},
+                {"type":"toolCall","id":"t","name":"bash","arguments":{"command":"cd /e/Projects/bbc-landing && git status"}},
+                {"type":"toolCall","id":"c","name":"ask_user_choice","arguments":{}},
+                {"type":"toolCall","id":"m","name":"bbc_view","arguments":{"operation":"factory-metrics"}}
+            ]}),
+            json!({"role":"toolResult","toolCallId":"q","content":[{"type":"text","text":"Unknown command: private"}],"isError":true}),
+            json!({"role":"toolResult","toolCallId":"t","content":[]}),
+            json!({"role":"toolResult","toolCallId":"c","content":[]}),
+            json!({"role":"toolResult","toolCallId":"m","content":[]}),
+            json!({"role":"assistant","content":[{"type":"text","text":"Done"}]}),
+        ]);
+        view.sync_view(cx);
+        cx.notify();
+    });
+    for (width, rem) in [(1440., 16.), (390., 24.), (1800., 24.), (960., 12.8)] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        assert_eq!(drawn(cx, "run-panel"), width > 390.);
+        if let Some(panel) = cx.debug_bounds("run-panel") {
+            for selector in [
+                "run-badge-BBC Factory",
+                "run-badge-BBC Triage Question",
+                "run-badge-Bash",
+                "run-badge-Ask User Choice",
+                "run-badge-BBC Factory Metrics",
+                "run-badge-Agent",
+            ] {
+                let badge = cx
+                    .debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("missing {selector}"));
+                assert!(badge.left() >= panel.left() && badge.right() <= panel.right());
+            }
+            assert!(
+                drawn(cx, "run-error-0"),
+                "Factory returned an error despite shell exit 0"
+            );
+            assert!(drawn(cx, "run-error-1"));
+            assert!(!drawn(cx, "run-error-2"));
+        }
+    }
+}
+
+#[gpui::test]
+fn factory_progress_restores_and_fits_without_covering_chat(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    view.update(cx, |view, cx| {
+        view.transcript.load_messages(&[
+            json!({"role":"assistant","content":[{"type":"toolCall","id":"a","name":"bash",
+                "arguments":{"command":"bbc --contract factory run --issue 8 --progress --apply"}}]}),
+            json!({"role":"toolResult","toolCallId":"a","content":[],"details":{"bbc":{
+                "schema":"bbc.output/v1","command":"factory","status":"ok","exit_code":0,
+                "data":{"issue":"org/project#8","run_id":"issue-8","revision":7,"until":"pr-ready",
+                    "lane":"standard","stages":["issue-reviewer","specify","claim","reproduce"],
+                    "next_stage":"implement","state":"paused",
+                    "metrics":{"tokens":1200,"dispatched":7,"duration_ms":1234}}
+            }}}),
+        ]);
+        view.sync_view(cx);
+        cx.notify();
+    });
+    for (width, rem, wide) in [
+        (1440., 16., true),
+        (390., 24., false),
+        (720., 12.8, false),
+        (1800., 24., true),
+        (960., 12.8, true),
+    ] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        assert!(drawn(cx, "factory-progress"));
+        let progress = cx.debug_bounds("factory-progress").unwrap();
+        assert!(progress.left() >= px(0.) && progress.right() <= px(width));
+        assert_eq!(drawn(cx, "run-panel"), wide);
+        assert_eq!(drawn(cx, "factory-next-4"), wide);
+        if let Some(panel) = cx.debug_bounds("run-panel") {
+            assert!(progress.right() <= panel.left());
+            let next = cx.debug_bounds("factory-next-4").unwrap();
+            assert!(next.left() >= panel.left() && next.right() <= panel.right());
+            assert!(drawn(cx, "factory-goal"));
+        }
+    }
+    view.update(cx, |view, cx| {
+        view.transcript
+            .load_messages(&[json!({"role":"user","content":"ordinary chat"})]);
+        view.sync_view(cx);
+        cx.notify();
+    });
+    assert!(!drawn(cx, "factory-progress"));
+    assert!(!drawn(cx, "factory-next-4"));
+    assert!(drawn(cx, "run-panel"));
+}
+
+fn work_on(view: &Entity<SessionView>, cx: &mut VisualTestContext, subject: Option<Mention>) {
+    view.update(cx, |view, cx| {
+        view.git.work.record = gentle_core::git::work_subjects::Record {
+            subjects: subject.into_iter().collect(),
+            removed: Vec::new(),
+            selected: subject,
+        };
+        cx.notify();
+    });
+}
+
+fn resize_to(cx: &mut VisualTestContext, width: f32, rem: f32) {
+    cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+    cx.update(|window, cx| {
+        gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+        window.set_rem_size(px(rem));
+    });
+}
+
+#[gpui::test]
+fn factory_issue_panel_shows_the_route_before_any_report(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    view.update(cx, |view, cx| {
+        view.transcript
+            .load_messages(&[json!({"role":"user","content":"Preview Factory for issue 4242"})]);
+        view.sync_view(cx);
+    });
+    work_on(&view, cx, Some(Mention::Issue(4242)));
+    view.read_with(cx, |view, _| {
+        assert!(view.list.workflow().is_none());
+        assert_eq!(
+            gentle_core::run_panel::activity(&view.transcript.items)
+                .recent
+                .len(),
+            1
+        );
+    });
+    for (width, rem, wide) in [
+        (1440., 16., true),
+        (390., 24., false),
+        (720., 12.8, false),
+        (1800., 24., true),
+        (960., 12.8, true),
+    ] {
+        resize_to(cx, width, rem);
+        view.update(cx, |_, cx| cx.notify());
+        assert_eq!(drawn(cx, "run-panel"), wide, "{width}px at {rem}");
+        assert!(!drawn(cx, "factory-progress"), "no run was reported");
+        assert_eq!(drawn(cx, "factory-pending-0"), wide);
+        assert_eq!(drawn(cx, "factory-pending-11"), wide);
+        assert!(!drawn(cx, "factory-next-0"));
+        assert!(
+            !drawn(cx, "factory-pending-12"),
+            "activity follows the route"
+        );
+        if let Some(panel) = cx.debug_bounds("run-panel") {
+            for key in ["factory-pending-0", "factory-pending-11"] {
+                let row = cx.debug_bounds(key).unwrap();
+                assert!(row.left() >= panel.left() && row.right() <= panel.right());
+            }
+        }
+    }
+    work_on(&view, cx, Some(Mention::PullRequest(4242)));
+    assert!(
+        !drawn(cx, "factory-pending-0"),
+        "a pull request is not an issue"
+    );
+    work_on(&view, cx, None);
+    assert!(!drawn(cx, "factory-pending-0"));
+    assert!(drawn(cx, "run-panel"));
+}
+
+#[gpui::test]
+fn factory_issue_panel_dims_the_steps_after_an_early_report(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    let report = "{\"schema\":\"bbc.output/v1\",\"command\":\"factory\",\"status\":\"error\",\"exit_code\":1,\"error\":{\"code\":\"COMMAND_FAILED\"},\"data\":{\"issue\":\"o/r#7\",\"run_id\":\"issue-7\",\"revision\":1,\"until\":\"pr-ready\",\"state\":\"blocked\",\"next_stage\":null,\"lane\":\"unknown\",\"stages\":[\"issue-reviewer\"],\"metrics\":{\"stages\":[{\"stage\":\"issue-reviewer\",\"status\":\"blocked\"}],\"dispatched\":1}}}";
+    view.update(cx, |view, cx| {
+        view.transcript.load_messages(&[json!({
+            "role": "custom", "customType": "gentle-jobs.notice", "display": true,
+            "content": format!("Background job job-1 exited with code 1.\nCommand: bbc --contract factory run --issue 7 --repo o/r --progress --apply --until pr-ready\nLast output:\n{report}"),
+            "details": {"gentleJobs": {"jobId": "job-1", "status": "exited"}}
+        })]);
+        view.sync_view(cx);
+    });
+    work_on(&view, cx, Some(Mention::Issue(7)));
+    view.read_with(cx, |view, _| {
+        let run = view.list.workflow().unwrap();
+        assert_eq!((run.lane, run.phases.len()), (None, 1), "kept as validated");
+    });
+    for (width, rem, wide) in [(1440., 16., true), (390., 24., false), (960., 12.8, true)] {
+        resize_to(cx, width, rem);
+        view.update(cx, |_, cx| cx.notify());
+        assert!(drawn(cx, "factory-progress"));
+        assert_eq!(drawn(cx, "run-panel"), wide);
+        assert!(
+            !drawn(cx, "factory-pending-0"),
+            "the blocked step is not pending"
+        );
+        assert_eq!(drawn(cx, "factory-pending-1"), wide);
+        assert_eq!(drawn(cx, "factory-pending-11"), wide);
+        assert!(!drawn(cx, "factory-pending-12"));
+    }
+}
+
+#[gpui::test]
+fn factory_background_job_notice_replaces_recent_activity(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    let notice = "Background job job-2 exited with code 1.\nCommand: bbc --contract factory run --issue 890 --repo builberbot/builderbot-cloud --progress --apply --until pr-ready\nLast output:\n{\"schema\":\"bbc.output/v1\",\"command\":\"factory\",\"status\":\"error\",\"exit_code\":1,\"error\":{\"code\":\"COMMAND_FAILED\"},\"data\":{\"issue\":\"builberbot/builderbot-cloud#890\",\"run_id\":\"issue-890\",\"revision\":1,\"until\":\"pr-ready\",\"state\":\"blocked\",\"next_stage\":null,\"lane\":\"unknown\",\"stages\":[\"issue-reviewer\"],\"metrics\":{\"stages\":[{\"stage\":\"issue-reviewer\",\"status\":\"blocked\"}],\"dispatched\":1}}}";
+    view.update(cx, |view, cx| {
+        view.transcript.load_messages(&[json!({
+            "role": "custom",
+            "customType": "gentle-jobs.notice",
+            "display": true,
+            "content": notice,
+            "details": {"gentleJobs": {"jobId": "job-2", "status": "exited"}}
+        })]);
+        view.sync_view(cx);
+        cx.notify();
+    });
+    cx.simulate_resize(gpui_kit::size(px(1440.), px(900.)));
+    view.update(cx, |_, cx| cx.notify());
+    assert!(drawn(cx, "factory-progress"));
+    assert!(drawn(cx, "run-panel"));
+    view.read_with(cx, |view, _| {
+        let run = view.list.workflow().unwrap();
+        assert_eq!(run.phases[0].id, "issue-reviewer");
+        assert!(matches!(
+            run.state,
+            gentle_core::run_panel::workflow::State::Blocked
+        ));
+    });
+    let comments = [
+        ("issue-reviewer", "specify", 5),
+        ("specify", "claim", 8),
+        ("claim", "risk-scout", 4),
+        ("risk-scout", "reproduce", 11),
+    ].into_iter().enumerate().map(|(i, (stage, next, count))| {
+        let rev = i + 2;
+        let hash = "b".repeat(64);
+        let retry = if i == 0 { "\n\nSupersedes revision 1 · receipt 1234" } else { "" };
+        json!({
+            "url": format!("https://github.com/builberbot/builderbot-cloud/issues/890#issuecomment-{rev}"),
+            "viewerDidAuthor": true,
+            "body":format!("<!-- bbc.orchestrator/v1 issue-890 {rev} {hash} -->\n\n**BBC · issue-890 · {rev} · {stage}**\n\nResult `completed` · Risk `high-risk` · Evidence {count}{retry}\n\nNext `{next}`")
+        })
+    }).collect::<Vec<_>>();
+    view.update(cx, |view, cx| {
+        let update = view
+            .list
+            .workflow()
+            .unwrap()
+            .with_receipts(&json!(comments).to_string())
+            .unwrap();
+        assert!(view.list.apply_receipts(1, update.clone()));
+        assert!(!view.list.apply_receipts(1, update), "reject a late read");
+        cx.notify();
+    });
+    for (width, rem, wide) in [
+        (1440., 16., true),
+        (390., 24., false),
+        (720., 12.8, false),
+        (1800., 24., true),
+        (960., 12.8, true),
+    ] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        assert!(drawn(cx, "factory-progress"));
+        assert_eq!(drawn(cx, "factory-next-4"), wide);
+        assert!(!drawn(cx, "factory-receipt-1"));
+        if let Some(panel) = cx.debug_bounds("run-panel") {
+            for key in [
+                "factory-receipt-2",
+                "factory-receipt-3",
+                "factory-receipt-4",
+                "factory-receipt-5",
+            ] {
+                let row = cx.debug_bounds(key).unwrap();
+                assert!(row.left() >= panel.left() && row.right() <= panel.right());
+            }
+        }
+    }
+}
+
+/// The diagram is a presentation of the same session, even in a split-size
+/// pane. Paging and returning to chat must not replace the loaded messages.
+#[gpui::test]
+fn activity_lanes_follow_the_pane_and_preserve_chat(cx: &mut TestAppContext) {
+    use gentle_core::transcript::{Block, Item};
+    let (view, cx) = rooted_tab(cx);
+    cx.update(|_, cx| {
+        super::todo_style::set_test_style(gentle_core::todo_view::TodoStyle::Island, cx)
+    });
+    view.update(cx, |view, cx| {
+        view.apply_todo(
+            vec![gentle_core::tools::TodoTask {
+                title: "Implement".into(),
+                status: "in_progress".into(),
+                note: None,
+            }],
+            cx,
+        );
+        view.transcript.items = (0..16)
+            .map(|i| Item::Assistant {
+                blocks: vec![Block::Text(format!("reply {i}"))],
+                streaming: false,
+                error: None,
+            })
+            .collect();
+        view.transcript.touch_all();
+        cx.notify();
+    });
+    for (width, rem) in [(1440., 16.), (390., 24.), (720., 12.8)] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            assert_eq!(window.rem_size(), px(rem));
+        });
+        assert!(drawn(cx, "activity-diagram"));
+        let button = cx.debug_bounds("activity-diagram").unwrap();
+        let pane = cx.debug_bounds(super::view::DROP_TARGET).unwrap();
+        let run = cx.debug_bounds("run-panel");
+        assert_eq!(run.is_some(), width == 1440.);
+        if let Some(run) = run {
+            assert!(!drawn(cx, "todo-island-checklist"));
+            assert_eq!(run.size.width, px(340.));
+            assert!(
+                pane.right() <= run.left(),
+                "the run column must not cover chat"
+            );
+        } else {
+            let tasks = cx.debug_bounds("todo-island-checklist").unwrap();
+            let messages = cx.debug_bounds("transcript-viewport").unwrap();
+            assert!(tasks.bottom() <= messages.top(), "tasks overlap chat");
+        }
+        assert!(
+            button.left() >= pane.left()
+                && button.right() <= pane.right()
+                && button.right() <= px(width),
+            "{button:?} outside {pane:?} at {width} / {rem}"
+        );
+        click(cx, "activity-diagram");
+        assert!(drawn(cx, "lane-item-15"));
+        assert!(!drawn(cx, "run-panel"));
+        if width > 1000. {
+            click(cx, "lanes-back");
+            assert!(!drawn(cx, "lane-item-15"));
+            click(cx, "lanes-forward");
+            assert!(drawn(cx, "lane-item-15"));
+        }
+        click(cx, "activity-chat");
+        assert!(!drawn(cx, "lane-item-15"));
+        assert_eq!(view.read_with(cx, |v, _| v.transcript.items.len()), 16);
+    }
+}
+
 /// At full width the conversation and the composer take the pane's room
 /// instead of the reading column's; back at reading width they narrow again.
 #[gpui::test]
@@ -6964,6 +7420,7 @@ fn full_width_gives_the_conversation_the_pane(cx: &mut TestAppContext) {
     use gentle_core::transcript::{Block, Item};
 
     let (view, cx) = rooted_tab(cx);
+    cx.update(|_, cx| super::chat_width::set_test_width(ChatWidth::Reading, cx));
     cx.simulate_resize(gpui_kit::size(px(1600.), px(900.)));
     view.update_in(cx, |view, _, cx| {
         view.transcript.items.push(Item::Assistant {
@@ -6995,9 +7452,9 @@ fn full_width_gives_the_conversation_the_pane(cx: &mut TestAppContext) {
     assert!(reading <= px(760.), "the reading column: {reading:?}");
 
     cx.update(|_, cx| super::chat_width::set_test_width(ChatWidth::Full, cx));
-    let (full, _) = widths(cx);
+    let (full, current_pane) = widths(cx);
     assert!(
-        full > px(1400.) && full < pane,
+        full > reading && current_pane == pane && full > pane - px(110.) && full < pane,
         "the pane less its margins: {full:?}"
     );
 
@@ -7440,6 +7897,21 @@ fn card_on(
         view.git.work.read_for = Some((branch.into(), subject));
         view.git.work.pull_request =
             pr.map(|json| gentle_core::git::pull_request::parse(json).unwrap());
+        if let Mention::Issue(number) = subject {
+            view.git.work.issue = Some(gentle_core::git::issues::Issue {
+                number,
+                title: "Release automation".into(),
+                state: gentle_core::git::issues::State::Open,
+                labels: Vec::new(),
+                assignees: Vec::new(),
+                author: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+                url: format!("https://github.com/o/r/issues/{number}"),
+                pull_requests: Vec::new(),
+                body: None,
+            });
+        }
         cx.notify();
     });
 }
@@ -7460,11 +7932,14 @@ fn the_issue_card_unfolds_and_its_header_folds_it(cx: &mut TestAppContext) {
     // No pull request yet: the card offers to open one.
     assert!(drawn(cx, "work-card-create-pr"));
     assert!(!drawn(cx, "work-card-open-pr"));
-    click(cx, "work-card-header");
+    click(cx, "work-card-fold");
     assert!(drawn(cx, "work-card-header"));
     assert!(!drawn(cx, "work-card-create-pr"));
-    click(cx, "work-card-header");
+    click(cx, "work-card-fold");
     assert!(drawn(cx, "work-card-create-pr"));
+    // The issue was read: its title is on the card, and GitHub opens from it.
+    assert!(drawn(cx, "work-card-title"));
+    assert!(drawn(cx, "work-card-github"));
 }
 
 #[gpui::test]
@@ -7747,197 +8222,6 @@ fn a_tab_without_an_issue_has_no_card(cx: &mut TestAppContext) {
     let (view, cx) = tab(cx);
     card_on(&view, cx, "main", Mention::Issue(1), None);
     assert!(!drawn(cx, "work-card"));
-}
-
-/// A `gentle-bit.state` record, or its clearing (no lines).
-fn bit_state(state: Option<Value>) -> UiRequest {
-    UiRequest {
-        id: "ui-1".into(),
-        timeout: None,
-        method: UiMethod::SetWidget {
-            key: gentle_core::bit::STATE_WIDGET.into(),
-            lines: state.map(|s| vec![s.to_string()]),
-            placement: None,
-        },
-    }
-}
-
-fn feed_bit(view: &Entity<SessionView>, cx: &mut VisualTestContext, state: Option<Value>) {
-    view.update_in(cx, |view, window, cx| {
-        view.handle_batch(vec![pi_rpc::Incoming::Ui(bit_state(state))], window, cx);
-    });
-}
-
-#[gpui::test]
-fn the_tab_keeps_bits_state_and_draws_it(cx: &mut TestAppContext) {
-    let (view, cx) = tab(cx);
-    assert!(!drawn(cx, "bit-avatar"));
-    feed_bit(
-        &view,
-        cx,
-        Some(json!({
-            "state": "waiting",
-            "summary": {"progress": "4 of 5 done", "task": "#962 model picker", "next": "Open the PR"},
-            "settings": {"model": "auto", "dailyCapUsd": 3, "refresh": "manual"},
-        })),
-    );
-    view.read_with(cx, |view, cx| {
-        let bit = view.bit.read(cx);
-        let state = bit.snapshot().expect("the tab keeps Bit's state");
-        assert_eq!(state.state, gentle_core::bit::State::Waiting);
-        assert_eq!(state.summary.as_ref().unwrap().task, "#962 model picker");
-        assert_eq!(state.settings.daily_cap_usd, 3.);
-        assert_eq!(state.settings.refresh, gentle_core::bit::Refresh::Manual);
-        // Not a status chip like other extensions' widgets.
-        assert!(
-            !view
-                .extension
-                .widgets
-                .contains_key(gentle_core::bit::STATE_WIDGET)
-        );
-    });
-    assert!(drawn(cx, "bit-avatar"));
-}
-
-#[gpui::test]
-fn a_cleared_bit_widget_hides_bit(cx: &mut TestAppContext) {
-    let (view, cx) = tab(cx);
-    feed_bit(&view, cx, Some(json!({"state": "green"})));
-    assert!(drawn(cx, "bit-avatar"));
-    feed_bit(&view, cx, None);
-    view.read_with(cx, |view, cx| {
-        assert!(view.bit.read(cx).snapshot().is_none())
-    });
-    assert!(!drawn(cx, "bit-avatar"));
-    // A line that isn't a state hides it too.
-    feed_bit(&view, cx, Some(json!({"state": "green"})));
-    feed_bit(&view, cx, Some(json!("not an object")));
-    view.read_with(cx, |view, cx| assert!(!view.bit.read(cx).shown()));
-}
-
-#[cfg(unix)]
-#[gpui::test]
-fn bit_opens_once_per_wait_and_its_refresh_reaches_the_backend(cx: &mut TestAppContext) {
-    let (view, cx) = tab(cx);
-    let backend = Backend::start(&view, cx);
-    feed_bit(&view, cx, Some(json!({"state": "working"})));
-    assert!(!drawn(cx, "bit-bubble"));
-    feed_bit(&view, cx, Some(json!({"state": "waiting"})));
-    assert!(drawn(cx, "bit-bubble"), "waiting opens the bubble");
-    click(cx, "bit-refresh");
-    backend.settle(&view, cx, |read| read.iter().any(|c| c == "prompt"));
-    let prompts = |backend: &Backend| -> Vec<String> {
-        std::fs::read_to_string(&backend.log)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|command| command["type"] == "prompt")
-            .map(|command| command["message"].as_str().unwrap_or_default().to_string())
-            .collect()
-    };
-    assert_eq!(prompts(&backend), [gentle_core::bit::refresh_command()]);
-    // Closed while waiting, a new record of the same wait keeps it closed.
-    click(cx, "bit-avatar");
-    assert!(!drawn(cx, "bit-bubble"));
-    feed_bit(&view, cx, Some(json!({"state": "waiting"})));
-    assert!(!drawn(cx, "bit-bubble"));
-    feed_bit(&view, cx, Some(json!({"state": "green"})));
-    feed_bit(&view, cx, Some(json!({"state": "waiting"})));
-    assert!(drawn(cx, "bit-bubble"), "a new wait opens it again");
-    // The gear's panel saves the settings it was opened on.
-    click(cx, "bit-gear");
-    click(cx, "bit-save");
-    backend.settle(&view, cx, |read| {
-        read.iter().filter(|c| c.as_str() == "prompt").count() == 2
-    });
-    assert_eq!(
-        prompts(&backend)[1],
-        gentle_core::bit::settings_command(&gentle_core::bit::Settings::default())
-    );
-    backend.stop(&view, cx);
-}
-
-#[cfg(unix)]
-#[gpui::test]
-fn bits_behavior_prompt_is_edited_in_its_panel_and_sent_only_when_changed(cx: &mut TestAppContext) {
-    use gentle_core::bit::{Settings, prompt_command, settings_command};
-    let (view, cx) = tab(cx);
-    let backend = Backend::start(&view, cx);
-    // Pi reports its extension commands as handled.
-    std::fs::write(backend.dir.join("prompts-handled"), "").unwrap();
-    let behavior = |prompt: Value| {
-        json!({
-            "state": "waiting",
-            "behavior": {"prompt": prompt, "defaultPrompt": "You are Bit.", "maxLength": 2000},
-        })
-    };
-    let text = |view: &Entity<SessionView>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, cx| view.bit.read(cx).behavior_text(cx))
-    };
-    let type_in = |view: &Entity<SessionView>, cx: &mut VisualTestContext, text: &str| {
-        view.update_in(cx, |view, window, cx| {
-            view.bit
-                .update(cx, |bit, cx| bit.set_behavior_text(text, window, cx))
-        });
-        cx.run_until_parked();
-    };
-    let prompts = |backend: &Backend| -> Vec<String> {
-        std::fs::read_to_string(&backend.log)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|command| command["type"] == "prompt")
-            .map(|command| command["message"].as_str().unwrap_or_default().to_string())
-            .collect()
-    };
-    feed_bit(&view, cx, Some(behavior(Value::Null)));
-    assert!(drawn(cx, "bit-bubble"));
-    click(cx, "bit-gear");
-    assert!(drawn(cx, "bit-behavior"));
-    assert_eq!(text(&view, cx).as_deref(), Some("You are Bit."));
-    // Over the limit: Save sends nothing and the panel stays open.
-    type_in(&view, cx, &"x".repeat(2001));
-    click(cx, "bit-save");
-    view.read_with(cx, |view, cx| assert!(view.bit.read(cx).panel_open()));
-    // A new behavior goes after the settings.
-    type_in(&view, cx, "Talk like a pirate.");
-    click(cx, "bit-save");
-    backend.settle(&view, cx, |read| {
-        read.iter().filter(|c| c.as_str() == "prompt").count() == 2
-    });
-    assert_eq!(
-        prompts(&backend),
-        [
-            settings_command(&Settings::default()),
-            prompt_command("Talk like a pirate.")
-        ]
-    );
-    // Reset to default refills Bit's own prompt, saved as the empty one.
-    feed_bit(&view, cx, Some(behavior(json!("Talk like a pirate."))));
-    click(cx, "bit-avatar");
-    click(cx, "bit-gear");
-    assert_eq!(text(&view, cx).as_deref(), Some("Talk like a pirate."));
-    click(cx, "bit-behavior-reset");
-    assert_eq!(text(&view, cx).as_deref(), Some("You are Bit."));
-    click(cx, "bit-save");
-    backend.settle(&view, cx, |read| {
-        read.iter().filter(|c| c.as_str() == "prompt").count() == 4
-    });
-    assert_eq!(prompts(&backend)[3], prompt_command(""));
-    // Unchanged, only the settings go.
-    feed_bit(&view, cx, Some(behavior(Value::Null)));
-    click(cx, "bit-avatar");
-    click(cx, "bit-gear");
-    click(cx, "bit-save");
-    backend.settle(&view, cx, |read| {
-        read.iter().filter(|c| c.as_str() == "prompt").count() == 5
-    });
-    // A second marker: what the settings' answer sent is read by now too.
-    backend.settle(&view, cx, |_| true);
-    view.read_with(cx, |view, cx| assert!(!view.bit.read(cx).panel_open()));
-    assert_eq!(prompts(&backend).len(), 5);
-    assert_eq!(prompts(&backend)[4], settings_command(&Settings::default()));
-    backend.stop(&view, cx);
 }
 
 /// An extension's `notify` reach the user unasked only when it failed:

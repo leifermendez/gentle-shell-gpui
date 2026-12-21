@@ -13,7 +13,6 @@ pub mod floating;
 pub mod gentle_state;
 pub mod http;
 pub mod keymap;
-pub mod kisses;
 pub mod language;
 pub mod overlay;
 pub mod pane;

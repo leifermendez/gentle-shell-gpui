@@ -304,6 +304,9 @@ pub(super) const TODO_PILL: f32 = 36.;
 const TODO_FRAME: f32 = 2.;
 /// Air between the island and the top of the conversation.
 pub(super) const TODO_TOP: f32 = 10.;
+/// Reserve the resting pill, not the expanded overlay: opening the list
+/// shouldn't resize the transcript on each animation frame.
+pub(super) const TODO_INSET: f32 = TODO_TOP + TODO_FRAME + TODO_PILL;
 /// Conversations wider than this dock the island to the top-right; narrower
 /// ones keep it centered over the transcript.
 const TODO_WIDE: f32 = 800.;

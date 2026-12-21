@@ -6,7 +6,7 @@
 //! its own ACP server (`pi_rpc::acp`), with its own sign-in and models; the
 //! conversation is `gentle_core::acp::conversation`'s. Nothing here touches
 //! Gentle Shell's engine or its tabs, and none of their features (fork,
-//! review, todo board, plan usage, Bit) apply.
+//! review, todo board, plan usage) apply.
 
 mod render;
 mod start;

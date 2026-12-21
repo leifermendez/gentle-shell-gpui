@@ -1,8 +1,7 @@
 //! OS integration: the single-instance guard, the agents' command shims,
 //! the user's `gsd` command, the Dock/window icons, the installed code
 //! editors and web browsers, the window's display server on Linux, the power
-//! state, whether a terminal's shell is idle, the system's trash and video
-//! decoding for backdrops.
+//! state, whether a terminal's shell is idle and the system's trash.
 
 pub mod browsers;
 #[cfg(any(target_os = "linux", test))]
@@ -17,4 +16,13 @@ pub mod power;
 pub mod shell_idle;
 pub mod shims;
 pub mod trash;
-pub mod video;
+
+/// Snapshot drive letters without probing each disk or network share.
+#[cfg(windows)]
+pub fn drive_letters() -> impl Iterator<Item = char> {
+    // SAFETY: GetLogicalDrives takes no pointers; a failed call returns zero.
+    let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+    (b'A'..=b'Z')
+        .filter(move |letter| mask & (1 << (letter - b'A')) != 0)
+        .map(char::from)
+}

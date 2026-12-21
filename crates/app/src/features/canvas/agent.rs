@@ -22,6 +22,7 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 
 /// The variable naming the canvas an agent works on.
 pub const AGENT_ENV: &str = "GENTLE_CANVAS_FILE";
+pub const EXTENSION_FILE: &str = "gentle-canvas.ts";
 const SOURCE: &str = include_str!("gentle-canvas.ts");
 /// How often an open canvas looks for requests.
 const POLL: Duration = Duration::from_millis(200);
@@ -42,7 +43,7 @@ pub(super) struct FloatingAgent {
 pub fn install_extension() -> Option<PathBuf> {
     let path = crate::shared::data_dir::app()?
         .join("extensions")
-        .join("gentle-canvas.ts");
+        .join(EXTENSION_FILE);
     crate::features::genui::write_if_changed(&path, SOURCE)?;
     Some(path)
 }

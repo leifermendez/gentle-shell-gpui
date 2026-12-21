@@ -14,9 +14,43 @@ mod compact;
 mod keys;
 mod machines;
 mod parts;
+mod timeline;
 
 pub use keys::bind_keys;
 pub(super) use keys::{TabList, TabListKind};
+
+const BRAND_HEIGHT: f32 = 58.;
+/// Search, footer, one workspace, one heading and one session. The logo
+/// yields on short windows; the list itself scrolls.
+pub(super) const BRANDED_NAV_HEIGHT: f32 = BRAND_HEIGHT + 40. + 48. + 34. + 24. + 54.;
+
+/// Keep an idle agent distinct from a successful one: no result is known
+/// until the session reports it. Live activity gets a soft outer ring.
+pub(super) fn status_light(color: Option<Hsla>) -> Div {
+    h_flex()
+        .flex_none()
+        .size(rems(14. / 16.))
+        .justify_center()
+        .rounded_full()
+        .when_some(color, |slot, tone| slot.bg(tone.opacity(0.14)))
+        .child(
+            div()
+                .size(rems(8. / 16.))
+                .rounded_full()
+                .map(|dot| match color {
+                    Some(tone) => dot.bg(tone),
+                    None => dot.border_1().border_color(ui::faint()),
+                }),
+        )
+}
+
+pub(super) fn activity_color(running: bool, needs_you: bool) -> Option<Hsla> {
+    if needs_you {
+        Some(ui::warning())
+    } else {
+        running.then(ui::info)
+    }
+}
 
 /// One tab as the sidebar draws it.
 #[derive(Clone)]
@@ -45,25 +79,10 @@ pub(super) struct TabEntry {
 }
 
 impl TabEntry {
-    /// The kind icon carries the tab's state, like the horizontal strip:
-    /// amber when an agent needs you, the accent while one works.
+    /// The kind icon carries the tab's state, like the horizontal strip.
     pub fn tone(&self) -> Hsla {
-        if self.needs_you {
-            ui::warning()
-        } else if self.running {
-            ui::accent()
-        } else if self.shown {
-            ui::fg()
-        } else {
-            ui::muted()
-        }
-    }
-
-    /// The expanded navigator's inline loading, attention or failure
-    /// indicator.
-    pub fn status_dot(&self, reduce_motion: bool) -> Option<Div> {
-        expanded_agent_status(self.running, self.needs_you, reduce_motion)
-            .or_else(|| self.failed.then(failed_agent_status))
+        activity_color(self.running, self.needs_you)
+            .unwrap_or_else(|| if self.shown { ui::fg() } else { ui::muted() })
     }
 
     pub fn tooltip(&self, cx: &App) -> SharedString {
@@ -81,40 +100,6 @@ impl TabEntry {
     }
 }
 
-/// Keep the loading indicator in the same slot as the attention dot.
-/// No perimeter animation in expanded rows.
-fn expanded_agent_status(running: bool, needs_you: bool, reduce_motion: bool) -> Option<Div> {
-    if !running && !needs_you {
-        return None;
-    }
-    let slot = h_flex()
-        .flex_none()
-        .size(rems(12. / 16.))
-        .items_center()
-        .justify_center();
-    Some(if needs_you {
-        slot.child(div().size(rems(6. / 16.)).rounded_full().bg(ui::warning()))
-    } else if reduce_motion {
-        slot.child(
-            Icon::new(IconName::Loader)
-                .xsmall()
-                .text_color(ui::accent()),
-        )
-    } else {
-        slot.child(ui::spinner(gpui_kit::component::Size::XSmall, ui::accent()))
-    })
-}
-
-/// A red dot in the same slot: the agent stopped, failing.
-fn failed_agent_status() -> Div {
-    h_flex()
-        .flex_none()
-        .size(rems(12. / 16.))
-        .items_center()
-        .justify_center()
-        .child(div().size(rems(6. / 16.)).rounded_full().bg(ui::danger()))
-}
-
 /// One workspace as the sidebar draws it.
 pub(super) struct SpaceEntry {
     pub index: usize,
@@ -126,8 +111,7 @@ pub(super) struct SpaceEntry {
 }
 
 impl SpaceEntry {
-    /// The workspace switcher's dot: amber when an agent needs you, the
-    /// accent while one works.
+    /// The workspace switcher's dot prioritizes agents that need attention.
     pub fn dot(&self, cx: &App) -> Option<(Hsla, String)> {
         if self.activity.needs_you > 0 {
             Some((
@@ -136,7 +120,7 @@ impl SpaceEntry {
             ))
         } else if self.activity.working > 0 {
             Some((
-                ui::accent(),
+                ui::info(),
                 language::text(cx, "workspace.sidebar.entry.working"),
             ))
         } else {
@@ -144,9 +128,8 @@ impl SpaceEntry {
         }
     }
 
-    /// Name, tab count and activity, for a tooltip.
-    pub fn tooltip(&self, cx: &App) -> SharedString {
-        let tabs = format!(
+    pub fn tab_count(&self, cx: &App) -> String {
+        format!(
             "{} {}",
             self.tabs,
             language::text(
@@ -157,7 +140,12 @@ impl SpaceEntry {
                     "workspace.tabs.other"
                 }
             )
-        );
+        )
+    }
+
+    /// Name, tab count and activity, for a tooltip.
+    pub fn tooltip(&self, cx: &App) -> SharedString {
+        let tabs = self.tab_count(cx);
         match self.dot(cx) {
             Some((_, what)) => format!("{} · {tabs} · {what}", self.name),
             None => format!("{} · {tabs}", self.name),
@@ -201,14 +189,19 @@ pub(super) fn saved_title(pane: &SavedPane, cx: &App) -> SharedString {
 
 impl Workspace {
     /// The left sidebar's content.
-    pub(super) fn render_tab_sidebar(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_tab_sidebar(
+        &self,
+        compact: bool,
+        show_brand: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Compact here is the effective one (also when the window is too
         // narrow), which the scroll anchor needs to pick the right list.
         self.tab_list.rail_shown.set(compact);
         if compact {
             self.render_compact_sidebar(self.sidebar_compact, cx)
         } else {
-            self.render_accordion_sidebar(cx)
+            self.render_accordion_sidebar(show_brand, cx)
         }
     }
 
@@ -249,6 +242,22 @@ impl Workspace {
     /// following another machine's session list under that machine.
     /// They come in the order they are drawn ([`tab_order`]).
     pub(super) fn sidebar_tabs(&self, index: usize, cx: &App) -> Vec<TabEntry> {
+        let mut entries = self.tab_entries(index, cx);
+        entries.retain(|entry| {
+            self.tab_machine(&self.spaces[index].tabs[entry.index].state, cx)
+                .is_none()
+        });
+        entries
+    }
+
+    pub(super) fn factory_visible(&self) -> bool {
+        self.tab_layout == TabLayout::Vertical && !self.tab_list.rail_shown.get()
+    }
+
+    /// All tabs, including machine tabs so numbered shortcuts can still
+    /// reach them. Sorting here keeps keyboard, range selection and paint
+    /// on the same order without moving any tab in its workspace.
+    pub(super) fn tab_entries(&self, index: usize, cx: &App) -> Vec<TabEntry> {
         let Some(space) = self.spaces.get(index) else {
             return Vec::new();
         };
@@ -314,17 +323,15 @@ impl Workspace {
             })
             .map(Some)
             .collect();
-        // Another machine's tabs list under it, not here; `entries` stays
-        // indexed by tab, as the display order reads it.
-        for (entry, tab) in entries.iter_mut().zip(&space.tabs) {
-            if self.tab_machine(&tab.state, cx).is_some() {
-                *entry = None;
-            }
-        }
-        self.tab_display_order(index, cx)
+        let mut ordered: Vec<_> = self
+            .base_tab_order(index, cx)
             .into_iter()
             .filter_map(|i| entries.get_mut(i)?.take())
-            .collect()
+            .collect();
+        if self.factory_visible() {
+            ordered.sort_by_key(TabEntry::group);
+        }
+        ordered
     }
 
     /// The expanded Workspaces rows. Palette and rail navigation keep every
@@ -444,13 +451,7 @@ impl Workspace {
     }
 
     /// A tab's title, or the rename field while it is being renamed.
-    pub(super) fn tab_title(
-        &self,
-        tab: &TabEntry,
-        size: f32,
-        color: Hsla,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn tab_title(&self, tab: &TabEntry, cx: &mut Context<Self>) -> AnyElement {
         if let Some(rename) = self
             .renaming
             .as_ref()
@@ -474,19 +475,13 @@ impl Workspace {
             .overflow_hidden()
             .text_ellipsis()
             .whitespace_nowrap()
-            .text_size(rems(size / 16.))
-            .text_color(color)
+            .text_size(rems(14. / 16.))
+            .text_color(ui::fg())
             .child(tab.title.clone())
             .into_any_element()
     }
 
-    /// A tab's kind icon in its state's tone.
-    pub(super) fn tab_icon(tab: &TabEntry) -> Icon {
-        Icon::new(tab.kind.icon()).small().text_color(tab.tone())
-    }
-
-    /// A New workspace button: the workspace switcher, like Search
-    /// workspaces, its tooltip with the switcher's shortcut.
+    /// The add button and the workspace search shortcut are separate actions.
     pub(super) fn new_workspace_button(
         id: &'static str,
         icon: IconName,
@@ -496,55 +491,12 @@ impl Workspace {
             .ghost()
             .xsmall()
             .icon(Icon::new(icon))
-            .tooltip(ui::with_action_keys(
-                &language::text(cx, "workspace.menu.new_workspace"),
-                &OpenWorkspaces,
-                None,
-                cx,
-            ))
-            .on_click(cx.listener(|this, _, window, cx| this.open_workspace_switcher(window, cx)))
+            .tooltip(language::text(cx, "workspace.menu.new_workspace"))
+            .on_click(cx.listener(|this, _, window, cx| this.new_workspace(window, cx)))
     }
 
     /// Open the workspace switcher, where workspaces are made and removed.
     pub(super) fn open_workspace_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(Category::Workspaces, window, cx);
-    }
-
-    /// New agent and new terminal, at the foot of the sidebar.
-    pub(super) fn new_tab_tiles(
-        &self,
-        (agent, terminal): (&'static str, &'static str),
-        cx: &mut Context<Self>,
-    ) -> Div {
-        h_flex()
-            .flex_none()
-            .p_2()
-            .gap_1p5()
-            .child(Self::new_tab_tile(
-                agent,
-                IconName::Bot,
-                language::text(cx, "workspace.pane_kind.agent").into(),
-                ui::with_action_keys(
-                    &language::text(cx, "workspace.menu.new_agent_tab"),
-                    &NewTab,
-                    None,
-                    cx,
-                ),
-                cx.listener(|this, _, window, cx| this.on_new_tab(&NewTab, window, cx)),
-            ))
-            .child(Self::new_tab_tile(
-                terminal,
-                IconName::SquareTerminal,
-                language::text(cx, "workspace.pane_kind.terminal").into(),
-                ui::with_action_keys(
-                    &language::text(cx, "workspace.menu.new_terminal_tab"),
-                    &NewTerminalTab,
-                    None,
-                    cx,
-                ),
-                cx.listener(|this, _, window, cx| {
-                    this.on_new_terminal_tab(&NewTerminalTab, window, cx)
-                }),
-            ))
     }
 }

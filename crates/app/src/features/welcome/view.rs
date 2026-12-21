@@ -1,5 +1,5 @@
 //! Render: the full-window frame with its glow, the banner writing itself in
-//! (green once everything required is ready), the heading, the install
+//! (popping in once ready), the heading, the install
 //! sequence, and the footer. ↵ is the main button.
 
 use crate::shared::button::ActionButton;
@@ -8,8 +8,8 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{AFTER_INTRO, WelcomeView, finale};
-use crate::shared::banner::{Palette, WRITE, banner};
+use super::{AFTER_INTRO, WelcomeView};
+use crate::shared::banner::{WRITE, banner};
 use crate::shared::language;
 use crate::shared::ui;
 use crate::shared::ui::ScrollArea as _;
@@ -23,10 +23,8 @@ const BANNER_SCALE: f32 = 2.6;
 
 impl WelcomeView {
     fn render_banner(&self, ready: bool) -> AnyElement {
-        let mut config = self.banner;
+        let config = self.banner;
         if ready {
-            // Everything required is in place: the rose blooms green.
-            config.palette = Palette::Green;
             return ui::pop_in(
                 "welcome-banner-ready",
                 div().child(banner(config, BANNER_SCALE, 1.)),
@@ -164,7 +162,6 @@ impl WelcomeView {
 impl Render for WelcomeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.setup.read(cx).ready();
-        let entrance = self.finale.is_some();
         let macos = cfg!(target_os = "macos");
         let root = div()
             .id("welcome")
@@ -179,14 +176,11 @@ impl Render for WelcomeView {
             .bg(ui::screen_bg())
             .child(
                 // A soft glow from the top: petal while setting up, green once
-                // everything required is ready, a brighter petal for the
-                // entrance.
+                // everything required is ready.
                 div().absolute().inset_0().bg(linear_gradient(
                     180.,
                     linear_color_stop(
-                        if entrance {
-                            ui::petal().opacity(0.18)
-                        } else if ready {
+                        if ready {
                             ui::success().opacity(0.10)
                         } else {
                             ui::petal().opacity(0.10)
@@ -196,21 +190,6 @@ impl Render for WelcomeView {
                     linear_color_stop(ui::petal().opacity(0.), 0.6),
                 )),
             );
-        if entrance {
-            // The entrance, then the screen dissolves into the app.
-            return root
-                .child(finale::render(self.banner))
-                .with_animation(
-                    "welcome-dissolve",
-                    Animation::new(finale::FINALE),
-                    |el, t| {
-                        let fade = ((t - finale::DISSOLVE) / (1. - finale::DISSOLVE)).clamp(0., 1.);
-                        // Smoothstep: eases into the fade and out of it.
-                        el.opacity(1. - fade * fade * (3. - 2. * fade))
-                    },
-                )
-                .into_any_element();
-        }
         root.child(
             v_flex()
                 .size_full()

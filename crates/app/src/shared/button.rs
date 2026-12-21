@@ -1,16 +1,15 @@
 //! The app's own button, so actions don't look like the stock kit's and
 //! read alike on every screen:
 //!
-//! - `primary()`: the group's main action, on an accent gradient with a soft
-//!   glow.
-//! - `secondary()` (or `outline()`): another action in a bar or a row, on a
-//!   raised surface whose hairline edge and icon pick up the accent.
+//! - `primary()`: the group's main action, on solid pink with a soft glow.
+//! - `secondary()` (or `outline()`): another action in a bar or a row, on
+//!   a bordered surface that rises when selected.
 //! - `ghost()`: a bare tool (header and toolbar icons, inline links): no
-//!   surface until hovered, its icon in the accent.
+//!   surface until hovered or selected.
 //! - `danger()`: a destructive main action.
 //!
 //! Sizes: `xsmall()` 22 px (toolbars), `small()` 28 px (rows, bars), the
-//! default 32 px and `large()` 36 px (the welcome); one radius for all. It keeps the kit's
+//! default 32 px and `large()` 40 px (the welcome); one radius for all. It keeps the kit's
 //! builder names (`icon`, `label`, `tooltip`, `disabled`, `loading`,
 //! `selected`, `on_click`, `debug_selector`) and is `Selectable`, so it can
 //! open a popover.
@@ -51,7 +50,7 @@ impl Height {
             Height::XSmall => 22.,
             Height::Small => 28.,
             Height::Medium => 32.,
-            Height::Large => 36.,
+            Height::Large => 40.,
         }
     }
 }
@@ -250,20 +249,26 @@ impl RenderOnce for ActionButton {
     fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
         // The caller's styles win over the look below, as the kit's do.
         let caller = std::mem::take(self.base.style());
-        let accent = ui::accent();
-        let accent_active = ui::petal_active();
-        let on_accent = themes::palette(|p| p.on_accent);
+        let accent = ui::info();
+        let on_accent = themes::palette(|p| {
+            if self.variant == Variant::Primary {
+                p.on_primary
+            } else {
+                p.on_accent
+            }
+        });
         let danger = ui::danger();
         let filled = matches!(self.variant, Variant::Primary | Variant::Danger);
         let height = self.height.px();
         let compact = matches!(self.height, Height::XSmall | Height::Small);
         let icon_only = self.label.is_none() && !self.caret;
         let interactive = !self.disabled && !self.loading;
-        let icon_color = match self.variant {
-            _ if filled => on_accent,
-            _ if self.selected => accent,
-            Variant::Ghost if self.label.is_some() => ui::muted(),
-            _ => accent,
+        let icon_color = if filled {
+            on_accent
+        } else if self.selected {
+            accent
+        } else {
+            ui::muted()
         };
         let text_color = self.label_color.unwrap_or(match self.variant {
             _ if filled => on_accent,
@@ -282,7 +287,7 @@ impl RenderOnce for ActionButton {
             .flex_none()
             .items_center()
             .gap_1p5()
-            .rounded_lg()
+            .rounded(rems(8. / 16.))
             .border_1()
             .whitespace_nowrap()
             .font_weight(FontWeight::MEDIUM)
@@ -292,39 +297,36 @@ impl RenderOnce for ActionButton {
                 if icon_only {
                     d.w(rems(height / 16.)).justify_center()
                 } else {
-                    d.px(rems(if compact { 10. } else { 14. } / 16.))
+                    let padding = match self.height {
+                        Height::XSmall | Height::Small => 10.,
+                        Height::Medium => 12.,
+                        Height::Large => 16.,
+                    };
+                    d.px(rems(padding / 16.))
                 }
             })
             .when(self.full_width, |d| d.w_full().justify_between())
             .when(!self.full_width && !icon_only, |d| d.justify_center())
             .map(|d| match self.variant {
                 Variant::Primary => d
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(accent_active, 0.),
-                        linear_color_stop(accent, 1.),
-                    ))
-                    .border_color(accent_active.opacity(0.7))
-                    .shadow(vec![
-                        lift(accent, 0.28, 2., 10.),
-                        lift(ui::backdrop(), 0.2, 1., 2.),
-                    ]),
+                    .bg(ui::primary())
+                    .border_color(ui::primary())
+                    .shadow(vec![lift(ui::primary(), 0.22, 6., 16.)]),
                 Variant::Danger => d
                     .bg(danger)
                     .border_color(danger.opacity(0.8))
                     .shadow(vec![lift(danger, 0.25, 2., 10.)]),
                 Variant::Secondary => d
                     .bg(if self.selected {
-                        accent.opacity(0.14)
+                        ui::raised()
                     } else {
                         ui::surface()
                     })
                     .border_color(if self.selected {
-                        accent.opacity(0.55)
+                        ui::border_strong()
                     } else {
-                        ui::border_strong().opacity(0.8)
-                    })
-                    .shadow(vec![lift(ui::backdrop(), 0.14, 1., 2.)]),
+                        ui::control_border()
+                    }),
                 Variant::Ghost => d
                     .when(self.selected, |d| d.bg(accent.opacity(0.14)))
                     .border_color(gpui_kit::transparent_black()),
@@ -332,8 +334,7 @@ impl RenderOnce for ActionButton {
             .when(interactive, |d| {
                 d.cursor_pointer()
                     .map(|d| match self.variant {
-                        Variant::Primary => d.hover(|s| s.bg(accent_active)),
-                        Variant::Danger => d.hover(|s| s.opacity(0.9)),
+                        Variant::Primary | Variant::Danger => d.hover(|s| s.opacity(0.9)),
                         Variant::Secondary => {
                             d.hover(|s| s.bg(ui::surface_hover()).border_color(accent.opacity(0.5)))
                         }
@@ -359,7 +360,7 @@ impl RenderOnce for ActionButton {
             .child(
                 h_flex()
                     .min_w_0()
-                    .gap_1p5()
+                    .map(|d| if compact { d.gap_1p5() } else { d.gap_2() })
                     .items_center()
                     .map(|d| {
                         if self.loading {
