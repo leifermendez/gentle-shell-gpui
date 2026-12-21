@@ -538,6 +538,13 @@ pub(super) struct WorkCard {
     pub(super) read_for: Option<(String, gentle_core::git::issues::Mention)>,
     /// Bumped per read; an answer from an older read is dropped.
     pub(super) seq: u64,
+    /// A GitHub read for `read_for` is in flight.
+    pub(super) reading: bool,
+    /// The last read for `read_for` finished without the issue or pull request.
+    /// One retry is allowed; a later turn can read again.
+    pub(super) read_failed: bool,
+    /// The one automatic retry for this subject has already been scheduled.
+    pub(super) retried: bool,
     pub(super) issue: Option<gentle_core::git::issues::Issue>,
     pub(super) pull_request: Option<gentle_core::git::pull_request::PullRequest>,
     /// Commits the branch holds over the default branch, while it has no

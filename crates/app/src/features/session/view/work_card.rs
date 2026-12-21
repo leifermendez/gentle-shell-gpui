@@ -273,13 +273,23 @@ impl SessionView {
             return;
         };
         let key = (branch.to_string(), subject);
-        if self.git.work.read_for.as_ref() == Some(&key) {
+        let loaded = match subject {
+            Mention::Issue(_) => self.git.work.issue.is_some(),
+            Mention::PullRequest(_) => self.git.work.pull_request.is_some(),
+        };
+        if self.git.work.read_for.as_ref() == Some(&key)
+            && (loaded || self.git.work.reading || self.git.work.read_failed)
+        {
             return;
         }
         let work = &mut self.git.work;
-        work.issue = None;
-        work.pull_request = None;
-        work.commits_ahead = 0;
+        if work.read_for.as_ref() != Some(&key) {
+            work.issue = None;
+            work.pull_request = None;
+            work.commits_ahead = 0;
+            work.read_failed = false;
+            work.retried = false;
+        }
         work.read_for = Some(key);
         self.read_work(cx);
     }
@@ -288,6 +298,7 @@ impl SessionView {
     /// opened the pull request since.
     pub(in crate::features::session) fn refresh_work(&mut self, cx: &mut Context<Self>) {
         if self.git.work.read_for.is_some() {
+            self.git.work.read_failed = false;
             self.read_work(cx);
         }
     }
@@ -296,6 +307,7 @@ impl SessionView {
         let Some((branch, subject)) = self.git.work.read_for.clone() else {
             return;
         };
+        self.git.work.reading = true;
         self.git.work.seq += 1;
         let seq = self.git.work.seq;
         let cwd = self.cwd.clone();
@@ -308,6 +320,7 @@ impl SessionView {
                 if this.git.work.seq != seq {
                     return;
                 }
+                this.git.work.reading = false;
                 this.apply_subject_read(subject, read, cx);
             });
         })
@@ -345,11 +358,43 @@ impl SessionView {
                 .map(|branch| (branch.to_string(), resolved));
             self.save_work(cx);
         }
-        let work = &mut self.git.work;
-        // A failed issue read keeps the title the card already shows.
-        work.issue = read.issue.or(work.issue.take());
-        work.pull_request = read.pull_request;
-        work.commits_ahead = read.ahead;
+        let loaded = match subject {
+            Mention::Issue(_) => read.issue.is_some(),
+            Mention::PullRequest(_) => read.pull_request.is_some(),
+        };
+        let retry = {
+            let work = &mut self.git.work;
+            if loaded {
+                // A failed issue read keeps the title the card already shows.
+                work.issue = read.issue.or(work.issue.take());
+                work.pull_request = read.pull_request;
+                work.commits_ahead = read.ahead;
+                work.read_failed = false;
+                false
+            } else {
+                work.issue = read.issue.or(work.issue.take());
+                work.pull_request = read.pull_request.or(work.pull_request.take());
+                let failed = work.issue.is_none() && work.pull_request.is_none();
+                work.read_failed = failed;
+                let retry = failed && !work.retried;
+                if retry {
+                    work.retried = true;
+                }
+                retry
+            }
+        };
+        if retry {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.git.work.read_failed && !this.git.work.reading {
+                        this.git.work.read_failed = false;
+                        this.read_work(cx);
+                    }
+                });
+            })
+            .detach();
+        }
         self.poll_work(cx);
         cx.notify();
     }
@@ -461,7 +506,7 @@ impl SessionView {
         h_flex()
             .flex_wrap()
             .gap(rems(6. / 16.))
-            .px(rems(10. / 16.))
+            .px(rems(14. / 16.))
             .py(rems(8. / 16.))
             .when(above_header, |d| d.border_b_1().border_color(ui::border()))
             .children(
@@ -1176,14 +1221,16 @@ fn read_pull_request(
 }
 
 /// A successful read belongs to the folder's repository. An empty URL is
-/// kept: some answers omit it, and the number was still found here.
+/// kept: some answers omit it, and the number was still found here. When the
+/// folder's remote cannot be read, the `gh` answer from that folder stays:
+/// dropping it left the card with a number and no title.
 fn confirmed_url(url: &str, repo: Option<&(String, String)>) -> bool {
     if url.is_empty() {
         return true;
     }
     match repo {
         Some((owner, name)) => issues::url_in_repo(url, owner, name),
-        None => false,
+        None => true,
     }
 }
 
