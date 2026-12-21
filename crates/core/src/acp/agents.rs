@@ -1,6 +1,6 @@
 //! LAYER: Domain
 //! BigO: O(n log n) score:2
-//! keywords: [ExternalAgent, InstallCandidates, NewestBuild, SignedIn]
+//! keywords: [ExternalAgent, InstallCandidates, OwnProgram, NewestBuild, SignedIn]
 //! GOAL: Describe the external ACP agents the app runs: how to start, sign in and find them, without IO.
 
 use std::path::{Path, PathBuf};
@@ -65,6 +65,17 @@ impl ExternalAgent {
             home.join(".local/bin").join(self.program),
             zed.join("external_agents/registry").join(self.id),
         ]
+    }
+
+    /// Whether `resolved`, a program found under this agent's name with its
+    /// links followed, is the agent's own: every build of it keeps the name,
+    /// while another tool that installs itself as `cursor-agent` is a link to
+    /// a program called something else.
+    pub fn is_own_program(&self, resolved: &Path) -> bool {
+        resolved
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case(self.program))
     }
 
     /// The sign-in command typed in a terminal for `program`: quoted for a
