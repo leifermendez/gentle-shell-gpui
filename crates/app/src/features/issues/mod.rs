@@ -93,8 +93,8 @@ enum SuggestState {
     Ready(Vec<Recommendation>),
     /// No open agent slots (max_threads all taken).
     NoCapacity,
-    /// Analysis failed with a message for the user.
-    Error(String),
+    /// Analysis failed; holds a locale key to look up for display.
+    Error(&'static str),
 }
 
 // ---------------------------------------------------------------------------
@@ -115,7 +115,7 @@ enum AnalysisResult {
     },
     Error {
         cache_key: u64,
-        message: String,
+        message: &'static str,
     },
 }
 
@@ -252,10 +252,10 @@ fn can_launch(number: u64, tabs: &[u64], max: u8) -> bool {
 fn run_analysis(input: AnalysisInput) -> AnalysisResult {
     let spec = match crate::features::backend::shell_spec(&input.toplevel) {
         Ok(s) => s,
-        Err(e) => {
+        Err(_) => {
             return AnalysisResult::Error {
                 cache_key: input.cache_key,
-                message: format!("shell spec: {e}"),
+                message: "issues.suggest.error.launch",
             };
         }
     };
@@ -267,29 +267,27 @@ fn run_analysis(input: AnalysisInput) -> AnalysisResult {
         "--thinking",
         "off",
     ]);
-    command
-        .arg(&input.prompt)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    match pi_rpc::output_within(&mut command, ANALYSIS_TIMEOUT) {
-        None => AnalysisResult::Error {
-            cache_key: input.cache_key,
-            message: "analysis timed out".to_string(),
-        },
-        Some((false, _)) => AnalysisResult::Error {
-            cache_key: input.cache_key,
-            message: "model returned non-zero exit".to_string(),
-        },
-        Some((true, output)) => {
+    command.stderr(Stdio::null());
+    // Send the prompt via stdin, not argv: Windows .cmd launchers mangle
+    // quotes and newlines in arguments, and cmd.exe caps the command line at
+    // 8 191 characters — both would silently truncate or corrupt the prompt.
+    let error_key = |key: &'static str| AnalysisResult::Error {
+        cache_key: input.cache_key,
+        message: key,
+    };
+    match pi_rpc::output_within_stdin(&mut command, input.prompt.into_bytes(), ANALYSIS_TIMEOUT) {
+        Err(pi_rpc::LaunchError::Spawn | pi_rpc::LaunchError::Pipe) => {
+            error_key("issues.suggest.error.launch")
+        }
+        Err(pi_rpc::LaunchError::Timeout) => error_key("issues.suggest.error.timeout"),
+        Ok((false, _)) => error_key("issues.suggest.error.model"),
+        Ok((true, output)) => {
             match validate_response(&output, &input.candidate_numbers, input.available) {
                 Ok(recs) => AnalysisResult::Ready {
                     cache_key: input.cache_key,
                     recs,
                 },
-                Err(e) => AnalysisResult::Error {
-                    cache_key: input.cache_key,
-                    message: format!("{e:?}"),
-                },
+                Err(_) => error_key("issues.suggest.error.invalid"),
             }
         }
     }
@@ -528,7 +526,7 @@ impl IssuesView {
                     }
                     let Stage::Listed(issues) = fresh_read.stage else {
                         this.heartbeat_issues.clear();
-                        this.suggest_state = SuggestState::Error(String::new());
+                        this.suggest_state = SuggestState::Error("issues.suggest.error.read");
                         cx.notify();
                         return None;
                     };
@@ -1084,12 +1082,12 @@ impl IssuesView {
                 .child(language::text(cx, "issues.suggest.empty.full"))
                 .into_any_element(),
 
-            SuggestState::Error(_msg) => div()
+            SuggestState::Error(key) => div()
                 .px_4()
                 .py_2()
                 .text_xs()
                 .text_color(ui::warning())
-                .child(language::text(cx, "issues.suggest.error"))
+                .child(language::text(cx, key))
                 .into_any_element(),
         };
 
