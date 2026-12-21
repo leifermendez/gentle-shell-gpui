@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gentle_core::git::issue_heartbeat::Settings as HeartbeatSettings;
-use gentle_core::git::issues::Issue;
+use gentle_core::git::issues::{FACTORY_RUN_MARKER, Issue};
 use gpui_kit::{App, BorrowAppContext as _, Global, Hsla, rgb};
 
 use crate::shared::pane::PaneId;
@@ -165,10 +165,18 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// The issue an agent prompt names, as [`gentle_core::git::issues::agent_prompt`]
-/// writes it (`Work on GitHub issue #172: …`): the tab it starts is known to
-/// be about that issue.
+/// Issue number from an [`agent_prompt`] string.  Recognises the factory
+/// command (`bbc factory run --issue <n> …`, strict numeric token) and the
+/// legacy format (`Work on GitHub issue #<n>: …`).
 pub fn issue_from_prompt(prompt: &str) -> Option<u64> {
+    if let Some(rest) = prompt.strip_prefix(FACTORY_RUN_MARKER) {
+        let token = rest.split(' ').next()?;
+        return if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
+            token.parse().ok()
+        } else {
+            None
+        };
+    }
     let rest = prompt.split_once("GitHub issue #")?.1;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
@@ -286,6 +294,29 @@ mod tests {
     fn an_agent_prompt_names_the_issue_it_was_opened_from() {
         let prompt = gentle_core::git::issues::agent_prompt(&issue());
         assert_eq!(issue_from_prompt(&prompt), Some(172));
+
+        assert_eq!(
+            issue_from_prompt("bbc factory run --issue 172 --progress"),
+            Some(172)
+        );
+        // Partial token → None.
+        assert_eq!(
+            issue_from_prompt("bbc factory run --issue 172abc --progress"),
+            None
+        );
+        assert_eq!(
+            issue_from_prompt("bbc factory run --issue --progress"),
+            None
+        );
+
+        // Legacy format still recognised.
+        assert_eq!(
+            issue_from_prompt(
+                "Work on GitHub issue #172: Fix login\nhttps://github.com/o/r/issues/172"
+            ),
+            Some(172)
+        );
+
         assert_eq!(issue_from_prompt("Work on #172"), None);
         assert_eq!(issue_from_prompt("Fix the build"), None);
         assert_eq!(issue_from_prompt(""), None);

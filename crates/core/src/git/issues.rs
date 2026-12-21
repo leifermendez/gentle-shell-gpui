@@ -429,13 +429,43 @@ pub fn progress(issue: &Issue, branches: &[String], tab_issues: &[u64]) -> Progr
     }
 }
 
+/// Shared by the prompt generator and `issue_from_prompt`; keeps the format in sync.
+pub const FACTORY_RUN_MARKER: &str = "bbc factory run --issue ";
+
+/// Non-empty, starts alphanumeric, ASCII letters/digits/`-`/`_`/`.` only, not `.` or `..`.
+fn is_safe_github_component(s: &str) -> bool {
+    !matches!(s, "." | "..")
+        && s.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Returns `"owner/repo"` only for an exact canonical GitHub issues URL
+/// (`https://github.com/{owner}/{repo}/issues/{number}`) with safe components.
+fn safe_repo_slug(url: &str, number: u64) -> Option<String> {
+    let path = url
+        .trim()
+        .strip_prefix("https://github.com/")?
+        .strip_suffix(&format!("/issues/{number}"))?;
+    let (owner, repo) = path.split_once('/')?;
+    if is_safe_github_component(owner) && is_safe_github_component(repo) {
+        Some(format!("{owner}/{repo}"))
+    } else {
+        None
+    }
+}
+
 /// The first prompt of an agent tab opened from `issue`.
+///
+/// Uses `bbc factory run --issue <n> --repo <owner>/<repo> --progress` when
+/// the issue URL is an exact canonical GitHub issues URL with safe components;
+/// falls back to the number-only form otherwise.
 pub fn agent_prompt(issue: &Issue) -> String {
     let number = issue.number;
-    format!(
-        "Work on GitHub issue #{number}: {}\n{}\n\nRead it first with `gh issue view {number} --comments`, then propose a plan before changing code.",
-        issue.title, issue.url
-    )
+    match safe_repo_slug(&issue.url, number) {
+        Some(slug) => format!("{FACTORY_RUN_MARKER}{number} --repo {slug} --progress"),
+        None => format!("{FACTORY_RUN_MARKER}{number} --progress"),
+    }
 }
 
 #[cfg(test)]
@@ -742,11 +772,41 @@ mod tests {
     }
 
     #[test]
-    fn agent_prompt_names_the_issue() {
-        let prompt = agent_prompt(&issue(172, Vec::new()));
-        assert!(prompt.contains("#172"));
-        assert!(prompt.contains("Fix login"));
-        assert!(prompt.contains("https://github.com/o/r/issues/172"));
-        assert!(prompt.contains("gh issue view 172 --comments"));
+    fn agent_prompt_generates_factory_command() {
+        assert_eq!(
+            agent_prompt(&issue(172, Vec::new())),
+            "bbc factory run --issue 172 --repo o/r --progress"
+        );
+    }
+
+    #[test]
+    fn agent_prompt_fallback_on_missing_or_unsafe_url() {
+        let mut i = issue(172, Vec::new());
+        let fallback = "bbc factory run --issue 172 --progress";
+        for url in [
+            "",
+            "https://github.com/bad owner/r/issues/172", // unsafe owner
+            "https://github.com/o/r/pull/172",           // pull request
+            "https://github.com/o/r/issues/999",         // wrong number
+            "https://notgithub.com/o/r/issues/172",      // non-GitHub host
+            "https://github.com/o/r/issues/172/files",   // trailing path
+            "https://github.com/./r/issues/172",         // dot owner
+            "https://github.com/../r/issues/172",        // dotdot owner
+        ] {
+            i.url = url.into();
+            assert_eq!(agent_prompt(&i), fallback, "url={url:?}");
+        }
+    }
+
+    #[test]
+    fn mentions_in_factory_command() {
+        assert_eq!(
+            mentions("bbc factory run --issue 172 --progress"),
+            vec![Mention::Issue(172)]
+        );
+        assert_eq!(
+            mentions("bbc factory run --issue 172 --repo o/r --progress"),
+            vec![Mention::Issue(172)]
+        );
     }
 }
