@@ -437,6 +437,9 @@ impl Workspace {
     /// stage, and ends its agent where a server runs it
     /// (`SessionView::close_agent`).
     pub(super) fn drop_pane(&mut self, id: PaneId, cx: &mut App) {
+        // Remove the pane from the issue tab registry so the heartbeat's
+        // capacity count stays accurate after the tab is gone.
+        crate::features::issues::model::IssueTabRegistry::deregister(id, cx);
         if let Some(agent) = self.pane_agent(id, cx) {
             agent.update(cx, |agent, cx| agent.close_agent(cx));
         }

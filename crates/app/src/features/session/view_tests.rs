@@ -7805,6 +7805,7 @@ fn card_on(
                 updated_at: String::new(),
                 url: format!("https://github.com/o/r/issues/{number}"),
                 pull_requests: Vec::new(),
+                body: None,
             });
         }
         cx.notify();

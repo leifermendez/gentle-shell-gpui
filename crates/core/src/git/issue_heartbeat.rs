@@ -20,6 +20,8 @@ pub const MIN_MAX_THREADS: u8 = 1;
 pub const MAX_MAX_THREADS: u8 = 20;
 /// Maximum candidates sent to the model per prompt.
 pub const MAX_CANDIDATES: usize = 32;
+/// Maximum active-work entries included in the prompt to bound context size.
+pub const MAX_ACTIVE: usize = 32;
 /// Maximum title characters per issue entry.
 pub const MAX_TITLE_CHARS: usize = 120;
 /// Maximum label names included per issue entry.
@@ -149,18 +151,24 @@ pub fn build_snapshot(
     let clamped_max = max_threads.clamp(MIN_MAX_THREADS, MAX_MAX_THREADS) as usize;
     let available = clamped_max.saturating_sub(tab_set.len());
 
-    // Active list with titles looked up from the issues slice.
+    // Build a title index to avoid O(n×m) nested scans.
+    let title_map: HashMap<u64, &str> = issues
+        .iter()
+        .map(|i| (i.number, i.title.as_str()))
+        .collect();
+
+    // Active list with titles from the index, bounded to cap prompt context.
     let mut active: Vec<ActiveIssue> = active_set
         .iter()
-        .map(|&n| {
-            let title = issues
-                .iter()
-                .find(|i| i.number == n)
-                .map(|i| truncate_chars(&i.title, MAX_TITLE_CHARS));
-            ActiveIssue { number: n, title }
+        .map(|&n| ActiveIssue {
+            number: n,
+            title: title_map
+                .get(&n)
+                .map(|t| truncate_chars(t, MAX_TITLE_CHARS)),
         })
         .collect();
     active.sort_by_key(|a| a.number);
+    active.truncate(MAX_ACTIVE);
 
     // Candidates: open, not active, not assigned, no blocking labels.
     let mut candidates: Vec<CandidateIssue> = issues
@@ -225,6 +233,20 @@ pub fn build_prompt(snapshot: &Snapshot, locale: &str) -> String {
         "candidates": &snapshot.candidates,
     });
     serde_json::to_string(&v).unwrap_or_default()
+}
+
+/// Cap `snapshot`'s candidates until `build_prompt` fits within `max_utf16`
+/// UTF-16 code units (the Windows command-line limit), then return the
+/// resulting prompt. If no candidate fits, the caller skips analysis.
+pub fn cap_prompt_utf16(snapshot: &mut Snapshot, locale: &str, max_utf16: usize) -> String {
+    while !snapshot.candidates.is_empty() {
+        let prompt = build_prompt(snapshot, locale);
+        if prompt.encode_utf16().count() <= max_utf16 {
+            return prompt;
+        }
+        snapshot.candidates.pop();
+    }
+    String::new()
 }
 
 // --- output ------------------------------------------------------------------
@@ -347,6 +369,7 @@ mod tests {
             updated_at: String::new(),
             url: format!("https://github.com/o/r/issues/{number}"),
             pull_requests: Vec::new(),
+            body: None,
         }
     }
 
@@ -763,8 +786,63 @@ mod tests {
         ));
     }
 
+    // --- MAX_ACTIVE ----------------------------------------------------------
+
     #[test]
-    fn fields_with_body_contains_body() {
-        assert!(FIELDS_WITH_BODY.contains("body"));
+    fn snapshot_active_bounded_to_max_active() {
+        let tab_issues: Vec<u64> = (1..=(MAX_ACTIVE + 5) as u64).collect();
+        let snap = build_snapshot(&[], &[], &tab_issues, &HashMap::new(), MAX_MAX_THREADS);
+        assert!(
+            snap.active.len() <= MAX_ACTIVE,
+            "active list must not exceed MAX_ACTIVE"
+        );
+    }
+
+    // --- cap_prompt_utf16 ----------------------------------------------------
+
+    #[test]
+    fn cap_prompt_utf16_removes_candidates_to_fit() {
+        let mut snap = Snapshot {
+            candidates: (1..=50_u64)
+                .map(|n| CandidateIssue {
+                    number: n,
+                    title: "A".repeat(100),
+                    labels: Vec::new(),
+                    body_excerpt: None,
+                })
+                .collect(),
+            active: Vec::new(),
+            available: 5,
+        };
+        let mut two = snap.clone();
+        two.candidates.truncate(2);
+        let expected = build_prompt(&two, "en");
+        let prompt = cap_prompt_utf16(&mut snap, "en", expected.encode_utf16().count());
+        assert_eq!(prompt, expected);
+        assert_eq!(snap.candidates.len(), 2);
+
+        let prompt = cap_prompt_utf16(&mut snap, "en", 500);
+        assert!(
+            prompt.encode_utf16().count() <= 500,
+            "capped prompt must fit in 500 UTF-16 units"
+        );
+        assert_eq!(prompt.is_empty(), snap.candidates.is_empty());
+    }
+
+    #[test]
+    fn cap_prompt_utf16_accepts_already_fitting_prompt() {
+        let mut snap = Snapshot {
+            candidates: vec![CandidateIssue {
+                number: 1,
+                title: "Fix login".into(),
+                labels: Vec::new(),
+                body_excerpt: None,
+            }],
+            active: Vec::new(),
+            available: 1,
+        };
+        let original = build_prompt(&snap, "en");
+        let capped = cap_prompt_utf16(&mut snap, "en", 24_000);
+        assert_eq!(original, capped, "already-fitting prompt must not change");
     }
 }

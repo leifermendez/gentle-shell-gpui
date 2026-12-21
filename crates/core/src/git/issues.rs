@@ -41,6 +41,38 @@ pub fn list_args(filter: Filter) -> Vec<String> {
     args.into_iter().map(str::to_string).collect()
 }
 
+/// Like [`list_args`] but with a configurable `limit` (for pagination).
+pub fn list_args_paginated(filter: Filter, limit: u32) -> Vec<String> {
+    let state = match filter {
+        Filter::Open | Filter::Mine => "open",
+        Filter::Closed => "closed",
+    };
+    let mut args = vec!["issue", "list", "--state", state];
+    if filter == Filter::Mine {
+        args.extend(["--assignee", "@me"]);
+    }
+    let limit_str = limit.to_string();
+    args.extend(["--limit", &limit_str, "--json", FIELDS]);
+    args.into_iter().map(str::to_string).collect()
+}
+
+/// Like [`list_args_paginated`] but includes the `body` field for AI excerpts.
+pub fn list_args_with_body(filter: Filter, limit: u32) -> Vec<String> {
+    const BODY_FIELDS: &str =
+        "number,title,state,labels,assignees,author,createdAt,updatedAt,url,body";
+    let state = match filter {
+        Filter::Open | Filter::Mine => "open",
+        Filter::Closed => "closed",
+    };
+    let mut args = vec!["issue", "list", "--state", state];
+    if filter == Filter::Mine {
+        args.extend(["--assignee", "@me"]);
+    }
+    let limit_str = limit.to_string();
+    args.extend(["--limit", &limit_str, "--json", BODY_FIELDS]);
+    args.into_iter().map(str::to_string).collect()
+}
+
 /// `gh` arguments telling whether the repository has issues turned on.
 pub fn enabled_args() -> Vec<String> {
     ["repo", "view", "--json", "hasIssuesEnabled"]
@@ -82,6 +114,8 @@ pub struct Issue {
     pub url: String,
     /// Pull requests that close the issue when merged.
     pub pull_requests: Vec<u64>,
+    /// Issue body, present only when fetched with the body fields variant.
+    pub body: Option<String>,
 }
 
 /// A GitHub issue or pull request a message points at.
@@ -226,14 +260,32 @@ pub fn view_args(number: u64) -> Vec<String> {
 
 /// The issue in a `gh issue view --json FIELDS` answer.
 pub fn parse_issue(json: &str) -> Result<Issue, String> {
+    let json = sanitize_json(json);
+    if json.is_empty() {
+        return Err("gh returned empty output".to_string());
+    }
     let raw: RawIssue = serde_json::from_str(json).map_err(|e| e.to_string())?;
     Ok(raw.into_issue())
 }
 
 /// The issues in a `gh issue list --json FIELDS` answer.
 pub fn parse_issues(json: &str) -> Result<Vec<Issue>, String> {
+    let json = sanitize_json(json);
+    if json.is_empty() {
+        return Err("gh returned empty output".to_string());
+    }
     let raw: Vec<RawIssue> = serde_json::from_str(json).map_err(|e| e.to_string())?;
     Ok(raw.into_iter().map(RawIssue::into_issue).collect())
+}
+
+/// Strip leading/trailing whitespace and a UTF-8 BOM (\u{FEFF}) prefix so
+/// that `serde_json` reliably parses the output even on systems that prepend it.
+fn sanitize_json(json: &str) -> &str {
+    let trimmed = json.trim();
+    trimmed
+        .strip_prefix('\u{FEFF}')
+        .map(str::trim)
+        .unwrap_or(trimmed)
 }
 
 #[derive(Deserialize)]
@@ -255,6 +307,9 @@ struct RawIssue {
     url: String,
     #[serde(default, rename = "closedByPullRequestsReferences")]
     pull_requests: Vec<RawPullRequest>,
+    /// Present only when fetched with the body fields variant.
+    #[serde(default)]
+    body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -298,6 +353,7 @@ impl RawIssue {
             updated_at: self.updated_at,
             url: self.url,
             pull_requests: self.pull_requests.into_iter().map(|pr| pr.number).collect(),
+            body: self.body,
         }
     }
 }
@@ -411,6 +467,7 @@ mod tests {
             updated_at: String::new(),
             url: format!("https://github.com/o/r/issues/{number}"),
             pull_requests,
+            body: None,
         }
     }
 
@@ -433,6 +490,34 @@ mod tests {
         assert_eq!(
             list_args(Filter::Mine),
             with(&["issue", "list", "--state", "open", "--assignee", "@me"])
+        );
+    }
+
+    #[test]
+    fn list_args_paginated_uses_given_limit() {
+        let tail = ["--limit", "200", "--json", FIELDS];
+        let with = |head: &[&str]| args(&[head, &tail[..]].concat());
+        assert_eq!(
+            list_args_paginated(Filter::Open, 200),
+            with(&["issue", "list", "--state", "open"])
+        );
+        assert_eq!(
+            list_args_paginated(Filter::Mine, 200),
+            with(&["issue", "list", "--state", "open", "--assignee", "@me"])
+        );
+    }
+
+    #[test]
+    fn list_args_with_body_includes_body_field() {
+        let result = list_args_with_body(Filter::Open, 100);
+        let json_arg = result.iter().find(|a| a.contains("body")).unwrap();
+        assert!(
+            json_arg.contains("body"),
+            "body field must be in --json fields"
+        );
+        assert!(
+            json_arg.contains("title"),
+            "title field must still be present"
         );
     }
 
@@ -472,6 +557,26 @@ mod tests {
         assert_eq!(second.state, State::Closed);
         assert_eq!(second.author, None);
         assert!(second.pull_requests.is_empty());
+    }
+
+    /// A BOM prefix (\u{FEFF}) that some environments prepend to output must
+    /// be silently stripped so the JSON parser sees a clean `[`.
+    #[test]
+    fn parses_issue_list_with_bom() {
+        let with_bom = format!("\u{FEFF}{SAMPLE}");
+        let issues = parse_issues(&with_bom).unwrap();
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].number, 172);
+    }
+
+    /// An empty response (gh wrote nothing to stdout) must return a clear error
+    /// rather than a confusing serde "expected value at line 1 column 1".
+    #[test]
+    fn empty_output_returns_clear_error() {
+        let err = parse_issues("").unwrap_err();
+        assert!(err.contains("empty"), "got: {err}");
+        let err2 = parse_issues("   \n  ").unwrap_err();
+        assert!(err2.contains("empty"), "got: {err2}");
     }
 
     #[test]
