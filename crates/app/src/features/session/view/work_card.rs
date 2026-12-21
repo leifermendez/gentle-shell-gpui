@@ -165,7 +165,7 @@ impl SessionView {
         let repo = repo
             .as_ref()
             .map(|(owner, name)| (owner.as_str(), name.as_str()));
-        seen.retain(|s| s.in_repo(repo));
+        seen.retain(|s| s.in_repo(repo) && !work.rejected.contains(&s.mention.number()));
         if work.record.absorb(&seen) {
             self.save_work(cx);
         }
@@ -365,33 +365,58 @@ impl SessionView {
         let seq = self.git.work.seq;
         let cwd = self.cwd.clone();
         cx.spawn(async move |this, cx| {
-            let (issue, pull_request, ahead) = cx
+            let read = cx
                 .background_executor()
-                .spawn(async move {
-                    let (issue, pull_request) = read_subject(&cwd, &branch, subject);
-                    let ahead = match (&pull_request, subject) {
-                        (None, Mention::Issue(n)) if pull_request::on_issue_branch(&branch, n) => {
-                            git::commits_ahead(&Folder::here(cwd.clone()))
-                        }
-                        _ => 0,
-                    };
-                    (issue, pull_request, ahead)
-                })
+                .spawn(async move { read_subject(&cwd, &branch, subject) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let work = &mut this.git.work;
-                if work.seq != seq {
+                if this.git.work.seq != seq {
                     return;
                 }
-                // A failed issue read keeps the title the card already shows.
-                work.issue = issue.or(work.issue.take());
-                work.pull_request = pull_request;
-                work.commits_ahead = ahead;
-                this.poll_work(cx);
-                cx.notify();
+                this.apply_subject_read(subject, read, cx);
             });
         })
         .detach();
+    }
+
+    /// Keep the card on a subject GitHub confirmed in this repository.
+    /// A missing number, or one whose URL is another repository, leaves the
+    /// conversation. A failed read keeps the title already shown.
+    fn apply_subject_read(&mut self, subject: Mention, read: SubjectRead, cx: &mut Context<Self>) {
+        if !cfg!(test) && read.missing {
+            let discarded = {
+                let work = &mut self.git.work;
+                if !work.rejected.contains(&subject.number()) {
+                    work.rejected.push(subject.number());
+                }
+                let discarded = work.record.discard(subject);
+                work.issue = None;
+                work.pull_request = None;
+                work.read_for = None;
+                discarded
+            };
+            if discarded {
+                self.save_work(cx);
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(resolved) = read.resolved
+            && resolved != subject
+            && self.git.work.record.resolve(subject, resolved)
+        {
+            self.git.work.read_for = self
+                .tab_branch()
+                .map(|branch| (branch.to_string(), resolved));
+            self.save_work(cx);
+        }
+        let work = &mut self.git.work;
+        // A failed issue read keeps the title the card already shows.
+        work.issue = read.issue.or(work.issue.take());
+        work.pull_request = read.pull_request;
+        work.commits_ahead = read.ahead;
+        self.poll_work(cx);
+        cx.notify();
     }
 
     /// While the pull request's checks are pending, read it again every
@@ -557,7 +582,10 @@ impl SessionView {
         } else {
             "issues.card.hide"
         };
-        let pr_url = pr.map(|pr| pr.url.clone());
+        let open_url = pr
+            .map(|pr| pr.url.clone())
+            .or_else(|| work.issue.as_ref().map(|issue| issue.url.clone()))
+            .filter(|url| !url.is_empty());
         h_flex()
             .id("work-card-header")
             .debug_selector(|| "work-card-header".into())
@@ -606,11 +634,29 @@ impl SessionView {
             )
             .child(
                 div()
+                    .id("work-card-title")
+                    .debug_selector(|| "work-card-title".into())
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(rems(13. / 16.))
                     .text_color(ui::muted())
+                    .when_some(
+                        pr.map(|pr| pr.url.clone())
+                            .or_else(|| work.issue.as_ref().map(|issue| issue.url.clone()))
+                            .filter(|url| !url.is_empty()),
+                        |d, url| {
+                            d.cursor_pointer()
+                                .tooltip(|window, cx| {
+                                    Tooltip::new(language::text(cx, "issues.card.open_github"))
+                                        .build(window, cx)
+                                })
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.open_url(&url);
+                                })
+                        },
+                    )
                     .child(title),
             )
             .child(
@@ -627,9 +673,10 @@ impl SessionView {
                     .bg(badge_tone.opacity(0.14))
                     .child(language::text(cx, badge_key)),
             )
-            .when_some(pr_url, |d, url| {
+            .when_some(open_url, |d, url| {
                 d.child(
                     ActionButton::new("work-card-github")
+                        .debug_selector(|| "work-card-github".into())
                         .ghost()
                         .xsmall()
                         .icon(Icon::new(IconName::ExternalLink))
@@ -1056,35 +1103,155 @@ fn render_checks(pr: &PullRequest, cx: &App) -> AnyElement {
 }
 
 /// A framed reference: the issue and the branch above the stages.
+/// What one GitHub read found for the card's subject.
+struct SubjectRead {
+    issue: Option<Issue>,
+    pull_request: Option<PullRequest>,
+    ahead: usize,
+    /// The subject GitHub confirmed. `gh issue view` also answers for a pull
+    /// request, and the URL says which one it is.
+    resolved: Option<Mention>,
+    /// GitHub has no such number in this repository, or its URL is another
+    /// repository's.
+    missing: bool,
+}
+
 /// The issue and pull request of `subject`: an issue's pull request is the
 /// latest one linked to close it, else the one of `branch` when it is the
 /// issue's branch; a pull request's issue is the first it closes.
-fn read_subject(
+fn read_subject(cwd: &std::path::Path, branch: &str, subject: Mention) -> SubjectRead {
+    let repo = folder_repo(cwd);
+    let mut read = match subject {
+        Mention::Issue(number) => read_issue(cwd, branch, number, repo.as_ref()),
+        Mention::PullRequest(number) => read_pull_request(cwd, number, repo.as_ref()),
+    };
+    read.ahead = match (&read.pull_request, read.resolved.unwrap_or(subject)) {
+        (None, Mention::Issue(n)) if pull_request::on_issue_branch(branch, n) => {
+            git::commits_ahead(&Folder::here(cwd.to_path_buf()))
+        }
+        _ => 0,
+    };
+    read
+}
+
+fn folder_repo(cwd: &std::path::Path) -> Option<(String, String)> {
+    let folder = Folder::here(cwd.to_path_buf());
+    let remote_v = git::run(&folder, &["remote", "-v"]).unwrap_or_default();
+    main_remote(&remote_v).as_deref().and_then(github_repo)
+}
+
+fn read_issue(
     cwd: &std::path::Path,
     branch: &str,
-    subject: Mention,
-) -> (Option<Issue>, Option<PullRequest>) {
-    match subject {
-        Mention::Issue(number) => {
-            let issue = git::gh::issue(cwd, number);
-            let linked = issue.as_ref().and_then(|i| i.pull_requests.last().copied());
-            let pull_request = match linked {
-                Some(pr) => git::gh::pull_request(cwd, &pr.to_string()),
-                None if pull_request::on_issue_branch(branch, number) => {
-                    git::gh::pull_request(cwd, branch)
-                }
-                None => None,
+    number: u64,
+    repo: Option<&(String, String)>,
+) -> SubjectRead {
+    let issue = match git::gh::issue_read(cwd, number) {
+        Ok(issue) => issue,
+        Err(gentle_core::git::issues::GhError::Other(message)) if issues::unresolved(&message) => {
+            return SubjectRead {
+                issue: None,
+                pull_request: None,
+                ahead: 0,
+                resolved: None,
+                missing: true,
             };
-            (issue, pull_request)
         }
-        Mention::PullRequest(number) => {
-            let pull_request = git::gh::pull_request(cwd, &number.to_string());
+        Err(_) => {
+            return SubjectRead {
+                issue: None,
+                pull_request: None,
+                ahead: 0,
+                resolved: None,
+                missing: false,
+            };
+        }
+    };
+    if !confirmed_url(&issue.url, repo) {
+        return SubjectRead {
+            issue: None,
+            pull_request: None,
+            ahead: 0,
+            resolved: None,
+            missing: repo.is_some(),
+        };
+    }
+    let resolved = issues::github_url(&issue.url)
+        .map(|(_, _, mention)| mention)
+        .unwrap_or(Mention::Issue(number));
+    let linked = issue.pull_requests.last().copied();
+    let pull_request = match (resolved, linked) {
+        (Mention::PullRequest(pr), _) => git::gh::pull_request(cwd, &pr.to_string()),
+        (_, Some(pr)) => git::gh::pull_request(cwd, &pr.to_string()),
+        (_, None) if pull_request::on_issue_branch(branch, number) => {
+            git::gh::pull_request(cwd, branch)
+        }
+        _ => None,
+    };
+    let issue = matches!(resolved, Mention::Issue(_)).then_some(issue);
+    SubjectRead {
+        issue,
+        pull_request,
+        ahead: 0,
+        resolved: Some(resolved),
+        missing: false,
+    }
+}
+
+fn read_pull_request(
+    cwd: &std::path::Path,
+    number: u64,
+    repo: Option<&(String, String)>,
+) -> SubjectRead {
+    match git::gh::pull_request_read(cwd, &number.to_string()) {
+        Ok(pull_request) => {
+            if !confirmed_url(&pull_request.url, repo) {
+                return SubjectRead {
+                    issue: None,
+                    pull_request: None,
+                    ahead: 0,
+                    resolved: None,
+                    missing: repo.is_some(),
+                };
+            }
             let issue = pull_request
-                .as_ref()
-                .and_then(|pr| pr.closing_issues.first().copied())
+                .closing_issues
+                .first()
+                .copied()
                 .and_then(|n| git::gh::issue(cwd, n));
-            (issue, pull_request)
+            SubjectRead {
+                issue,
+                pull_request: Some(pull_request),
+                ahead: 0,
+                resolved: Some(Mention::PullRequest(number)),
+                missing: false,
+            }
         }
+        Err(gentle_core::git::issues::GhError::Other(message))
+            if pull_request::unresolved(&message) =>
+        {
+            // The number may be an issue the conversation called a pull request.
+            read_issue(cwd, "", number, repo)
+        }
+        Err(_) => SubjectRead {
+            issue: None,
+            pull_request: None,
+            ahead: 0,
+            resolved: None,
+            missing: false,
+        },
+    }
+}
+
+/// A successful read belongs to the folder's repository. An empty URL is
+/// kept: some answers omit it, and the number was still found here.
+fn confirmed_url(url: &str, repo: Option<&(String, String)>) -> bool {
+    if url.is_empty() {
+        return true;
+    }
+    match repo {
+        Some((owner, name)) => issues::url_in_repo(url, owner, name),
+        None => false,
     }
 }
 

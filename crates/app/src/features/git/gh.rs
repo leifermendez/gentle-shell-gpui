@@ -49,9 +49,21 @@ pub fn pull_request(cwd: &Path, target: &str) -> Option<PullRequest> {
 
 /// Issue `number` of the repository in `cwd`, when `gh` can read it.
 pub fn issue(cwd: &Path, number: u64) -> Option<Issue> {
+    issue_read(cwd, number).ok()
+}
+
+/// Issue `number`, or why `gh` could not read it.
+pub fn issue_read(cwd: &Path, number: u64) -> Result<Issue, GhError> {
     let args = gentle_core::git::issues::view_args(number);
-    let answer = run(cwd, &self::args(&args)).ok()?;
-    gentle_core::git::issues::parse_issue(&answer).ok()
+    let answer = run(cwd, &self::args(&args))?;
+    gentle_core::git::issues::parse_issue(&answer).map_err(GhError::Other)
+}
+
+/// The pull request `target` names, or why `gh` could not read it.
+pub fn pull_request_read(cwd: &Path, target: &str) -> Result<PullRequest, GhError> {
+    let args = gentle_core::git::pull_request::view_args(target);
+    let answer = run(cwd, &self::args(&args))?;
+    gentle_core::git::pull_request::parse(&answer).map_err(GhError::Other)
 }
 
 /// A bounded, read-only page for one known local run. Let gh discard

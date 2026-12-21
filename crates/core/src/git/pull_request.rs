@@ -10,7 +10,10 @@ use super::issues::branch_issue_numbers;
 use crate::usage::time::parse_iso_ms;
 
 /// The fields `gh pr view --json` is asked for.
-pub const FIELDS: &str = "number,title,state,isDraft,url,headRefName,headRefOid,baseRefName,reviewDecision,closingIssuesReferences,commits,statusCheckRollup";
+/// `closingIssuesReferences` is left out: GitHub CLI 2.44 rejects it. The
+/// body still names the issues the pull request closes, and a newer CLI's
+/// references are read when the answer includes them.
+pub const FIELDS: &str = "number,title,state,isDraft,url,headRefName,headRefOid,baseRefName,reviewDecision,commits,statusCheckRollup,body";
 
 /// `gh` arguments viewing the pull request of `branch`.
 pub fn view_args(branch: &str) -> Vec<String> {
@@ -22,6 +25,51 @@ pub fn view_args(branch: &str) -> Vec<String> {
 /// Whether `gh pr view` failed only because the branch has no pull request.
 pub fn is_missing(stderr: &str) -> bool {
     stderr.to_lowercase().contains("no pull requests found")
+}
+
+/// `gh` could not find that pull request in the repository.
+pub fn unresolved(stderr: &str) -> bool {
+    let stderr = stderr.to_lowercase();
+    stderr.contains("could not resolve to a pullrequest") || is_missing(&stderr)
+}
+
+/// Issue numbers a pull request body closes, from GitHub's keywords
+/// (`Closes #12`, `fixes #12`, `resolves #12`).
+pub fn closing_issues_in(body: &str) -> Vec<u64> {
+    let lower = body.to_lowercase();
+    let bytes = lower.as_bytes();
+    let mut numbers = Vec::new();
+    for keyword in [
+        "closes", "closed", "close", "fixes", "fixed", "fix", "resolves", "resolved", "resolve",
+    ] {
+        let mut from = 0;
+        while let Some(at) = lower[from..].find(keyword) {
+            let start = from + at;
+            from = start + keyword.len();
+            let before_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+            let mut i = from;
+            while bytes.get(i) == Some(&b' ') {
+                i += 1;
+            }
+            if bytes.get(i) == Some(&b'#') {
+                i += 1;
+            } else if i == from {
+                continue;
+            }
+            let digits = bytes[i..].iter().take_while(|b| b.is_ascii_digit()).count();
+            let end = i + digits;
+            let ends_word = bytes.get(end).is_none_or(|b| !b.is_ascii_alphanumeric());
+            if before_ok
+                && digits > 0
+                && ends_word
+                && let Ok(number) = lower[i..end].parse::<u64>()
+                && !numbers.contains(&number)
+            {
+                numbers.push(number);
+            }
+        }
+    }
+    numbers
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,11 +148,17 @@ pub fn parse(json: &str) -> Result<PullRequest, String> {
             Some("REVIEW_REQUIRED") => Review::Required,
             _ => Review::None,
         },
-        closing_issues: raw
-            .closing_issues_references
-            .into_iter()
-            .map(|issue| issue.number)
-            .collect(),
+        closing_issues: {
+            let mut numbers: Vec<u64> = raw
+                .closing_issues_references
+                .into_iter()
+                .map(|issue| issue.number)
+                .collect();
+            if numbers.is_empty() {
+                numbers = closing_issues_in(&raw.body);
+            }
+            numbers
+        },
         commits: raw.commits.len(),
         checks: raw
             .status_check_rollup
@@ -132,6 +186,8 @@ struct RawPullRequest {
     review_decision: Option<String>,
     #[serde(default)]
     closing_issues_references: Vec<RawIssueRef>,
+    #[serde(default)]
+    body: String,
     #[serde(default)]
     commits: Vec<serde_json::Value>,
     #[serde(default)]
@@ -422,6 +478,25 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn asked_fields_are_ones_gh_2_44_accepts() {
+        assert!(!FIELDS.contains("closingIssuesReferences"));
+        assert!(FIELDS.contains("body"));
+        assert!(FIELDS.contains("title"));
+    }
+
+    #[test]
+    fn a_body_names_the_issues_it_closes() {
+        assert_eq!(
+            closing_issues_in("Closes #199 and fixes #12"),
+            vec![199, 12]
+        );
+        assert_eq!(closing_issues_in("see the close button"), Vec::<u64>::new());
+        let json = r#"{"number": 202, "title": "t", "state": "OPEN", "url": "https://github.com/o/r/pull/202",
+            "headRefName": "feat", "baseRefName": "main", "body": "Closes #199"}"#;
+        assert_eq!(parse(json).unwrap().closing_issues, vec![199]);
     }
 
     #[test]
