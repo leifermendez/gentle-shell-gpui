@@ -1256,48 +1256,81 @@ impl SessionView {
             BackendStatus::Exited(_) => self.stopped_card_text(cx).expect("the backend is Exited"),
         };
         Some(
-            ui::card()
+            self.backend_card(title, body, restart, cx)
                 .mt_6()
                 .mx_auto()
                 .w(rems(560. / 16.))
-                .p_4()
-                .gap_3()
-                .border_color(ui::danger().opacity(0.4))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Icon::new(IconName::CircleX)
-                                .small()
-                                .text_color(ui::danger()),
-                        )
-                        .child(
-                            div()
-                                .text_size(rems(14. / 16.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(ui::danger())
-                                .child(title),
-                        ),
-                )
-                .child(
-                    ui::well_box()
-                        .p_3()
-                        .text_color(ui::muted())
-                        .whitespace_normal()
-                        .child(body),
-                )
-                .child(
-                    h_flex().child(folder_missing_action("backend-restart", |button| {
-                        button
-                            .icon(Icon::new(IconName::RotateCw))
-                            .label(restart)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.restart_stopped(window, cx)),
-                            )
-                    })),
-                )
                 .into_any_element(),
         )
+    }
+
+    /// The running backend isn't answering: says so over the composer, in
+    /// sight wherever a long conversation is scrolled.
+    fn render_silent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.backend_silent() {
+            return None;
+        }
+        let (body, restart) = if self.follows_unknown_session() {
+            ("session.view.silent_followed", "session.view.try_again")
+        } else {
+            ("session.view.silent_body", "session.view.restart")
+        };
+        let body =
+            language::text(cx, body).replace("{}", &super::rpc::STATE_WAIT.as_secs().to_string());
+        let title = language::text(cx, "session.view.silent");
+        let restart = language::text(cx, restart);
+        Some(
+            self.backend_card(title, body, restart, cx)
+                .w_full()
+                .into_any_element(),
+        )
+    }
+
+    /// What went wrong with the tab's backend, and the way back.
+    fn backend_card(
+        &self,
+        title: String,
+        body: String,
+        restart: String,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        ui::card()
+            .p_4()
+            .gap_3()
+            .border_color(ui::danger().opacity(0.4))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Icon::new(IconName::CircleX)
+                            .small()
+                            .text_color(ui::danger()),
+                    )
+                    .child(
+                        div()
+                            .text_size(rems(14. / 16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ui::danger())
+                            .child(title),
+                    ),
+            )
+            .child(
+                ui::well_box()
+                    .p_3()
+                    .text_color(ui::muted())
+                    .whitespace_normal()
+                    .child(body),
+            )
+            .child(
+                h_flex().child(folder_missing_action("backend-restart", |button| {
+                    button
+                        .icon(Icon::new(IconName::RotateCw))
+                        .label(restart)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.restart_stopped(window, cx)),
+                        )
+                })),
+            )
     }
 
     /// The tab's folder is gone: says so, naming it, and offers what the
@@ -3000,6 +3033,7 @@ impl Render for SessionView {
                                     d.max_w(max)
                                 })
                                 .gap_1p5()
+                                .children(self.render_silent(cx))
                                 .when(todo_look == TodoStyle::Card && !surface_open, |d| {
                                     d.children(self.render_todo_card(cx))
                                 })

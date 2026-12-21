@@ -31,6 +31,11 @@ use crate::shared::language;
 use gentle_core::transcript::NoticeLevel;
 use gentle_core::voice::VoicePhase;
 
+/// How long the backend may leave `get_state` unanswered before the tab says
+/// it isn't answering: several times a cold start with other tabs starting
+/// beside it.
+pub(super) const STATE_WAIT: Duration = Duration::from_secs(30);
+
 /// How long a Desktop request may stay unanswered before the tab drops it.
 /// The extension answers from the same session, so this only fires when
 /// something is genuinely wrong.
@@ -1044,7 +1049,9 @@ impl SessionView {
 
     pub(super) fn refresh_state(&mut self, cx: &mut Context<Self>) {
         self.set_model_default(None, cx);
+        self.await_state(cx);
         self.request(json!({"type": "get_state"}), cx, |this, result, _| {
+            this.state_arrived();
             // The backend's answer names the model (or none): the default
             // shown meanwhile goes, even when it failed.
             this.models.provisional = Provisional::Off;
@@ -1111,8 +1118,44 @@ impl SessionView {
         );
     }
 
+    /// Give the backend [`STATE_WAIT`] to answer `get_state`, then say it
+    /// is silent. It is left running: a slow one still answers, and the tab
+    /// carries on.
+    pub(super) fn await_state(&mut self, cx: &mut Context<Self>) {
+        self.backend.silent = false;
+        self._state_wait = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STATE_WAIT).await;
+            let _ = this.update(cx, |this, cx| {
+                this.backend.silent = true;
+                cx.notify();
+            });
+        });
+    }
+
+    /// The backend answered, or another one starts: nothing is overdue.
+    pub(super) fn state_arrived(&mut self) {
+        self.backend.silent = false;
+        self._state_wait = Task::ready(());
+    }
+
+    /// Whether the tab shows its running backend as not answering. One that
+    /// asks the user something waits for them, not the other way round.
+    pub(super) fn backend_silent(&self) -> bool {
+        self.backend.silent
+            && self.backend.is_ready()
+            && !self.reconnecting
+            && self.extension.dialogs.is_empty()
+    }
+
+    /// Whether the tab follows a session whose conversation file it hasn't
+    /// been told: restarting that agent would start it on a blank one.
+    pub(super) fn follows_unknown_session(&self) -> bool {
+        self.remote.is_some() || (self.backend.attached && self.session_file().is_none())
+    }
+
     /// What `get_state` says of the model, thinking, name and compaction.
     pub(super) fn apply_state(&mut self, state: &Value) {
+        self.state_arrived();
         self.models.current = ModelInfo::parse(&state["model"]);
         self.models.thinking = state["thinkingLevel"].as_str().unwrap_or("off").to_string();
         self.session_name = state["sessionName"].as_str().map(str::to_string);

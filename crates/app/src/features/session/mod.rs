@@ -372,6 +372,8 @@ pub struct SessionView {
     /// Reads the resumed session file while the backend starts; a restart
     /// drops it with the read.
     _preload: Task<()>,
+    /// Marks the backend silent if `get_state` stays unanswered.
+    _state_wait: Task<()>,
     /// Reads the agent home's default model while the backend starts; a
     /// restart drops it with the read.
     _provisional: Task<()>,
@@ -662,6 +664,7 @@ impl SessionView {
             focus_handle: cx.focus_handle(),
             _io: Task::ready(()),
             _preload: Task::ready(()),
+            _state_wait: Task::ready(()),
             _provisional: Task::ready(()),
             _after_setup: Task::ready(()),
             _subscriptions: subscriptions,

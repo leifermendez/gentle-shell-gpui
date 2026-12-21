@@ -47,6 +47,10 @@ impl SessionView {
         }
         self.asleep = asleep;
         self.waking = None;
+        if asleep {
+            // No agent runs, so none is overdue.
+            self.state_arrived();
+        }
         cx.notify();
     }
 

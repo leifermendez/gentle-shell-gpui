@@ -385,6 +385,31 @@ fn hibernation_wake_disconnect_adds_no_error_notice(cx: &mut TestAppContext) {
     assert_eq!(played.woke().len(), 1);
 }
 
+/// A session its server put to sleep has no agent to answer: the tab never
+/// says it isn't answering, neither for a wait begun before nor afterwards.
+#[gpui_kit::test]
+fn a_session_put_to_sleep_is_not_said_to_be_silent(cx: &mut TestAppContext) {
+    use super::super::rpc::STATE_WAIT;
+
+    let (view, _played, cx) = tab(vec![listed(false)], cx);
+    let silent = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.backend_silent());
+    view.update(cx, |view, cx| view.await_state(cx));
+    cx.executor().advance_clock(STATE_WAIT);
+    cx.run_until_parked();
+    assert!(silent(cx), "awake, it is overdue");
+    view.update(cx, |view, cx| view.set_asleep(true, cx));
+    assert!(!silent(cx));
+
+    view.update(cx, |view, cx| {
+        view.set_asleep(false, cx);
+        view.await_state(cx);
+        view.set_asleep(true, cx);
+    });
+    cx.executor().advance_clock(STATE_WAIT * 2);
+    cx.run_until_parked();
+    assert!(!silent(cx), "the wait ended with the agent");
+}
+
 #[gpui_kit::test]
 fn reconnect_does_not_report_pending_metadata_requests(cx: &mut TestAppContext) {
     use gentle_core::transcript::Item;

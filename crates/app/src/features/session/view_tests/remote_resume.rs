@@ -149,6 +149,35 @@ impl Played {
     }
 }
 
+/// A tab on this machine's server asks for no state of its own: a snapshot
+/// that never comes is what says its agent isn't answering, and one that
+/// comes late brings the tab back.
+#[gpui::test]
+fn a_workspace_whose_snapshot_never_comes_is_silent_until_it_does(cx: &mut TestAppContext) {
+    let (tab, cx) = super::tab(cx);
+    let played = Played::attach(&tab, cx);
+    let silent = |cx: &mut VisualTestContext| tab.read_with(cx, |view, _| view.backend_silent());
+    tab.update(cx, |view, cx| view.workspace_linked(cx));
+    assert!(!silent(cx));
+    cx.executor().advance_clock(super::super::rpc::STATE_WAIT);
+    cx.run_until_parked();
+    assert!(silent(cx));
+
+    let snapshot = relay::snapshot(
+        "7",
+        json!([]),
+        json!({"sessionFile": "saved.jsonl"}),
+        vec![],
+    );
+    played.session.deliver(&snapshot);
+    tab.update_in(cx, |view, window, cx| {
+        while let Ok(item) = played.items.try_recv() {
+            view.handle_batch([item], window, cx);
+        }
+    });
+    assert!(!silent(cx), "it answered");
+}
+
 /// Losing the link after the relay queues its snapshot but before the UI
 /// drains it must leave the startup action for the live attachment.
 #[gpui::test]
