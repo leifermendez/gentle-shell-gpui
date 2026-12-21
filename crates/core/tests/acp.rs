@@ -29,6 +29,21 @@ fn cursor_is_the_external_agent_and_says_how_to_run_it() {
 }
 
 #[test]
+fn another_tools_program_under_cursors_name_is_not_cursor() {
+    let cursor = acp::agents::cursor();
+    let own = |path: &str| cursor.is_own_program(std::path::Path::new(path));
+    assert!(own(
+        "/home/me/.local/share/cursor-agent/versions/2026.12.15-99da7c2/cursor-agent"
+    ));
+    assert!(own("/apps/cursor-agent.exe"), "Windows adds an extension");
+    assert!(own("/apps/cursor-agent.CMD"));
+    assert!(!own(
+        "/home/me/.grok/downloads/agent-host-2.0.25-macos-aarch64"
+    ));
+    assert!(!own("/"));
+}
+
+#[test]
 fn cursor_is_looked_for_where_its_installers_put_it() {
     let home = std::path::Path::new("/Users/ana");
     let places = acp::agents::cursor().install_candidates(home, "macos");

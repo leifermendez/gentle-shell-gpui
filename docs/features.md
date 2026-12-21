@@ -198,7 +198,8 @@ A tab that runs [Cursor Agent](https://cursor.com/cli) the way Zed does, over th
 - **Permissions.** When it wants to run something it asks first: a card names the tool call and offers the agent's own choices (Allow, Allow always, Reject…). **Dismiss** cancels the turn.
 - **Mode and model.** The header's two pickers are the session's options as Cursor Agent reports them (Agent, Plan, Ask; its models). A choice applies to the next message.
 - **Sign-in.** Signed in to Cursor, the tab opens straight into the conversation. Otherwise it shows **Sign in to Cursor**: the button opens a terminal tab with `cursor-agent login` typed (it opens your browser); then **I've signed in** starts the agent. Your Cursor account stays with Cursor Agent; BBC Shell never stores it.
-- **Not installed.** Without `cursor-agent` the tab says so, with its install command (`curl https://cursor.com/install -fsS | bash`) to copy, and **Try again**. A copy Zed downloaded is found too.
+- **Not installed.** Without `cursor-agent` the tab says so, with its install command (`curl https://cursor.com/install -fsS | bash`) to copy, and **Try again**. A copy Zed downloaded is found too. Another tool's program installed under the name `cursor-agent` is not taken for Cursor.
+- **Not answering.** If Cursor Agent stays silent for 45 seconds while starting, the tab stops it and says so, with **Try again**.
 
 The Providers screen lists it under **External agents**, with **Signed in** or a **Sign in** button.
 

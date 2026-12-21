@@ -801,6 +801,18 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     find_on_path(|path| which::which_in(name, Some(path), &cwd).ok())
 }
 
+/// [`find_program`], skipping the ones `accept` refuses: a program of that
+/// name later on the PATH still counts.
+pub fn find_program_where(name: &str, accept: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    find_on_path(|path| program_in(name, path, &accept))
+}
+
+fn program_in(name: &str, path: &OsString, accept: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    which::which_in_all(name, Some(path), std::env::temp_dir())
+        .ok()?
+        .find(|program| accept(program))
+}
+
 /// The merged search PATH handed to every child.
 pub fn child_path() -> OsString {
     search_path()
@@ -1552,6 +1564,26 @@ mod tests {
         let out = output_within(&mut command, std::time::Duration::from_secs(10));
         assert_eq!(out, Some((true, "ready".to_string())));
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_program_leaves_the_next_one_on_the_path() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = login_dir("program-where");
+        let [first, second] = ["first", "second"].map(|name| {
+            let folder = dir.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let program = folder.join("tool");
+            std::fs::write(&program, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            program
+        });
+        let path = std::env::join_paths([dir.join("first"), dir.join("second")]).unwrap();
+        assert_eq!(program_in("tool", &path, |_| true), Some(first.clone()));
+        assert_eq!(program_in("tool", &path, |p| p != first), Some(second));
+        assert_eq!(program_in("tool", &path, |_| false), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

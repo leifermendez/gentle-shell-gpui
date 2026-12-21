@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use gentle_core::acp::agents::ExternalAgent;
 use gentle_core::acp::{self, Session};
 use pi_rpc::acp::{AcpIncoming, AcpProcess, AcpSpec, RequestError};
+use serde_json::Value;
 
 /// The client name the agent sees in `initialize`.
 const CLIENT_NAME: &str = "BBC Shell";
@@ -18,6 +19,10 @@ const LAST_WORDS: usize = 6;
 /// How long a failure waits for the agent's stderr reader to catch up;
 /// the reader runs on its own thread and can trail the error.
 const STDERR_GRACE: Duration = Duration::from_millis(500);
+
+/// How long a start waits for each of the agent's answers. `session/new`
+/// reaches the agent's own service, so it is far above a usual one.
+const ANSWER_LIMIT: Duration = Duration::from_secs(45);
 
 /// How a start ended.
 pub(super) enum Started {
@@ -39,6 +44,17 @@ pub(super) enum Started {
 /// Start `agent` in `cwd`: `program` when given, else wherever it is
 /// installed. Blocks on its status command; run it off the UI thread.
 pub(super) async fn start(agent: ExternalAgent, cwd: PathBuf, program: Option<PathBuf>) -> Started {
+    start_within(agent, cwd, program, ANSWER_LIMIT).await
+}
+
+/// [`start`] giving each answer `limit`; an agent that stays silent is
+/// stopped and the start fails.
+pub(super) async fn start_within(
+    agent: ExternalAgent,
+    cwd: PathBuf,
+    program: Option<PathBuf>,
+    limit: Duration,
+) -> Started {
     let Some(program) = program.or_else(|| pi_rpc::acp::locate(&agent)) else {
         return Started::NotInstalled;
     };
@@ -51,11 +67,11 @@ pub(super) async fn start(agent: ExternalAgent, cwd: PathBuf, program: Option<Pa
         Err(error) => return Started::Failed(format!("{error:#}")),
     };
     let init = acp::initialize_params(CLIENT_NAME, env!("CARGO_PKG_VERSION"));
-    if let Err(error) = process.request("initialize", init).await {
+    if let Err(error) = answered(process.request("initialize", init), limit).await {
         return failed(error, program, &incoming);
     }
     let params = acp::new_session_params(&cwd.to_string_lossy());
-    match process.request("session/new", params).await {
+    match answered(process.request("session/new", params), limit).await {
         Ok(result) => match acp::parse_new_session(&result) {
             Some(session) => Started::Ready {
                 process,
@@ -67,6 +83,18 @@ pub(super) async fn start(agent: ExternalAgent, cwd: PathBuf, program: Option<Pa
         },
         Err(error) => failed(error, program, &incoming),
     }
+}
+
+/// `answer`, or [`RequestError::TimedOut`] once `limit` passes.
+async fn answered(
+    answer: impl Future<Output = Result<Value, RequestError>>,
+    limit: Duration,
+) -> Result<Value, RequestError> {
+    smol::future::or(answer, async {
+        smol::Timer::after(limit).await;
+        Err(RequestError::TimedOut(limit))
+    })
+    .await
 }
 
 /// An "authentication required" answer means signed out; anything else is
