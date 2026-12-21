@@ -70,7 +70,7 @@ impl SessionView {
     }
 
     fn tab_branch(&self) -> Option<&str> {
-        self.git.snapshot.as_ref().and_then(|s| s.branch.as_deref())
+        self.git.snapshot().and_then(|s| s.branch.as_deref())
     }
 
     /// Where the conversation's record is kept: the app's data folder (tests

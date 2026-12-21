@@ -660,9 +660,15 @@ impl BitMascot {
         let labels: Vec<String> = Refresh::ALL.iter().map(|r| refresh_text(*r, cx)).collect();
         let current = Refresh::ALL.iter().position(|r| *r == form.refresh);
         let weak = cx.entity().downgrade();
-        let refresh = ui::segmented("bit-refresh-mode", &labels, current, move |index, _, cx| {
-            let _ = weak.update(cx, |this, cx| this.pick_refresh(Refresh::ALL[*index], cx));
-        });
+        let refresh = ui::segmented(
+            "bit-refresh-mode",
+            language::text(cx, "bit.panel.refresh"),
+            &labels,
+            current,
+            move |index, _, cx| {
+                let _ = weak.update(cx, |this, cx| this.pick_refresh(Refresh::ALL[*index], cx));
+            },
+        );
         let reasoning_labels: Vec<String> = Reasoning::ALL
             .iter()
             .map(|r| reasoning_text(*r, cx))
@@ -671,6 +677,7 @@ impl BitMascot {
         let weak = cx.entity().downgrade();
         let reasoning = ui::segmented(
             "bit-reasoning-level",
+            language::text(cx, "bit.panel.reasoning"),
             &reasoning_labels,
             reasoning_current,
             move |index, _, cx| {
