@@ -131,6 +131,12 @@ pub(super) struct Backend {
     pub(super) pending_session: Option<PathBuf>,
     /// A new Gentle Shell was installed mid-turn: restart on it once idle.
     pub(super) restart_pending: bool,
+    /// It hasn't answered `get_state` within
+    /// [`super::rpc::STATE_WAIT`]: the tab says so and offers a restart,
+    /// until an answer comes.
+    pub(super) silent: bool,
+    /// Its last start only followed a session this machine's server ran.
+    pub(super) attached: bool,
     /// How far its last start got, for the diagnostics.
     pub(super) startup: crate::features::diagnostics::StartupClock,
     /// The resumed conversation, read from its session file while the
@@ -176,6 +182,8 @@ impl Backend {
             pending_prompt: prompt,
             pending_session: None,
             restart_pending: false,
+            silent: false,
+            attached: false,
             startup: Default::default(),
             preload: Preload::Off,
         }

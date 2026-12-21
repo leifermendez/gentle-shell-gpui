@@ -180,6 +180,10 @@ impl SessionView {
                 language::text(cx, "session.picker.choose_model")
             })
             .map(|button| match provisional {
+                // The conversation says the backend isn't answering.
+                Some(_) if self.backend_silent() => {
+                    button.child(div().size(rems(7. / 16.)).rounded_full().bg(dot))
+                }
                 Some(_) => button.child(ui::spinner(Size::XSmall, ui::muted())),
                 None => button.child(div().size(rems(7. / 16.)).rounded_full().bg(dot)),
             })

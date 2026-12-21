@@ -1861,7 +1861,13 @@ pub(super) fn route(fingerprint: &str, message: &Value, cx: &mut App) {
                 .unwrap_or("the server refused")
                 .to_string()),
         };
-        let _ = answer.try_send(started);
+        // Its tab gave up waiting, or closed: nobody would follow it.
+        if let Err(unclaimed) = answer.try_send(started)
+            && let Ok(session) = unclaimed.into_inner()
+            && let Some(connection) = &machine.connection
+        {
+            let _ = connection.send(&pi_rpc::remote::relay::close(&session));
+        }
         return;
     }
     // A folder explorer's answer, or why there is none.

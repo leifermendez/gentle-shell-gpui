@@ -6181,6 +6181,65 @@ fn a_backend_settles_once_it_answers_or_ends(cx: &mut TestAppContext) {
     assert!(settled(cx), "failed to start");
 }
 
+/// A backend that leaves `get_state` unanswered is said to be silent instead
+/// of keeping the model's spinner turning; it is left running, and a late
+/// answer brings the tab back.
+#[cfg(unix)]
+#[gpui::test]
+fn a_backend_that_does_not_answer_is_silent_until_it_does(cx: &mut TestAppContext) {
+    let (view, cx) = tab(cx);
+    let backend = Backend::start(&view, cx);
+    let silent = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.backend_silent());
+
+    // Only the wait: nothing was asked, so nothing answers.
+    view.update(cx, |view, cx| view.await_state(cx));
+    cx.executor().advance_clock(super::rpc::STATE_WAIT / 2);
+    cx.run_until_parked();
+    assert!(!silent(cx), "still within its time");
+    cx.executor().advance_clock(super::rpc::STATE_WAIT);
+    cx.run_until_parked();
+    assert!(silent(cx));
+    view.read_with(cx, |view, _| {
+        assert!(view.backend.is_ready(), "it is left running")
+    });
+    assert!(
+        cx.debug_bounds("backend-restart").is_some(),
+        "the tab offers a restart"
+    );
+
+    view.update(cx, |view, cx| view.refresh_state(cx));
+    backend.settle(&view, cx, |read| {
+        read.iter().any(|command| command == "get_state")
+    });
+    assert!(!silent(cx), "it answered");
+    cx.executor().advance_clock(super::rpc::STATE_WAIT * 2);
+    cx.run_until_parked();
+    assert!(!silent(cx), "the answer ended the wait");
+
+    view.update(cx, |view, cx| view.await_state(cx));
+    cx.executor().advance_clock(super::rpc::STATE_WAIT);
+    cx.run_until_parked();
+    // In sight at the end of a long conversation too.
+    view.update(cx, |view, cx| {
+        for turn in 0..120 {
+            view.transcript.notice(
+                gentle_core::transcript::NoticeLevel::Info,
+                format!("turn {turn}"),
+            );
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let starts = std::rc::Rc::new(std::cell::Cell::new(0));
+    cx.update(|_, cx| cx.set_global(super::InertTestBackend(starts.clone())));
+    click(cx, "backend-restart");
+    assert_eq!(starts.get(), 1, "Restart starts a new backend");
+    view.read_with(cx, |view, _| {
+        assert!(!view.backend.silent, "the new one has its own time");
+    });
+    backend.stop(&view, cx);
+}
+
 /// A restored tab shows the conversation its session file holds while its
 /// backend starts, instead of the welcome banner; the backend's
 /// `get_messages` answer then replaces it, without doubling a message.
