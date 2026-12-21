@@ -8,7 +8,9 @@ Elige el flujo según lo que ya sabes. Los tres se escriben en el chat de BBC Sh
 | Ya tienes un issue en mente | [Flujo 2](#flujo-2-ya-tienes-un-issue) |
 | Quieres recapitular dónde quedó el trabajo | [Flujo 3](#flujo-3-recapitular) |
 
-El panel **BBC Software Factory** aparece solo cuando el agente ejecuta una corrida real: `bbc --contract factory run|retry|rewind` con `--progress` y `--apply`. Un chat normal, `/daily`, `/pipeline` o una simulación no lo activan.
+Cuando seleccionas un issue en la conversación, el panel **Run** muestra el diagrama de **BBC Software Factory** encima de la actividad reciente. Antes del primer informe, ves en gris los pasos comunes a todos los carriles. Ver el diagrama no inicia una ejecución.
+
+El diagrama marca el progreso que informa Factory y deja en gris los pasos pendientes. Si aún no se conoce el carril, también incluye las etapas específicas que Factory ya haya indicado. Cuando se conoce, muestra la ruta de ese carril. Las llamadas a herramientas y las simulaciones no cuentan como etapas completadas.
 
 ## Una sola vez por máquina
 
@@ -45,14 +47,14 @@ Todavía no tienes un número. Primero mira el tablero; después eliges.
 
 Ya conoces `N`. Puedes previsualizar y después aplicar.
 
-1. Opcional: mira la siguiente etapa sin despachar trabajo. Esto no activa el panel.
+1. Opcional: mira la siguiente etapa sin despachar trabajo ni cambiar el progreso del panel.
 
 ```
 Previsualiza Factory del issue N, sin aplicar. Ejecuta exactamente:
 bbc --contract factory run --issue N --repo owner/repo --dry-run --progress
 ```
 
-2. Arranca la ejecución real. Este es el comando que abre el panel:
+2. Arranca la ejecución real para que Factory informe del progreso:
 
 ```
 Ejecuta Factory sobre el issue N. Usa exactamente este comando, sin simulación:

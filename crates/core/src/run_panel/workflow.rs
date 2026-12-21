@@ -4,6 +4,7 @@
 use crate::transcript::{Item, ToolStatus};
 use serde::Deserialize;
 use serde_json::Value;
+use std::borrow::Cow;
 
 mod receipts;
 pub use receipts::Receipt;
@@ -121,6 +122,41 @@ fn included(id: &str, lane: Lane) -> bool {
     }
 }
 
+/// Steps every lane runs. The others depend on a lane nobody has reported.
+fn common(id: &str) -> bool {
+    [Lane::Trivial, Lane::Standard, Lane::HighRisk]
+        .into_iter()
+        .all(|lane| included(id, lane))
+}
+
+/// The route as a person can read it: `known` keeps its recorded status; a
+/// step that is still to come shows as pending. With no known lane that is
+/// every common step and any conditional one the report already evidenced.
+fn route(known: &[Phase]) -> Vec<Phase> {
+    ROUTE
+        .iter()
+        .filter_map(|&(id, label, group)| {
+            let seen = known.iter().find(|phase| phase.id == id);
+            (seen.is_some() || common(id)).then(|| {
+                seen.cloned().unwrap_or(Phase {
+                    id,
+                    label,
+                    group,
+                    status: Status::Pending,
+                    duration_ms: None,
+                    receipt: None,
+                })
+            })
+        })
+        .collect()
+}
+
+/// What a conversation about an issue can say before Factory reports: the
+/// steps all lanes share, none reached. Not a run and not a prediction.
+pub fn planned() -> Vec<Phase> {
+    route(&[])
+}
+
 #[derive(Clone, Debug)]
 pub struct Workflow {
     pub issue: String,
@@ -220,6 +256,18 @@ fn matches_target(command: &str, issue: &str, run: &str) -> bool {
 }
 
 impl Workflow {
+    /// A report that has not named its lane lists only what it reached. Add
+    /// the steps still to come for display; a known lane is already whole.
+    /// A projection: it never replaces what `read` validated, so `focus`
+    /// indexes `phases`, not this list.
+    pub fn upcoming(&self) -> Cow<'_, [Phase]> {
+        if self.lane.is_some() {
+            Cow::Borrowed(&self.phases)
+        } else {
+            Cow::Owned(route(&self.phases))
+        }
+    }
+
     /// A receipt describes a published result, not a started dispatch.
     /// A final snapshot is authoritative even after a retry or rewind.
     pub fn read(item: &Item, prior: Option<&Self>) -> Option<Self> {

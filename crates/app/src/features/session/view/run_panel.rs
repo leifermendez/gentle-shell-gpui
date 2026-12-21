@@ -4,6 +4,9 @@
 mod factory;
 
 use gentle_core::git::issues::Mention;
+use std::borrow::Cow;
+
+use gentle_core::run_panel::workflow::{self, Phase};
 use gentle_core::run_panel::{self, RunActivity};
 use gentle_core::todo_view::{self, Progress};
 use gentle_core::transcript::{
@@ -112,18 +115,40 @@ impl SessionView {
         activity
     }
 
-    fn run_strip(&self, activity: &RunActivity<'_>, mini: bool) -> Option<Div> {
+    /// The steps to show: a report's (with those still to come when its lane
+    /// is unknown) or, for an issue conversation with no report, the ones
+    /// every lane shares. Never a run, so a chat without an issue has none.
+    fn factory_steps(&self) -> Option<Cow<'_, [Phase]>> {
+        match self.list.workflow() {
+            Some(run) => Some(run.upcoming()),
+            None if self.names_issue() => Some(Cow::Owned(workflow::planned())),
+            None => None,
+        }
+    }
+
+    fn names_issue(&self) -> bool {
+        matches!(self.git.work.record.current(), Some(Mention::Issue(_)))
+    }
+
+    /// `steps` come from [`Self::factory_steps`], computed once per draw.
+    fn run_strip(
+        &self,
+        activity: &RunActivity<'_>,
+        steps: Option<&[Phase]>,
+        mini: bool,
+    ) -> Option<Div> {
         let tasks = &self.todo.tasks;
         let workflow = self.list.workflow();
-        if workflow.is_none() && tasks.len() > 32 {
+        // Tasks keep the header of an issue conversation, as in any other.
+        let steps = steps.filter(|_| workflow.is_some() || tasks.is_empty());
+        if steps.is_none() && tasks.len() > 32 {
             return Some(
                 todo_styles::progress_bar(Progress::of(tasks))
                     .when(mini, |bar| bar.max_w(relative(0.45))),
             );
         }
-        let marks: Vec<_> = if let Some(run) = workflow {
-            run.lane?;
-            run.phases
+        let marks: Vec<_> = if let Some(phases) = steps {
+            phases
                 .iter()
                 .map(|phase| factory::mark(phase.status))
                 .collect()
@@ -170,6 +195,9 @@ impl SessionView {
             return factory::caption(run, cx);
         }
         let tasks = &self.todo.tasks;
+        if tasks.is_empty() && self.names_issue() {
+            return text(cx, "factory.title");
+        }
         if let Some(at) = tasks.iter().position(|task| task.status == "in_progress") {
             return format!(
                 "{} {} {} {}",
@@ -200,6 +228,7 @@ impl SessionView {
     }
 
     pub(super) fn run_progress(&self, activity: &RunActivity<'_>, cx: &mut Context<Self>) -> Div {
+        let steps = self.factory_steps();
         if let Some(run) = self.list.workflow() {
             let (state, color) = factory::state(run, cx);
             let caption = factory::caption(run, cx);
@@ -210,7 +239,7 @@ impl SessionView {
                 .min_w_0()
                 .gap_2()
                 .text_xs()
-                .children(self.run_strip(activity, true))
+                .children(self.run_strip(activity, steps.as_deref(), true))
                 .child(
                     div()
                         .id("run-progress-current")
@@ -251,7 +280,7 @@ impl SessionView {
             .gap(rems(10. / 16.))
             .text_xs()
             .text_color(ui::muted())
-            .children(self.run_strip(activity, true))
+            .children(self.run_strip(activity, steps.as_deref(), true))
             .when_some(badge, |row, (name, failed)| {
                 row.child(
                     activity_chip(name.clone(), failed)
@@ -291,6 +320,11 @@ impl SessionView {
     ) -> Div {
         let tasks = &self.todo.tasks;
         let workflow = self.list.workflow();
+        let steps = self.factory_steps();
+        let lead = steps
+            .as_ref()
+            .filter(|_| workflow.is_none())
+            .map_or(0, |s| s.len());
         let badge = if self.needs_you() || self.desktop.sections().question_pending() {
             ui::chip(text(cx, "session.run.waiting"), ui::warning())
         } else if let Some(run) = workflow {
@@ -343,7 +377,7 @@ impl SessionView {
                     )
                     .child(badge.flex_none()),
             )
-            .children(self.run_strip(activity, false))
+            .children(self.run_strip(activity, steps.as_deref(), false))
             .child(
                 h_flex()
                     .justify_between()
@@ -369,11 +403,20 @@ impl SessionView {
                     ),
             );
         let mut timeline = v_flex().w_full().flex_none();
-        if let Some(run) = workflow {
-            timeline = self.factory_timeline(timeline, run, cx);
-        } else if !tasks.is_empty() {
-            timeline = timeline.child(heading(text(cx, "session.todo.panel_tasks")));
+        if let (Some(run), Some(phases)) = (workflow, &steps) {
+            timeline = self.factory_timeline(timeline, phases, Some(run), cx);
+        } else {
+            if let Some(phases) = &steps {
+                if !tasks.is_empty() {
+                    timeline = timeline.child(heading(text(cx, "factory.title")));
+                }
+                timeline = self.factory_timeline(timeline, phases, None, cx);
+            }
+            if !tasks.is_empty() {
+                timeline = timeline.child(heading(text(cx, "session.todo.panel_tasks")));
+            }
             for (i, task) in tasks.iter().enumerate() {
+                let i = lead + i;
                 let mark = Mark::task(&task.status);
                 let side = match mark {
                     Mark::Blocked => Some(text(cx, "session.run.blocked")),
@@ -382,7 +425,7 @@ impl SessionView {
                 };
                 timeline = timeline.child(self.run_row(
                     i,
-                    0..tasks.len(),
+                    lead..lead + tasks.len(),
                     mark,
                     RowLabel::Text(task.title.clone(), task.note.clone()),
                     side,
@@ -390,7 +433,9 @@ impl SessionView {
             }
         }
         if !activity.recent.is_empty() {
-            let offset = workflow.map_or(tasks.len(), |run| run.phases.len());
+            let offset = workflow.map_or(lead + tasks.len(), |_| {
+                steps.as_ref().map_or(0, |s| s.len())
+            });
             timeline = timeline.child(heading(text(cx, "session.run.recent")));
             for (i, step) in activity.recent.iter().enumerate() {
                 let label = self.run_event(step, cx);
@@ -481,7 +526,7 @@ impl SessionView {
         mark: Mark,
         caption: RowLabel,
         side: Option<String>,
-    ) -> impl IntoElement + use<> {
+    ) -> Stateful<Div> {
         let active = matches!(mark, Mark::Current | Mark::Next);
         let (label, line, detail) = match caption {
             RowLabel::Badge(name) => {

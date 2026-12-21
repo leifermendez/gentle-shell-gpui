@@ -300,3 +300,62 @@ fn a_background_job_exit_notice_shows_the_blocked_stage() {
     }}));
     assert!(Workflow::read(transcript.items.last().unwrap(), None).is_none());
 }
+
+#[test]
+fn the_planned_route_has_only_the_steps_every_lane_runs() {
+    let ids: Vec<_> = planned().iter().map(|p| p.id).collect();
+    assert_eq!(ids.len(), 12);
+    for lane in [Lane::Trivial, Lane::Standard, Lane::HighRisk] {
+        assert!(ids.iter().all(|id| included(id, lane)));
+    }
+    for conditional in ["risk-scout", "reproduce", "verify", "docs", "residual_risk"] {
+        assert!(!ids.contains(&conditional));
+    }
+    assert!(
+        planned()
+            .iter()
+            .all(|p| p.status == Status::Pending && p.duration_ms.is_none() && p.receipt.is_none())
+    );
+}
+
+#[test]
+fn an_early_report_keeps_its_progress_and_shows_what_is_left() {
+    let receipt = progress(
+        json!({"issue":"org/project#8","run_id":"issue-8","stage":"specify","revision":2,"receipt":3}),
+    );
+    let run = Workflow::read(&receipt, None).unwrap();
+    assert_eq!(run.phases.len(), 1, "the validated report stays sparse");
+    let shown = run.upcoming();
+    assert_eq!(shown.len(), 12);
+    assert_eq!(shown[1].id, "specify");
+    assert_eq!(shown[1].status, Status::Recorded);
+    assert!(
+        shown
+            .iter()
+            .filter(|p| p.id != "specify")
+            .all(|p| p.status == Status::Pending)
+    );
+}
+
+#[test]
+fn an_evidenced_conditional_step_joins_the_unknown_lane_route_in_order() {
+    let next = progress(
+        json!({"issue":"org/project#8","run_id":"issue-8","state":"awaiting_runner","next_stage":"reproduce"}),
+    );
+    let run = Workflow::read(&next, None).unwrap();
+    let shown = run.upcoming();
+    let ids: Vec<_> = shown.iter().map(|p| p.id).collect();
+    let at = ids.iter().position(|id| *id == "reproduce").unwrap();
+    assert_eq!(ids[at - 1], "claim");
+    assert_eq!(ids[at + 1], "implement");
+    assert_eq!(shown[at].status, Status::Waiting);
+    assert!(!ids.contains(&"docs") && !ids.contains(&"risk-scout"));
+}
+
+#[test]
+fn a_known_lane_is_shown_as_validated() {
+    let run = Workflow::read(&report(paused()), None).unwrap();
+    let shown = run.upcoming();
+    assert!(matches!(shown, Cow::Borrowed(_)));
+    assert_eq!(shown.len(), run.phases.len());
+}

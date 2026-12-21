@@ -7147,6 +7147,110 @@ fn factory_progress_restores_and_fits_without_covering_chat(cx: &mut TestAppCont
     assert!(drawn(cx, "run-panel"));
 }
 
+fn work_on(view: &Entity<SessionView>, cx: &mut VisualTestContext, subject: Option<Mention>) {
+    view.update(cx, |view, cx| {
+        view.git.work.record = gentle_core::git::work_subjects::Record {
+            subjects: subject.into_iter().collect(),
+            removed: Vec::new(),
+            selected: subject,
+        };
+        cx.notify();
+    });
+}
+
+fn resize_to(cx: &mut VisualTestContext, width: f32, rem: f32) {
+    cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+    cx.update(|window, cx| {
+        gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+        window.set_rem_size(px(rem));
+    });
+}
+
+#[gpui::test]
+fn factory_issue_panel_shows_the_route_before_any_report(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    view.update(cx, |view, cx| {
+        view.transcript
+            .load_messages(&[json!({"role":"user","content":"Preview Factory for issue 4242"})]);
+        view.sync_view(cx);
+    });
+    work_on(&view, cx, Some(Mention::Issue(4242)));
+    view.read_with(cx, |view, _| {
+        assert!(view.list.workflow().is_none());
+        assert_eq!(
+            gentle_core::run_panel::activity(&view.transcript.items)
+                .recent
+                .len(),
+            1
+        );
+    });
+    for (width, rem, wide) in [
+        (1440., 16., true),
+        (390., 24., false),
+        (720., 12.8, false),
+        (1800., 24., true),
+        (960., 12.8, true),
+    ] {
+        resize_to(cx, width, rem);
+        view.update(cx, |_, cx| cx.notify());
+        assert_eq!(drawn(cx, "run-panel"), wide, "{width}px at {rem}");
+        assert!(!drawn(cx, "factory-progress"), "no run was reported");
+        assert_eq!(drawn(cx, "factory-pending-0"), wide);
+        assert_eq!(drawn(cx, "factory-pending-11"), wide);
+        assert!(!drawn(cx, "factory-next-0"));
+        assert!(
+            !drawn(cx, "factory-pending-12"),
+            "activity follows the route"
+        );
+        if let Some(panel) = cx.debug_bounds("run-panel") {
+            for key in ["factory-pending-0", "factory-pending-11"] {
+                let row = cx.debug_bounds(key).unwrap();
+                assert!(row.left() >= panel.left() && row.right() <= panel.right());
+            }
+        }
+    }
+    work_on(&view, cx, Some(Mention::PullRequest(4242)));
+    assert!(
+        !drawn(cx, "factory-pending-0"),
+        "a pull request is not an issue"
+    );
+    work_on(&view, cx, None);
+    assert!(!drawn(cx, "factory-pending-0"));
+    assert!(drawn(cx, "run-panel"));
+}
+
+#[gpui::test]
+fn factory_issue_panel_dims_the_steps_after_an_early_report(cx: &mut TestAppContext) {
+    let (view, cx) = rooted_tab(cx);
+    let report = "{\"schema\":\"bbc.output/v1\",\"command\":\"factory\",\"status\":\"error\",\"exit_code\":1,\"error\":{\"code\":\"COMMAND_FAILED\"},\"data\":{\"issue\":\"o/r#7\",\"run_id\":\"issue-7\",\"revision\":1,\"until\":\"pr-ready\",\"state\":\"blocked\",\"next_stage\":null,\"lane\":\"unknown\",\"stages\":[\"issue-reviewer\"],\"metrics\":{\"stages\":[{\"stage\":\"issue-reviewer\",\"status\":\"blocked\"}],\"dispatched\":1}}}";
+    view.update(cx, |view, cx| {
+        view.transcript.load_messages(&[json!({
+            "role": "custom", "customType": "gentle-jobs.notice", "display": true,
+            "content": format!("Background job job-1 exited with code 1.\nCommand: bbc --contract factory run --issue 7 --repo o/r --progress --apply --until pr-ready\nLast output:\n{report}"),
+            "details": {"gentleJobs": {"jobId": "job-1", "status": "exited"}}
+        })]);
+        view.sync_view(cx);
+    });
+    work_on(&view, cx, Some(Mention::Issue(7)));
+    view.read_with(cx, |view, _| {
+        let run = view.list.workflow().unwrap();
+        assert_eq!((run.lane, run.phases.len()), (None, 1), "kept as validated");
+    });
+    for (width, rem, wide) in [(1440., 16., true), (390., 24., false), (960., 12.8, true)] {
+        resize_to(cx, width, rem);
+        view.update(cx, |_, cx| cx.notify());
+        assert!(drawn(cx, "factory-progress"));
+        assert_eq!(drawn(cx, "run-panel"), wide);
+        assert!(
+            !drawn(cx, "factory-pending-0"),
+            "the blocked step is not pending"
+        );
+        assert_eq!(drawn(cx, "factory-pending-1"), wide);
+        assert_eq!(drawn(cx, "factory-pending-11"), wide);
+        assert!(!drawn(cx, "factory-pending-12"));
+    }
+}
+
 #[gpui::test]
 fn factory_background_job_notice_replaces_recent_activity(cx: &mut TestAppContext) {
     let (view, cx) = rooted_tab(cx);

@@ -1,9 +1,10 @@
 //! Factory's phase timeline and the shared compact caption use one report.
 
 use super::{Mark, RowLabel, SessionView, heading, meter, text, ui};
-use gentle_core::run_panel::workflow::{Lane, State, Status, Workflow};
+use gentle_core::run_panel::workflow::{Lane, Phase, State, Status, Workflow};
 use gentle_core::transcript::format_tokens;
 use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 pub(super) fn mark(status: Status) -> Mark {
@@ -69,9 +70,17 @@ pub(super) fn caption(run: &Workflow, cx: &App) -> String {
 }
 
 impl SessionView {
-    pub(super) fn factory_timeline(&self, mut timeline: Div, run: &Workflow, cx: &App) -> Div {
+    /// `run` is absent while the conversation only names an issue: the steps
+    /// are then pending, with no receipts, goal or link to a run.
+    pub(super) fn factory_timeline(
+        &self,
+        mut timeline: Div,
+        phases: &[Phase],
+        run: Option<&Workflow>,
+        cx: &App,
+    ) -> Div {
         let mut start = 0;
-        for group in run.phases.chunk_by(|a, b| a.group == b.group) {
+        for group in phases.chunk_by(|a, b| a.group == b.group) {
             timeline = timeline.child(heading(text(cx, group[0].group)));
             for (i, phase) in group.iter().enumerate() {
                 let side = match phase.status {
@@ -85,15 +94,19 @@ impl SessionView {
                     }
                     _ => phase.duration_ms.map(ui::format_duration),
                 };
-                timeline = timeline.child(self.run_row(
+                let row = self.run_row(
                     start + i,
                     start..start + group.len(),
                     mark(phase.status),
                     RowLabel::Text(text(cx, phase.label), None),
                     side,
-                ));
+                );
+                let index = start + i;
+                timeline = timeline.child(row.when(phase.status == Status::Pending, |row| {
+                    row.debug_selector(move || format!("factory-pending-{index}"))
+                }));
                 if let Some(proof) = phase.receipt
-                    && let Some(issue) = link(&run.issue, "issues")
+                    && let Some(issue) = run.and_then(|run| link(&run.issue, "issues"))
                 {
                     let url = format!("{issue}#issuecomment-{}", proof.comment);
                     let mut label = text(cx, "factory.receipt")
@@ -121,7 +134,10 @@ impl SessionView {
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     );
                 }
-                if let Some((goal, _)) = run.goal.filter(|(_, id)| *id == phase.id) {
+                if let Some((goal, _)) = run
+                    .and_then(|run| run.goal)
+                    .filter(|(_, id)| *id == phase.id)
+                {
                     timeline = timeline.child(
                         div()
                             .debug_selector(|| "factory-goal".into())
