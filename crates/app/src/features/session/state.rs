@@ -547,6 +547,9 @@ pub(super) struct WorkCard {
     pub(super) folded: bool,
     /// A timed read is waiting for pending checks.
     pub(super) polling: bool,
+    /// Numbers GitHub does not have in this repository. They stay out until
+    /// the conversation is opened again.
+    pub(super) rejected: Vec<u64>,
 }
 
 /// Gentle Desktop's RPC channel (`gentle-shell.desktop-rpc/v1`) in one tab.

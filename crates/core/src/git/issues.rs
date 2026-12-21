@@ -6,9 +6,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The fields `gh issue list --json` is asked for. `comments` is left out:
-/// it carries every comment's whole body.
-pub const FIELDS: &str = "number,title,state,labels,assignees,author,createdAt,updatedAt,url,closedByPullRequestsReferences";
+/// The fields `gh issue list --json` and `gh issue view --json` are asked for.
+/// `comments` is left out: it carries every comment's whole body.
+/// `closedByPullRequestsReferences` is left out too: GitHub CLI 2.44 rejects
+/// it, and a newer CLI still fills `pull_requests` when the answer has it.
+pub const FIELDS: &str = "number,title,state,labels,assignees,author,createdAt,updatedAt,url";
 
 /// How many issues one listing asks for.
 pub const LIMIT: u32 = 100;
@@ -88,6 +90,50 @@ pub struct Issue {
 pub enum Mention {
     Issue(u64),
     PullRequest(u64),
+}
+
+impl Mention {
+    /// The GitHub number. Issues and pull requests share one sequence, so
+    /// the number identifies the subject inside a repository.
+    pub fn number(self) -> u64 {
+        match self {
+            Self::Issue(number) | Self::PullRequest(number) => number,
+        }
+    }
+}
+
+/// The repository and the issue or pull request a GitHub URL names.
+pub fn github_url(url: &str) -> Option<(String, String, Mention)> {
+    let path = url
+        .trim()
+        .split("github.com/")
+        .nth(1)?
+        .trim_end_matches('/');
+    let mut parts = path.split('/');
+    let owner = parts.next().filter(|part| !part.is_empty())?;
+    let repo = parts.next().filter(|part| !part.is_empty())?;
+    let kind = parts.next()?;
+    let number = parts.next()?.split(['?', '#']).next()?.parse().ok()?;
+    let mention = match kind {
+        "issues" => Mention::Issue(number),
+        "pull" => Mention::PullRequest(number),
+        _ => return None,
+    };
+    Some((owner.to_string(), repo.to_string(), mention))
+}
+
+/// Whether `url` is an issue or pull request of `owner/repo`.
+pub fn url_in_repo(url: &str, owner: &str, repo: &str) -> bool {
+    github_url(url).is_some_and(|(url_owner, url_repo, _)| {
+        url_owner.eq_ignore_ascii_case(owner) && url_repo.eq_ignore_ascii_case(repo)
+    })
+}
+
+/// `gh` could not find that issue or pull request in the repository.
+pub fn unresolved(stderr: &str) -> bool {
+    stderr
+        .to_lowercase()
+        .contains("could not resolve to an issue or pull request")
 }
 
 /// Every issue and pull request `text` points at, in order: `issue 208`,
@@ -473,6 +519,39 @@ mod tests {
         );
         assert_eq!(subject("first #12, now look at issue #13"), Some(Issue(13)));
         assert_eq!(subject("hola"), None);
+    }
+
+    #[test]
+    fn asked_fields_are_ones_gh_2_44_accepts() {
+        assert!(!FIELDS.contains("closedByPullRequestsReferences"));
+        assert!(FIELDS.contains("title"));
+        assert!(FIELDS.contains("url"));
+    }
+
+    #[test]
+    fn a_github_url_names_its_repository_and_subject() {
+        assert_eq!(
+            github_url("https://github.com/builberbot/builderbot-cloud/issues/890"),
+            Some((
+                "builberbot".into(),
+                "builderbot-cloud".into(),
+                Mention::Issue(890)
+            ))
+        );
+        assert_eq!(
+            github_url("https://github.com/o/r/pull/26"),
+            Some(("o".into(), "r".into(), Mention::PullRequest(26)))
+        );
+        assert!(url_in_repo("https://github.com/O/R/issues/890", "o", "r"));
+        assert!(!url_in_repo(
+            "https://github.com/other/r/issues/890",
+            "o",
+            "r"
+        ));
+        assert!(unresolved(
+            "GraphQL: Could not resolve to an issue or pull request with the number of 890."
+        ));
+        assert!(!unresolved("gh: not logged in"));
     }
 
     #[test]

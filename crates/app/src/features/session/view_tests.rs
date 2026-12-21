@@ -7440,6 +7440,20 @@ fn card_on(
         view.git.work.read_for = Some((branch.into(), subject));
         view.git.work.pull_request =
             pr.map(|json| gentle_core::git::pull_request::parse(json).unwrap());
+        if let Mention::Issue(number) = subject {
+            view.git.work.issue = Some(gentle_core::git::issues::Issue {
+                number,
+                title: "Release automation".into(),
+                state: gentle_core::git::issues::State::Open,
+                labels: Vec::new(),
+                assignees: Vec::new(),
+                author: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+                url: format!("https://github.com/o/r/issues/{number}"),
+                pull_requests: Vec::new(),
+            });
+        }
         cx.notify();
     });
 }
@@ -7465,6 +7479,9 @@ fn the_issue_card_unfolds_and_its_header_folds_it(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "work-card-create-pr"));
     click(cx, "work-card-header");
     assert!(drawn(cx, "work-card-create-pr"));
+    // The issue was read: its title is on the card, and GitHub opens from it.
+    assert!(drawn(cx, "work-card-title"));
+    assert!(drawn(cx, "work-card-github"));
 }
 
 #[gpui::test]

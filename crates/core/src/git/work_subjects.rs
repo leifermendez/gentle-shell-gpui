@@ -385,17 +385,36 @@ impl Record {
     pub fn absorb(&mut self, seen: &[Seen]) -> bool {
         let mut changed = false;
         for s in seen {
-            if let Some(i) = self.removed.iter().position(|r| r.mention == s.mention) {
+            if let Some(i) = self
+                .removed
+                .iter()
+                .position(|r| r.mention.number() == s.mention.number())
+            {
                 if !s.user.is_some_and(|user| user >= self.removed[i].after) {
                     continue;
                 }
                 self.removed.remove(i);
             }
-            if !self.subjects.contains(&s.mention) {
-                self.subjects.push(s.mention);
-                self.selected = Some(s.mention);
-                changed = true;
+            if let Some(i) = self
+                .subjects
+                .iter()
+                .position(|mention| mention.number() == s.mention.number())
+            {
+                // The same GitHub number is one subject. A later, explicit
+                // pull request replaces an earlier bare issue mention.
+                if self.subjects[i] != s.mention && matches!(s.mention, Mention::PullRequest(_)) {
+                    let previous = self.subjects[i];
+                    self.subjects[i] = s.mention;
+                    if self.selected == Some(previous) {
+                        self.selected = Some(s.mention);
+                    }
+                    changed = true;
+                }
+                continue;
             }
+            self.subjects.push(s.mention);
+            self.selected = Some(s.mention);
+            changed = true;
         }
         changed
     }
@@ -403,16 +422,24 @@ impl Record {
     /// Remove `mention`, `users` user messages into the conversation; the
     /// card turns to the newest one left.
     pub fn remove(&mut self, mention: Mention, users: usize) -> bool {
-        let Some(i) = self.subjects.iter().position(|m| *m == mention) else {
+        let Some(i) = self
+            .subjects
+            .iter()
+            .position(|m| m.number() == mention.number())
+        else {
             return false;
         };
-        self.subjects.remove(i);
-        self.removed.retain(|r| r.mention != mention);
+        let mention = self.subjects.remove(i);
+        self.removed
+            .retain(|r| r.mention.number() != mention.number());
         self.removed.push(Removed {
             mention,
             after: users,
         });
-        if self.selected == Some(mention) {
+        if self
+            .selected
+            .is_some_and(|selected| selected.number() == mention.number())
+        {
             self.selected = self.subjects.last().copied();
         }
         true
@@ -420,35 +447,124 @@ impl Record {
 
     /// Show `mention`, one of the record's.
     pub fn select(&mut self, mention: Mention) -> bool {
-        if !self.subjects.contains(&mention) || self.selected == Some(mention) {
+        let Some(&kept) = self
+            .subjects
+            .iter()
+            .find(|kept| kept.number() == mention.number())
+        else {
+            return false;
+        };
+        if self.selected == Some(kept) {
             return false;
         }
-        self.selected = Some(mention);
+        self.selected = Some(kept);
         true
     }
 
     /// The one the card shows.
     pub fn current(&self) -> Option<Mention> {
         self.selected
-            .filter(|m| self.subjects.contains(m))
+            .and_then(|selected| {
+                self.subjects
+                    .iter()
+                    .copied()
+                    .find(|mention| mention.number() == selected.number())
+            })
             .or_else(|| self.subjects.last().copied())
+    }
+
+    /// Rewrite `from` to the subject GitHub actually has, keeping its place.
+    pub fn resolve(&mut self, from: Mention, to: Mention) -> bool {
+        if from.number() != to.number() {
+            return false;
+        }
+        let Some(i) = self
+            .subjects
+            .iter()
+            .position(|mention| mention.number() == from.number())
+        else {
+            return false;
+        };
+        if self.subjects[i] == to {
+            return false;
+        }
+        self.subjects[i] = to;
+        if self
+            .selected
+            .is_some_and(|selected| selected.number() == to.number())
+        {
+            self.selected = Some(to);
+        }
+        true
+    }
+
+    /// Drop `mention` without recording a removal: GitHub does not have it
+    /// in this repository, so a later read may find it again.
+    pub fn discard(&mut self, mention: Mention) -> bool {
+        let before = self.subjects.len();
+        self.subjects
+            .retain(|kept| kept.number() != mention.number());
+        if self.subjects.len() == before {
+            return false;
+        }
+        if self
+            .selected
+            .is_some_and(|selected| selected.number() == mention.number())
+        {
+            self.selected = self.subjects.last().copied();
+        }
+        true
+    }
+
+    /// One subject per GitHub number. The first mention keeps its place; a
+    /// pull request wins over an issue of the same number.
+    pub fn unique(&mut self) {
+        let mut kept: Vec<Mention> = Vec::new();
+        for mention in self.subjects.drain(..) {
+            if let Some(existing) = kept
+                .iter_mut()
+                .find(|kept| kept.number() == mention.number())
+            {
+                if matches!(mention, Mention::PullRequest(_)) {
+                    *existing = mention;
+                }
+            } else {
+                kept.push(mention);
+            }
+        }
+        self.subjects = kept;
+        if let Some(selected) = self.selected {
+            self.selected = self
+                .subjects
+                .iter()
+                .copied()
+                .find(|mention| mention.number() == selected.number());
+        }
     }
 
     /// Add what `newer` (gathered before this record was read) holds: its
     /// removals and its subjects win, and so does the one it shows.
     pub fn merge(&mut self, newer: Record) {
         for removed in newer.removed {
-            self.subjects.retain(|m| *m != removed.mention);
-            self.removed.retain(|r| r.mention != removed.mention);
+            self.subjects
+                .retain(|m| m.number() != removed.mention.number());
+            self.removed
+                .retain(|r| r.mention.number() != removed.mention.number());
             self.removed.push(removed);
         }
         for mention in newer.subjects {
-            if !self.subjects.contains(&mention) {
-                self.removed.retain(|r| r.mention != mention);
+            if !self
+                .subjects
+                .iter()
+                .any(|kept| kept.number() == mention.number())
+            {
+                self.removed
+                    .retain(|r| r.mention.number() != mention.number());
                 self.subjects.push(mention);
             }
         }
         self.selected = newer.selected.or(self.selected);
+        self.unique();
     }
 }
 
@@ -460,10 +576,12 @@ pub fn record_name(session_file: &Path) -> Option<String> {
 
 /// The record at `path`; a missing or unreadable one is empty.
 pub fn load(path: &Path) -> Record {
-    std::fs::read_to_string(path)
+    let mut record: Record = std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    record.unique();
+    record
 }
 
 /// Write `record` to `path`, creating its folder; through a temporary file
@@ -749,6 +867,22 @@ mod tests {
         assert!(!record.absorb(&[by_agent(PullRequest(304))]));
         assert_eq!(record.current(), Some(Issue(303)));
         assert!(!record.select(Issue(999)), "only one of the record's");
+    }
+
+    #[test]
+    fn the_same_github_number_is_kept_once() {
+        let mut record = Record::default();
+        assert!(record.absorb(&[by_agent(Issue(890))]));
+        assert!(record.absorb(&[by_agent(Issue(890)), by_agent(PullRequest(890))]));
+        assert_eq!(record.subjects, vec![PullRequest(890)]);
+        assert_eq!(record.current(), Some(PullRequest(890)));
+        record.subjects = vec![Issue(890), PullRequest(890)];
+        record.selected = Some(Issue(890));
+        record.unique();
+        assert_eq!(record.subjects, vec![PullRequest(890)]);
+        assert_eq!(record.current(), Some(PullRequest(890)));
+        assert!(record.discard(PullRequest(890)));
+        assert!(record.subjects.is_empty());
     }
 
     #[test]
