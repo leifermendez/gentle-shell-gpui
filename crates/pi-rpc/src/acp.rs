@@ -48,10 +48,17 @@ impl AcpSpec {
     }
 }
 
-/// Where `agent` is installed: on the PATH, else in its known folders.
+/// Where `agent` is installed: on the PATH, else in its known folders. A
+/// program another tool put under its name is passed over
+/// ([`ExternalAgent::is_own_program`]).
 pub fn locate(agent: &ExternalAgent) -> Option<PathBuf> {
-    crate::find_program(agent.program)
+    crate::find_program_where(agent.program, |program| is_own(agent, program))
         .or_else(|| locate_in(agent, &crate::home::home_dir(), std::env::consts::OS))
+}
+
+/// Whether `program`, with its links followed, is `agent`'s own.
+fn is_own(agent: &ExternalAgent, program: &Path) -> bool {
+    std::fs::canonicalize(program).is_ok_and(|resolved| agent.is_own_program(&resolved))
 }
 
 /// [`locate`] off the PATH: each of `agent`'s install folders under `home`;
@@ -62,7 +69,7 @@ pub fn locate_in(agent: &ExternalAgent, home: &Path, os: &str) -> Option<PathBuf
         .into_iter()
         .find_map(|candidate| {
             if candidate.is_file() {
-                return Some(candidate);
+                return is_own(agent, &candidate).then_some(candidate);
             }
             // Zed keeps a `<build>.lease` file beside each build folder.
             let mut builds: Vec<String> = std::fs::read_dir(&candidate)
@@ -124,6 +131,8 @@ pub enum RequestError {
     Closed,
     /// The request could not be written.
     Write(String),
+    /// No answer came within this long.
+    TimedOut(Duration),
 }
 
 impl std::fmt::Display for RequestError {
@@ -132,6 +141,9 @@ impl std::fmt::Display for RequestError {
             RequestError::Rpc(error) => write!(f, "{} ({})", error.message, error.code),
             RequestError::Closed => f.write_str("the agent exited before answering"),
             RequestError::Write(error) => write!(f, "could not write to the agent: {error}"),
+            RequestError::TimedOut(limit) => {
+                write!(f, "the agent did not answer within {} s", limit.as_secs())
+            }
         }
     }
 }
@@ -472,6 +484,38 @@ done"#;
             Some(own.join("cursor-agent")),
             "its own installer wins"
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Grok Build links its own program as `~/.local/bin/cursor-agent`.
+    #[cfg(unix)]
+    #[test]
+    fn another_tools_link_under_the_agents_name_is_passed_over() {
+        let agent = gentle_core::acp::agents::cursor();
+        let home = scratch("impostor");
+        let other = home.join("agent-host-2.0.25");
+        std::fs::write(&other, "").unwrap();
+        let link = home.join(".local/bin/cursor-agent");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        assert_eq!(locate_in(&agent, &home, "linux"), None);
+
+        let dist = home
+            .join(".local/share/zed/external_agents/registry/cursor/v_2026.12.15_aaa/dist-package");
+        std::fs::create_dir_all(&dist).unwrap();
+        std::fs::write(dist.join("cursor-agent"), "").unwrap();
+        assert_eq!(
+            locate_in(&agent, &home, "linux"),
+            Some(dist.join("cursor-agent"))
+        );
+
+        // Cursor's own installer links its versioned build.
+        let build = home.join(".local/share/cursor-agent/versions/2026.12.15-99da7c2");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join("cursor-agent"), "").unwrap();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(build.join("cursor-agent"), &link).unwrap();
+        assert_eq!(locate_in(&agent, &home, "linux"), Some(link));
         let _ = std::fs::remove_dir_all(&home);
     }
 
