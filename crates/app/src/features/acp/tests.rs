@@ -96,15 +96,14 @@ fn tab(
     cx: &mut gpui::TestAppContext,
 ) -> (gpui::Entity<AcpView>, gpui_kit::AnyWindowHandle) {
     cx.update(gpui_kit::init);
-    let (window, view) = cx
-        .update(|cx| {
-            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
-                gpui_kit::AppContext::new(cx, |cx| {
-                    AcpView::with_program(agents::cursor(), cwd, Some(program), window, cx)
-                })
+    let opening = cx.update(|cx| {
+        gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+            gpui_kit::AppContext::new(cx, |cx| {
+                AcpView::with_program(agents::cursor(), cwd, Some(program), window, cx)
             })
         })
-        .unwrap();
+    });
+    let (window, view) = cx.foreground_executor().block_test(opening).unwrap();
     (view, window)
 }
 
