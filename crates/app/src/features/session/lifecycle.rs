@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::App;
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use pi_rpc::PiProcess;
@@ -90,7 +91,9 @@ impl SessionView {
     /// picks them up when it starts. Packages and the Claude bridge's plan
     /// always need this restart.
     pub fn reload_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.backend.started {
+        // A session asleep has no agent to reload: the one its next wake
+        // starts reads the settings as they are then.
+        if !self.backend.started || self.asleep {
             return;
         }
         if self.transcript.items.is_empty() {
@@ -168,6 +171,12 @@ impl SessionView {
             // and helpers.
             self.attach_served = crate::features::remote::serves(self.served.as_deref(), cx);
             self.restart_backend(window, cx);
+        } else if self.backend_silent() {
+            // Following the same session again would find the same silent
+            // agent, so its server restarts it, unless that would lose a
+            // conversation the tab can't name.
+            self.attach_served = self.follows_unknown_session();
+            self.restart_backend(window, cx);
         }
     }
 
@@ -177,6 +186,7 @@ impl SessionView {
         self.cwd = cwd;
         // A conversation still waiting to be resumed belongs to the old folder.
         self.backend.pending_session = None;
+        self.backend.launching_session = None;
         self.restored_title = None;
         if self.backend.started {
             self.start(window, cx);
@@ -189,8 +199,9 @@ impl SessionView {
     /// keeping its conversation (the session file is resumed on the new
     /// backend). A tab in the middle of a turn switches when the turn ends.
     pub fn restart_for_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A tab not started yet starts on the new version anyway.
-        if !self.backend.started {
+        // A tab not started yet starts on the new version anyway, and one
+        // asleep has no agent to move: its next wake starts the new one.
+        if !self.backend.started || self.asleep {
             return;
         }
         let waiting = language::text(cx, "session.lifecycle.updated");
@@ -220,6 +231,90 @@ impl SessionView {
         {
             self.restart_for_update(window, cx);
         }
+    }
+
+    /// Say what the check of a WSL distro's Engram port found before this
+    /// tab's agent started ([`crate::features::backend::engram`]).
+    pub(super) fn engram_notice(
+        &mut self,
+        notice: crate::features::backend::engram::Notice,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::features::backend::engram::{self, Notice};
+        use gentle_core::backend::Backend;
+        use gentle_core::engram_port::Source;
+        let text = |cx: &Context<Self>, key: &'static str| language::text(cx, key);
+        let environment = |cx: &Context<Self>, distro: &str| {
+            Backend::Wsl {
+                distro: distro.to_string(),
+            }
+            .label_text(&|key| language::text(cx, key))
+        };
+        let tab = cx.entity().downgrade();
+        let note = match notice {
+            Notice::Moved {
+                distro,
+                taken,
+                port,
+            } => {
+                let title = text(cx, "session.lifecycle.engram_title")
+                    .replace("{environment}", &environment(cx, &distro));
+                let message = text(cx, "session.lifecycle.engram_moved")
+                    .replace("{taken}", &taken.to_string())
+                    .replace("{port}", &port.to_string());
+                let open = text(cx, "session.lifecycle.engram_open_settings");
+                Notification::info(message)
+                    .title(title)
+                    .action(move |_, _, cx| {
+                        let tab = tab.clone();
+                        Button::new("engram-port-settings")
+                            .label(open.clone())
+                            .on_click(cx.listener(move |note, _, window, cx| {
+                                let _ = tab
+                                    .update(cx, |_, cx| cx.emit(super::SessionEvent::OpenRunsOn));
+                                note.dismiss(window, cx);
+                            }))
+                    })
+            }
+            Notice::Taken {
+                distro,
+                taken,
+                source,
+                free,
+            } => {
+                let key = match source {
+                    Source::Managed => "session.lifecycle.engram_taken_managed",
+                    Source::Url => "session.lifecycle.engram_taken_url",
+                    Source::Port => "session.lifecycle.engram_taken_port",
+                    Source::Chosen => "session.lifecycle.engram_taken_chosen",
+                    Source::Bundled => "session.lifecycle.engram_taken_bundled",
+                };
+                let title = text(cx, "session.lifecycle.engram_title_blocked")
+                    .replace("{environment}", &environment(cx, &distro));
+                let message = text(cx, key).replace("{taken}", &taken.to_string());
+                let note = Notification::warning(message).title(title).autohide(false);
+                match free {
+                    None => note,
+                    Some(free) => {
+                        let label = text(cx, "session.lifecycle.engram_use_free")
+                            .replace("{port}", &free.to_string());
+                        let backend = Backend::Wsl { distro };
+                        note.action(move |_, _, cx| {
+                            let (tab, backend) = (tab.clone(), backend.clone());
+                            Button::new("engram-port-use-free")
+                                .primary()
+                                .label(label.clone())
+                                .on_click(cx.listener(move |note, _, window, cx| {
+                                    engram::keep_chosen(&backend, free);
+                                    let _ = tab.update(cx, |this, cx| this.reload(cx));
+                                    note.dismiss(window, cx);
+                                }))
+                        })
+                    }
+                }
+            }
+        };
+        self.in_window(cx, move |_, window, cx| window.push_notification(note, cx));
     }
 
     /// `/reload`: a fresh backend on the same conversation (picks up new
@@ -356,11 +451,23 @@ impl SessionView {
             self.start_after_setup(window, cx);
             return;
         }
+        // The start that follows attaches to its server's session, or asks
+        // its server to restart it, and either wakes a session asleep: the
+        // tab is awake from here on, and its server lists it so right after.
+        self.asleep = false;
+        self.waking = None;
         self.backend.after_setup = false;
         self._after_setup = Task::ready(());
         self.shutdown_backend();
         self.backend.started = true;
         self.backend.status = BackendStatus::Starting;
+        self.backend.launching_session = None;
+        self.history.clear();
+        self.awaiting_workspace_snapshot = false;
+        self.reconnecting = false;
+        self.backend.stderr.clear();
+        // The replaced backend's silence isn't the new one's.
+        self.state_arrived();
         #[cfg(test)]
         if let Some(inert) = cx.try_global::<super::InertTestBackend>() {
             inert.0.set(inert.0.get() + 1);
@@ -374,6 +481,7 @@ impl SessionView {
         // This tab now has a backend of its own to ask: the previous one's
         // Desktop answers and event numbering are gone.
         self.desktop.reset();
+        self.voice_detach();
         self.permission.reset(self.desktop.session());
         self.transcript = Transcript::default();
         self.markdown.clear();
@@ -420,7 +528,11 @@ impl SessionView {
         // one starts in Normal.
         let resume = self.backend.pending_session.take();
         let launched = resume.clone();
-        match &resume {
+        self.backend.launching_session = launched.clone();
+        // A session of this machine's server shows its file while it wakes,
+        // though it is not resumed from it (it already runs there).
+        let served_file = self.served_file.take();
+        match resume.as_ref().or(served_file.as_ref()) {
             Some(path) => self.preload_session(path.clone(), cx),
             None => {
                 self.backend.preload = Preload::Off;
@@ -446,6 +558,7 @@ impl SessionView {
         let runs_on = self.runs_on.clone();
         let served = self.served.clone();
         let attach = std::mem::take(&mut self.attach_served);
+        self.backend.attached = attach;
         let title = cwd
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -467,8 +580,7 @@ impl SessionView {
             let here = matches!(runs_on, gentle_core::backend::Backend::Local);
             if here && let Err(why) = this_machine_up(&this, cx).await {
                 let _ = this.update(cx, |this, cx| {
-                    this.backend.status = BackendStatus::Failed(why);
-                    cx.notify();
+                    this.start_failed(why, launched, cx);
                 });
                 return;
             }
@@ -481,6 +593,10 @@ impl SessionView {
                         .map(|file| (crate::features::canvas::AGENT_ENV.to_string(), file))
                         .into_iter()
                         .collect();
+                    // A WSL distro's Engram on a port no other installation
+                    // holds (asked before the distro's first agent).
+                    let mut env = env;
+                    env.extend(crate::features::backend::engram::launch_env(&runs_on));
                     let spec = crate::features::backend::launch_spec(&runs_on, &cwd, &env, &files)?;
                     let resolved = std::time::Instant::now();
                     // A conversation listed from this computer's view of the
@@ -499,12 +615,19 @@ impl SessionView {
                 Ok(built) => built,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.backend.status = BackendStatus::Failed(format!("{error:#}"));
-                        cx.notify();
+                        this.start_failed(format!("{error:#}"), launched, cx);
                     });
                     return;
                 }
             };
+            let notices = crate::features::backend::engram::take_notices();
+            if !notices.is_empty() {
+                let _ = this.update(cx, |this, cx| {
+                    for notice in notices {
+                        this.engram_notice(notice, cx);
+                    }
+                });
+            }
             let started = match launch {
                 Some(launch) => {
                     let asked = this.update(cx, |_, cx| {
@@ -520,25 +643,37 @@ impl SessionView {
                     let started = match asked {
                         Err(_) => return,
                         Ok(Err(why)) => Err(local_agent_error(ServerTrouble::Down(&why))),
-                        Ok(Ok(answer)) => match answer.recv().await {
-                            Ok(started) => started
-                                .map_err(|why| local_agent_error(ServerTrouble::Refused(&why))),
-                            Err(_) => Err(local_agent_error(ServerTrouble::Down(
-                                "its connection closed",
-                            ))),
-                        },
+                        Ok(Ok(answer)) => {
+                            let limit = cx.background_executor().timer(OPEN_WAIT);
+                            let answered = async { Some(answer.recv().await) };
+                            let late = async {
+                                limit.await;
+                                None
+                            };
+                            match smol::future::or(answered, late).await {
+                                Some(Ok(started)) => started
+                                    .map_err(|why| local_agent_error(ServerTrouble::Refused(&why))),
+                                Some(Err(_)) => Err(local_agent_error(ServerTrouble::Down(
+                                    "its connection closed",
+                                ))),
+                                None => Err(local_agent_error(ServerTrouble::NoAnswer {
+                                    secs: OPEN_WAIT.as_secs(),
+                                })),
+                            }
+                        }
                     };
                     let id = match started {
                         Ok(id) => id,
                         Err(why) => {
                             let _ = this.update(cx, |this, cx| {
-                                this.backend.status = BackendStatus::Failed(why);
-                                cx.notify();
+                                this.start_failed(why, launched, cx);
                             });
                             return;
                         }
                     };
                     let followed = this.update(cx, |this, cx| {
+                        // Opened anew when the server no longer had it.
+                        this.backend.attached &= this.served.as_ref() == Some(&id);
                         this.served = Some(id.clone());
                         crate::features::remote::follow(
                             &crate::features::remote::SessionRef {
@@ -562,7 +697,7 @@ impl SessionView {
                         spec.args.push("--session".into());
                         spec.args.push(path.clone());
                     }
-                    let spec = spec.clone();
+                    let spec = direct_agent_spec(&spec);
                     cx.background_executor()
                         .spawn(async move { PiProcess::spawn(&spec) })
                         .await
@@ -573,8 +708,7 @@ impl SessionView {
                 Ok(started) => started,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.backend.status = BackendStatus::Failed(format!("{error:#}"));
-                        cx.notify();
+                        this.start_failed(format!("{error:#}"), launched, cx);
                     });
                     return;
                 }
@@ -592,19 +726,11 @@ impl SessionView {
                 this.backend.startup.spawned(resolved, spawned_at);
                 this.runs_on = Some(runs_on);
                 this.genui_mode = genui_mode;
-                this.sync_genui_mode(cx);
                 if let Some(path) = launched {
                     this.session_file = Some(path);
                 }
-                this.refresh_state(cx);
-                // Kept until the switch lands, so the window saves this
-                // path rather than the blank session it replaces.
-                if let Some(path) = this.backend.pending_session.clone() {
-                    this.open_session(path, cx);
-                }
-                if let Some(prompt) = this.backend.pending_prompt.take() {
-                    this.run_text(prompt, cx);
-                }
+                this.backend.launching_session = None;
+                this.workspace_linked(cx);
                 cx.notify();
             });
             if ok.is_err() {
@@ -625,6 +751,45 @@ impl SessionView {
             smol::future::zip(version, apply_incoming(&this, &rx, cx)).await;
         });
         self.sync_chrome(cx);
+        cx.notify();
+    }
+
+    pub(super) fn workspace_linked(&mut self, cx: &mut Context<Self>) {
+        // The server already asked for state and messages. A loss before
+        // its snapshot would fail any requests we sent now, including a
+        // queued prompt or switch, even if the attachment later recovers.
+        if matches!(self.backend.status, BackendStatus::Ready(Link::Remote(_))) {
+            self.awaiting_workspace_snapshot = true;
+            self.remote_shown = None;
+            // The snapshot carries the state: an agent that never answers
+            // the server never sends one.
+            self.await_state(cx);
+            return;
+        }
+        self.sync_genui_mode(cx);
+        self.refresh_state(cx);
+        self.run_pending_actions(cx);
+    }
+
+    pub(super) fn run_pending_actions(&mut self, cx: &mut Context<Self>) {
+        // Kept until the switch lands, so the window saves this
+        // path rather than the blank session it replaces.
+        if let Some(path) = self.backend.pending_session.clone() {
+            self.open_session(path, cx);
+        }
+        if let Some(prompt) = self.backend.pending_prompt.take() {
+            self.run_text(prompt, cx);
+        }
+    }
+
+    /// The backend could not start, saying `why`. The conversation it would
+    /// have resumed waits for the next try.
+    fn start_failed(&mut self, why: String, resume: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.backend.status = BackendStatus::Failed(why);
+        self.backend.launching_session = None;
+        if self.backend.pending_session.is_none() {
+            self.backend.pending_session = resume;
+        }
         cx.notify();
     }
 
@@ -698,10 +863,12 @@ impl SessionView {
         self._preload = cx.spawn(async move |this, cx| {
             let read = cx.background_executor().spawn(async move {
                 let runs_on = runs_on.unwrap_or_else(|| crate::features::backend::for_tab(&cwd));
-                if matches!(runs_on, gentle_core::backend::Backend::Command { .. }) {
-                    return None;
+                use gentle_core::backend::Backend;
+                match runs_on {
+                    Backend::Local => crate::features::sessions::server_preload(&path),
+                    Backend::Wsl { .. } => crate::features::sessions::resumed_messages(&path),
+                    Backend::Command { .. } => None,
                 }
-                crate::features::sessions::resumed_messages(&path)
             });
             let Some(messages) = read.await else {
                 return;
@@ -731,6 +898,7 @@ impl SessionView {
             messages,
             history,
             todo,
+            seeded: self.prompt_history.clone(),
         });
         self.backend.startup.file_shown();
         cx.notify();
@@ -764,7 +932,7 @@ impl SessionView {
 
     /// Switch to `path` as soon as the backend is ready.
     pub fn resume_when_ready(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.link().is_some() {
+        if !self.awaiting_workspace_snapshot && self.link().is_some() {
             self.open_session(path, cx);
         } else {
             self.backend.pending_session = Some(path);
@@ -773,6 +941,7 @@ impl SessionView {
 
     /// Forget the conversation shown, for another one on the same backend.
     pub(super) fn reset_conversation(&mut self) {
+        self.history.clear();
         self.transcript = Transcript::default();
         self.backend.preload = Preload::Off;
         self.markdown.clear();
@@ -862,6 +1031,27 @@ async fn this_machine_up(
 /// server didn't answer.
 const THIS_MACHINE_WAIT: Duration = Duration::from_secs(15);
 
+/// WSL and containers receive their variables through the inner `env` command.
+/// Keep the original spec unchanged for version probes.
+fn direct_agent_spec(spec: &pi_rpc::LaunchSpec) -> pi_rpc::LaunchSpec {
+    let mut child = spec.clone();
+    if let Some(host) = child
+        .args
+        .iter()
+        .position(|arg| arg == "GENTLE_SHELL_INTERACTIVE_HOST=1")
+    {
+        child
+            .args
+            .insert(host + 1, "GENTLE_SHELL_GPUI_GIT_OWNER=1".into());
+    }
+    child
+}
+
+/// How long a tab waits for that server to open its session. One opened
+/// later is closed again (`remote::machines`), so a retry never leaves two
+/// agents on one conversation.
+const OPEN_WAIT: Duration = Duration::from_secs(45);
+
 /// What this machine's server adds to its own launch for a local tab: the
 /// tab's variables (`env`, and its canvas in `files`), the app's instance
 /// record (as `features::backend::launch_spec` gives a local agent), and the
@@ -886,19 +1076,20 @@ fn served_launch(
 }
 
 /// Apply what the backend sends to the tab `this`, in order, until it stops
-/// or the tab is gone.
+/// or the tab is gone. Each batch is applied at once; its repaint comes at
+/// the stream's pace ([`crate::shared::ui::repaint_stream`]).
 async fn apply_incoming(
     this: &WeakEntity<SessionView>,
     rx: &async_channel::Receiver<pi_rpc::Incoming>,
     cx: &mut AsyncWindowContext,
 ) {
     while let Ok(first) = rx.recv().await {
-        // One update (and one frame) for what is already queued, as much
-        // as `UPDATE_BUDGET` allows.
+        // One update for what is already queued, as much as
+        // `UPDATE_BUDGET` allows.
         let deadline = Instant::now() + UPDATE_BUDGET;
         if this
             .update_in(cx, |this, window, cx| {
-                this.handle_batch(queued_until(first, rx, deadline), window, cx)
+                this.stream_batch(queued_until(first, rx, deadline), window, cx)
             })
             .is_err()
         {
@@ -973,6 +1164,38 @@ mod tests {
 
     use super::{ModeAction, mode_action, queued_until};
     use super::{ReadFailure, ReadOutcome, Report, Settled, credentials_settled};
+
+    #[test]
+    fn git_owner_is_only_on_the_direct_rpc_child() {
+        for prefix in [
+            ["wsl.exe", "-d", "Ubuntu", "--exec"],
+            ["docker", "exec", "-i", "workspace"],
+        ] {
+            let launch = prefix.map(str::to_string);
+            let spec =
+                pi_rpc::remote_backend(&launch, None, &[], |file| Some(file.display().to_string()))
+                    .unwrap();
+            let child = super::direct_agent_spec(&spec);
+            let owner = "GENTLE_SHELL_GPUI_GIT_OWNER=1";
+            assert!(!spec.args.iter().any(|arg| arg == owner));
+            let env = child.args.iter().position(|arg| arg == "env").unwrap();
+            let shell = child
+                .args
+                .iter()
+                .position(|arg| arg == "gentle-shell")
+                .unwrap();
+            assert_eq!(
+                &child.args[shell..shell + 3],
+                ["gentle-shell", "--mode", "rpc"]
+            );
+            let vars = &child.args[env + 1..shell];
+            assert!(
+                vars.iter()
+                    .any(|arg| arg == "GENTLE_SHELL_INTERACTIVE_HOST=1")
+            );
+            assert_eq!(vars.iter().filter(|arg| *arg == owner).count(), 1);
+        }
+    }
 
     fn reloaded(reloaded: bool, aborted: bool) -> ReadOutcome {
         ReadOutcome::CredentialsReloaded(ReloadCredentials {
@@ -1381,6 +1604,103 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// While a resume is launching, the tab exposes the conversation it is
+    /// launching separately from `session_file` (which is still empty after
+    /// `pending_session` is taken); the launch identity clears once the launch
+    /// succeeds and `session_file` takes over.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_resuming_tab_keeps_its_launching_session_until_the_launch_ends(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = temp_dir("launch-session");
+        let program = args_launcher(&dir);
+        let conversation = dir.join("conversation.jsonl");
+
+        cx.executor().allow_parking();
+        let (view, cx) = tab_on(&program, cx);
+        view.update_in(cx, |view, window, cx| {
+            view.backend.pending_session = Some(conversation.clone());
+            view.start(window, cx);
+            assert_eq!(view.session_file(), None);
+            assert_eq!(view.launching_session(), Some(&conversation));
+        });
+        let started = within(|| {
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| view.backend.is_ready())
+        });
+        assert!(started, "the resuming tab never started");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.session_file(), Some(conversation.clone()));
+            assert_eq!(view.launching_session(), None);
+        });
+        stop(&view, cx);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A resume launch abandoned without finishing (its task dropped, the
+    /// backend not running) no longer reports the conversation as launching,
+    /// so the open-tab checks don't count a tab that never launched it. A
+    /// `shutdown_backend` during the launch does not abandon it: it only stops
+    /// a running backend, and the launch still ends on its own.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn an_abandoned_resume_launch_stops_reporting_its_session(cx: &mut gpui::TestAppContext) {
+        use super::BackendStatus;
+
+        let dir = temp_dir("launch-abandoned");
+        let program = args_launcher(&dir);
+        let conversation = dir.join("conversation.jsonl");
+
+        cx.executor().allow_parking();
+        let (view, cx) = tab_on(&program, cx);
+        view.update_in(cx, |view, window, cx| {
+            view.backend.pending_session = Some(conversation.clone());
+            view.start(window, cx);
+            assert_eq!(view.launching_session(), Some(&conversation));
+            assert!(!view.shutdown_backend(), "nothing runs yet to shut down");
+            assert_eq!(view.launching_session(), Some(&conversation));
+            // The launch task goes and the tab is left with no backend.
+            view._io = gpui_kit::Task::ready(());
+            view.backend.status = BackendStatus::Exited(None);
+            assert_eq!(view.launching_session(), None);
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A failed startup clears the launch identity too, so a session that
+    /// failed to launch does not stay blocked as open in its tab.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_failed_resume_launch_clears_its_launching_session(cx: &mut gpui::TestAppContext) {
+        use super::BackendStatus;
+
+        let dir = temp_dir("launch-fail");
+        let program = dir.join("missing-gentle-shell");
+        let conversation = dir.join("conversation.jsonl");
+
+        cx.executor().allow_parking();
+        let (view, cx) = tab_on(&program, cx);
+        view.update_in(cx, |view, window, cx| {
+            view.backend.pending_session = Some(conversation.clone());
+            view.start(window, cx);
+            assert_eq!(view.launching_session(), Some(&conversation));
+        });
+        let failed = within(|| {
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| {
+                matches!(view.backend.status, BackendStatus::Failed(_))
+            })
+        });
+        assert!(failed, "the tab with a missing launcher did not fail");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.launching_session(), None);
+            // Try again resumes it rather than starting a blank one.
+            assert_eq!(view.session_file(), Some(conversation));
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A backend that can't start still fails the tab with the same message.
     #[cfg(unix)]
     #[gpui::test]
@@ -1693,7 +2013,7 @@ mod tests {
             },
         ];
         // What the server gets when the stopped tab of `served` restarts.
-        let mut restart = |served: &str| {
+        let mut restart_with = |served: &str, silent: Option<Option<&str>>| {
             let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
             let connection = pi_rpc::remote::Connection::plain(
                 pi_rpc::remote::Stream::Unix(ours),
@@ -1721,7 +2041,16 @@ mod tests {
             view.update_in(cx, |view, window, cx| {
                 view.runs_on = Some(gentle_core::backend::Backend::Local);
                 view.served = Some(served.into());
-                view.backend.status = BackendStatus::Exited(None);
+                match silent {
+                    None => view.backend.status = BackendStatus::Exited(None),
+                    // Followed, and it never answered.
+                    Some(file) => {
+                        view.backend.attached = true;
+                        view.backend.silent = true;
+                        view.session_file = file.map(Into::into);
+                        assert!(view.backend_silent());
+                    }
+                }
                 view.restart_stopped(window, cx);
             });
             let mut asked = Vec::new();
@@ -1735,9 +2064,110 @@ mod tests {
             asked
         };
 
-        assert_eq!(restart("running"), ["attach running"]);
-        assert_eq!(restart("failed"), ["restart failed", "attach failed"]);
-        assert_eq!(restart("gone"), ["open"]);
+        assert_eq!(restart_with("running", None), ["attach running"]);
+        assert_eq!(
+            restart_with("failed", None),
+            ["restart failed", "attach failed"]
+        );
+        // Restarting one whose conversation the tab was never told would
+        // start it blank.
+        assert_eq!(restart_with("running", Some(None)), ["attach running"]);
+        assert_eq!(
+            restart_with("running", Some(Some("/s/talk.jsonl"))),
+            ["restart running", "attach running"]
+        );
+        assert_eq!(restart_with("gone", None), ["open"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A server that never opens the tab's session fails the start; the
+    /// session it opens too late is closed, so Try again leaves no second
+    /// agent on the conversation.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_session_opened_too_late_fails_the_start_and_is_closed(cx: &mut gpui::TestAppContext) {
+        use super::BackendStatus;
+        use gentle_core::remote_machines::{ServerTrouble, THIS_MACHINE, local_agent_error};
+        use std::io::{BufRead as _, Write as _};
+
+        // The tab resolves a launcher before it asks the server.
+        if crate::features::workspace::isolated_with_shell(
+            "features::session::lifecycle::tests::a_session_opened_too_late_fails_the_start_and_is_closed",
+            false,
+        ) {
+            return;
+        }
+        let dir = temp_dir("late");
+        cx.executor().allow_parking();
+        let (view, cx) = tab_on(&dir.join("gentle-shell"), cx);
+        let (ours, mut theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = pi_rpc::remote::Connection::plain(
+            pi_rpc::remote::Stream::Unix(ours),
+            "this machine".into(),
+        )
+        .unwrap();
+        cx.update(|_, cx| {
+            crate::features::remote::load(None, None, false, cx);
+            crate::features::remote::set_this_machine(
+                crate::features::remote::MachineState::Connected,
+                cx,
+            );
+            crate::features::remote::reconnect(
+                THIS_MACHINE,
+                Some(connection),
+                &serde_json::json!({"type": "hello"}),
+                cx,
+            );
+        });
+        // Connected counts once it lists its sessions.
+        let listed = serde_json::json!({"type": "sessions", "sessions": []});
+        writeln!(theirs, "{listed}").unwrap();
+        let (sent, received) = std::sync::mpsc::channel::<serde_json::Value>();
+        let reader = theirs.try_clone().unwrap();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(reader).lines() {
+                let Ok(line) = line else { break };
+                if let Ok(message) = serde_json::from_str(&line) {
+                    let _ = sent.send(message);
+                }
+            }
+        });
+        let next = |kind: &str, cx: &mut gpui::VisualTestContext| {
+            let mut found = None;
+            within(|| {
+                cx.run_until_parked();
+                found = received.try_iter().find(|message| message["type"] == kind);
+                found.is_some()
+            });
+            found.unwrap_or_else(|| panic!("the server never got {kind}"))
+        };
+
+        view.update_in(cx, |view, window, cx| {
+            view.runs_on = Some(gentle_core::backend::Backend::Local);
+            view.backend.pending_session = Some("/s/talk.jsonl".into());
+            view.start(window, cx);
+        });
+        let open = next("open", cx);
+        assert_eq!(open["resume"], "/s/talk.jsonl");
+        cx.executor().advance_clock(super::OPEN_WAIT);
+        cx.run_until_parked();
+        let expected = local_agent_error(ServerTrouble::NoAnswer {
+            secs: super::OPEN_WAIT.as_secs(),
+        });
+        view.read_with(cx, |view, _| {
+            assert!(matches!(&view.backend.status, BackendStatus::Failed(why) if *why == expected))
+        });
+
+        let opened = serde_json::json!({"type": "opened", "id": open["id"], "session": "late"});
+        writeln!(theirs, "{opened}").unwrap();
+        assert_eq!(next("close", cx)["session"], "late");
+
+        view.update_in(cx, |view, window, cx| view.restart_stopped(window, cx));
+        assert_eq!(
+            next("open", cx)["resume"],
+            "/s/talk.jsonl",
+            "Try again keeps the conversation"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1817,6 +2247,56 @@ mod tests {
         };
         assert_eq!(reopen("closed", vec![closed]), ["attach closed"]);
         assert_eq!(reopen("closed", Vec::new()), ["open"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A tab opened on a session of this machine's server shows the
+    /// conversation file the server listed for it at once, before its
+    /// (sleeping) agent answers the attach.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_served_tab_shows_its_listed_file_while_its_agent_wakes(cx: &mut gpui::TestAppContext) {
+        use std::io::BufRead as _;
+
+        if crate::features::workspace::isolated_with_shell(
+            "features::session::lifecycle::tests::a_served_tab_shows_its_listed_file_while_its_agent_wakes",
+            false,
+        ) {
+            return;
+        }
+        let dir = temp_dir("served-file");
+        let file = dir.join("asleep.jsonl");
+        let lines = [
+            serde_json::json!({"type": "session", "version": 3, "id": "asleep", "cwd": "/w",
+                   "timestamp": "2026-01-01T00:00:00.000Z"}),
+            serde_json::json!({"type": "message", "id": "a", "parentId": null,
+                   "message": {"role": "user", "content": "from the file"}}),
+        ];
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(&file, text).unwrap();
+        cx.executor().allow_parking();
+        let (view, cx) = tab_on(&dir.join("gentle-shell"), cx);
+        cx.update(|_, cx| crate::features::remote::load(None, None, false, cx));
+        // A server that takes the attach and never answers it.
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = pi_rpc::remote::Connection::plain(
+            pi_rpc::remote::Stream::Unix(ours),
+            "this machine".into(),
+        )
+        .unwrap();
+        std::thread::spawn(move || for _ in std::io::BufReader::new(theirs).lines() {});
+        cx.update(|_, cx| crate::features::remote::serve_this_machine(connection, Vec::new(), cx));
+        view.update_in(cx, |view, window, cx| {
+            view.runs_on = Some(gentle_core::backend::Backend::Local);
+            view.follow_served(Some("asleep".into()));
+            view.served_file = Some(file.clone());
+            view.start(window, cx);
+        });
+        let shown = within(|| {
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| !view.transcript.items.is_empty())
+        });
+        assert!(shown, "the listed file was not shown");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

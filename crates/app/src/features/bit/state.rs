@@ -388,7 +388,7 @@ impl BitMascot {
         };
         let this = cx.entity().downgrade();
         session.update(cx, |session, cx| {
-            session.run_extension_command(text, cx, move |result, cx| {
+            session.run_extension_command(text, cx, move |result, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     after(this, result, cx);
                     cx.notify();

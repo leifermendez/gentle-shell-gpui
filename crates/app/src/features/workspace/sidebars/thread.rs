@@ -537,6 +537,7 @@ mod tests {
             running: false,
             needs_you: false,
             failed: false,
+            asleep: false,
             panes: 1,
             todo: None,
             thread: Default::default(),

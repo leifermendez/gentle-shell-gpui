@@ -36,8 +36,9 @@ use serde_json::{Map, Value, json};
 pub use gentle_core::backdrop_layout::Fit;
 use gentle_core::backdrop_layout::MAX_PARALLAX;
 
-/// The extension of a shared theme: one JSON file with its scene and image inside.
-pub const SHARE_EXTENSION: &str = "gentletheme";
+/// The extension of a shared theme: one JSON file with its scene and image
+/// inside. The constant lives in `gentle_core::theme`.
+pub use gentle_core::theme::SHARE_EXTENSION;
 
 /// Larger scene files are refused.
 const MAX_SCENE: u64 = 1 << 20;
@@ -342,7 +343,12 @@ fn data_image(uri: &str) -> Option<Image> {
 }
 
 fn file_image(path: &Path) -> Option<Image> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    image_of(path.to_str()?, read_limited(path, MAX_IMAGE)?)
+}
+
+/// `bytes` as an image of the type `name`'s extension says.
+fn image_of(name: &str, bytes: Vec<u8>) -> Option<Image> {
+    let extension = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
     let format = ImageFormat::from_mime_type(&format!(
         "image/{}",
         if extension == "jpg" {
@@ -351,7 +357,7 @@ fn file_image(path: &Path) -> Option<Image> {
             &extension
         }
     ))?;
-    Some(Image::from_bytes(format, read_limited(path, MAX_IMAGE)?))
+    Some(Image::from_bytes(format, bytes))
 }
 
 /// An image's size in pixels, read from its header.
@@ -507,7 +513,13 @@ fn parse_with(
         if image.starts_with("data:") {
             data_image(image)
         } else {
-            file_image(&beside(dir, image)?)
+            // A file beside the theme, else a shipped example's picture.
+            match beside(dir, image) {
+                Some(path) => file_image(&path),
+                None => {
+                    super::builtin_image(image).and_then(|bytes| image_of(image, bytes.to_vec()))
+                }
+            }
         }
     });
     let sky = match background.get("sky") {

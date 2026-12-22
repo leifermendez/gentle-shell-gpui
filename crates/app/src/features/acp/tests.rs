@@ -7,7 +7,7 @@ use gentle_core::acp::agents;
 use gentle_core::acp::conversation::{Entry, Phase};
 
 use super::render::{diff_counts, usage_percent};
-use super::start::stderr_until_closed;
+use super::start::{Started, start_within, stderr_until_closed};
 use super::{AcpView, Status};
 use crate::shared::pane::RunInTerminal;
 
@@ -96,15 +96,14 @@ fn tab(
     cx: &mut gpui::TestAppContext,
 ) -> (gpui::Entity<AcpView>, gpui_kit::AnyWindowHandle) {
     cx.update(gpui_kit::init);
-    let (window, view) = cx
-        .update(|cx| {
-            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
-                gpui_kit::AppContext::new(cx, |cx| {
-                    AcpView::with_program(agents::cursor(), cwd, Some(program), window, cx)
-                })
+    let opening = cx.update(|cx| {
+        gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+            gpui_kit::AppContext::new(cx, |cx| {
+                AcpView::with_program(agents::cursor(), cwd, Some(program), window, cx)
             })
         })
-        .unwrap();
+    });
+    let (window, view) = cx.foreground_executor().block_test(opening).unwrap();
     (view, window)
 }
 
@@ -202,6 +201,41 @@ fn an_agent_that_dies_on_start_shows_what_it_printed(cx: &mut gpui::TestAppConte
                 "{message}"
             );
         });
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An agent that runs but never answers fails the start instead of leaving
+/// the tab on "Starting": at `initialize`, and at `session/new`.
+#[cfg(unix)]
+#[test]
+fn an_agent_that_never_answers_fails_the_start() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = temp_dir("silent");
+    let program = dir.join("cursor-agent");
+    let initialized = r#"IFS= read -r line; printf '{"jsonrpc":"2.0","id":1,"result":{}}\n';"#;
+    for before in ["", initialized] {
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\ncase \"$1\" in\n  status) echo '{{\"isAuthenticated\":true}}' ;;\n  acp) {before} echo 'waiting for the network' >&2; cat >/dev/null ;;\nesac\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let begun = std::time::Instant::now();
+        let started = smol::block_on(start_within(
+            agents::cursor(),
+            dir.clone(),
+            Some(program.clone()),
+            std::time::Duration::from_secs(1),
+        ));
+        assert!(begun.elapsed() < std::time::Duration::from_secs(10));
+        let Started::Failed(message) = started else {
+            panic!("the start did not fail");
+        };
+        assert!(message.contains("did not answer within 1 s"), "{message}");
+        assert!(message.contains("waiting for the network"), "{message}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
