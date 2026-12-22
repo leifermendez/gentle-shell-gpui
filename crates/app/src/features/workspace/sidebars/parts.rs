@@ -163,7 +163,16 @@ impl Workspace {
         indent: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tip = tab.tooltip(cx);
+        let card = tab.card();
+        let tip: SharedString = match &card {
+            Some(card) => format!(
+                "{} · {}",
+                tab.tooltip(cx),
+                language::text(cx, thread::state_key(card.state))
+            )
+            .into(),
+            None => tab.tooltip(cx),
+        };
         let selected = self.is_tab_selected(tab.space, tab.id);
         let id = tab.id;
         let close_tip: SharedString = format!(
@@ -172,49 +181,21 @@ impl Workspace {
             tab.title
         )
         .into();
-        let row = h_flex()
-            .id(SharedString::from(format!(
-                "sidebar-tab-{}-{}",
-                tab.space, tab.index
-            )))
-            .group("sidebar-tab")
-            .relative()
-            .child(self.track_tab_row(tab.id, TabListKind::Accordion))
+        let lines = card
+            .as_ref()
+            .and_then(|card| Self::thread_lines(tab, card, indent, cx));
+        let line = h_flex()
             .flex_none()
             .w_full()
+            .min_w_0()
             .h(rems(ROW / 16.))
             .pl(rems((6. + indent) / 16.))
             .pr_2()
             .gap_1p5()
-            .rounded_md()
-            // Every row keeps the ring's width so none shifts when selected.
-            .border_1()
-            .border_color(gpui_kit::transparent_black())
-            .when(tab.shown || selected, |d| d.bg(ui::raised()))
-            .when(selected, |d| d.border_color(ui::petal().opacity(0.45)))
-            .when(self.is_tab_highlighted(tab.id), |d| {
-                d.bg(ui::petal().opacity(0.18))
-                    .child(self.reveal_highlight(tab.space))
+            .child(match &card {
+                Some(card) => thread::state_icon(card.state),
+                None => Self::tab_icon(tab),
             })
-            .when(!tab.shown && !selected, |d| {
-                d.hover(|s| s.bg(ui::surface_hover()))
-            })
-            .when(!self.popups_open(), |d| {
-                d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            })
-            .when(tab.shown, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(rems(6. / 16.))
-                        .bottom(rems(6. / 16.))
-                        .w(px(2.))
-                        .rounded_full()
-                        .bg(ui::petal()),
-                )
-            })
-            .child(Self::tab_icon(tab))
             .child(self.tab_title(
                 tab,
                 ui::SIDEBAR_TEXT_SIZE,
@@ -225,10 +206,17 @@ impl Workspace {
                 d.child(Icon::new(IconName::Pin).xsmall().text_color(ui::faint()))
             })
             .children(tab.status_dot(cx.reduce_motion()))
+            .children(
+                card.as_ref().and_then(|card| {
+                    Self::thread_clock(card, super::super::tab_order::now_ms(), cx)
+                }),
+            )
             .when_some(
-                tab.todo
-                    .as_ref()
-                    .filter(|_| crate::features::session::todo_style::tab_progress(cx)),
+                tab.todo.as_ref().filter(|_| {
+                    // The card's own bar replaces the ring.
+                    card.as_ref().is_none_or(|card| card.bar.is_none())
+                        && crate::features::session::todo_style::tab_progress(cx)
+                }),
                 |d, brief| {
                     d.child(crate::features::workspace::view::tab_todo_ring(
                         ("sidebar-tab-todo", tab.id),
@@ -277,6 +265,47 @@ impl Workspace {
                     .child(Icon::new(IconName::X).xsmall())
                     .test_support(),
             );
+        let row = v_flex()
+            .id(SharedString::from(format!(
+                "sidebar-tab-{}-{}",
+                tab.space, tab.index
+            )))
+            .group("sidebar-tab")
+            .relative()
+            .child(self.track_tab_row(tab.id, TabListKind::Accordion))
+            .flex_none()
+            .w_full()
+            .min_w_0()
+            .rounded_md()
+            // Every row keeps the ring's width so none shifts when selected.
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .when(tab.shown || selected, |d| d.bg(ui::raised()))
+            .when(selected, |d| d.border_color(ui::petal().opacity(0.45)))
+            .when(self.is_tab_highlighted(tab.id), |d| {
+                d.bg(ui::petal().opacity(0.18))
+                    .child(self.reveal_highlight(tab.space))
+            })
+            .when(!tab.shown && !selected, |d| {
+                d.hover(|s| s.bg(ui::surface_hover()))
+            })
+            .when(!self.popups_open(), |d| {
+                d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            })
+            .when(tab.shown, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(rems(6. / 16.))
+                        .bottom(rems(6. / 16.))
+                        .w(px(2.))
+                        .rounded_full()
+                        .bg(ui::petal()),
+                )
+            })
+            .child(line)
+            .children(lines);
         self.tab_row_behavior(row, tab, cx)
     }
 
@@ -484,14 +513,17 @@ impl Workspace {
                             )
                         }
                     })
-                    .when_some(space.dot(cx), |d, (color, _)| {
-                        d.child(
-                            div()
-                                .size(rems(6. / 16.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(color),
-                        )
+                    .map(|d| match self.space_state_dots(index, cx) {
+                        Some(dots) => d.child(dots),
+                        None => d.when_some(space.dot(cx), |d, (color, _)| {
+                            d.child(
+                                div()
+                                    .size(rems(6. / 16.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(color),
+                            )
+                        }),
                     })
                     .child(
                         div()

@@ -227,7 +227,36 @@ struct Pane {
     needs_you: bool,
     /// Its agent's task list, for the ring on its tab.
     todo: Option<crate::features::session::TodoBrief>,
+    thread: PaneThread,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The sidebar's thread tab and the workspaces whose finished threads are
+/// unfolded; in memory only.
+pub(super) struct ThreadView {
+    pub(super) filter: gentle_core::sidebar_progress::Filter,
+    pub(super) unfolded: std::collections::HashSet<usize>,
+}
+
+impl Default for ThreadView {
+    fn default() -> Self {
+        Self {
+            filter: gentle_core::sidebar_progress::Filter::All,
+            unfolded: Default::default(),
+        }
+    }
+}
+
+/// What the sidebar's thread card reads of an agent pane besides its list,
+/// refreshed with the rest of the chrome.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct PaneThread {
+    /// The front dialog's title, while one waits.
+    pub(super) dialog: Option<SharedString>,
+    /// The running turn's ODD phase.
+    pub(super) phase: Option<&'static str>,
+    /// When it began to wait or got blocked, in ms; kept while it stays so.
+    pub(super) stuck_since: Option<u64>,
 }
 
 impl Pane {
@@ -262,18 +291,39 @@ impl Pane {
     /// Re-read the title and activity; whether any changed.
     fn sync_chrome(&mut self, cx: &App) -> bool {
         let title = (self.item.title)(cx);
-        let (running, needs_you, todo) = self.session.as_ref().map_or((false, false, None), |s| {
-            let s = s.read(cx);
-            (s.is_running(), s.needs_you(), s.todo_brief(cx))
-        });
+        let (running, needs_you, todo, dialog, phase) =
+            self.session
+                .as_ref()
+                .map_or((false, false, None, None, None), |s| {
+                    let s = s.read(cx);
+                    (
+                        s.is_running(),
+                        s.needs_you(),
+                        s.todo_brief(cx),
+                        s.dialog_title().map(|t| SharedString::from(t.to_string())),
+                        s.phase(),
+                    )
+                });
+        let stuck = needs_you || todo.as_ref().is_some_and(|t| t.progress.blocked > 0);
+        let thread = PaneThread {
+            dialog,
+            phase,
+            stuck_since: gentle_core::sidebar_progress::stuck_since(
+                self.thread.stuck_since,
+                stuck,
+                tab_order::now_ms(),
+            ),
+        };
         let changed = title != self.title
             || running != self.running
             || needs_you != self.needs_you
-            || todo != self.todo;
+            || todo != self.todo
+            || thread != self.thread;
         self.title = title;
         self.running = running;
         self.needs_you = needs_you;
         self.todo = todo;
+        self.thread = thread;
         changed
     }
 }
@@ -648,6 +698,7 @@ pub struct Workspace {
     workspace_rename: Option<WorkspaceRename>,
     tab_selection: Option<TabSelection>,
     tab_search: Entity<InputState>,
+    thread_view: ThreadView,
     save_task: Option<Task<()>>,
     /// Re-reads every pane's title and busy state once a second (non-agent
     /// views can't be observed through `AnyView`), redrawing only on change.
@@ -915,6 +966,7 @@ impl Workspace {
             workspace_rename: None,
             tab_selection: None,
             tab_search,
+            thread_view: ThreadView::default(),
             save_task: None,
             notices: cx.new(|_| Notices::default()),
             renaming: None,

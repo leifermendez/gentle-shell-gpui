@@ -29,6 +29,7 @@ impl Workspace {
             .gap_px();
         list = self
             .tab_list_keys(list, cx)
+            .children(self.needs_you_inbox(cx))
             .child(self.workspace_section(cx));
         let query = self.tab_search.read(cx).value().trim().to_lowercase();
         let detached = self.detached_sessions(cx);
@@ -45,6 +46,8 @@ impl Workspace {
                 .filter_map(|&index| {
                     let space = &spaces[index];
                     let tabs = self.accordion_tabs(index, cx);
+                    let listed = !tabs.is_empty();
+                    let (tabs, done) = super::thread::filter_threads(tabs, self.thread_view.filter);
                     let named = space.name.to_lowercase().contains(&query);
                     let sessions: Vec<&Detached> = detached
                         .iter()
@@ -53,8 +56,8 @@ impl Workspace {
                             !searching || named || d.at.title.to_lowercase().contains(&query)
                         })
                         .collect();
-                    (!searching || !tabs.is_empty() || !sessions.is_empty() || named)
-                        .then_some((space, tabs, sessions))
+                    (!searching || listed || !sessions.is_empty() || named)
+                        .then_some((space, tabs, done, sessions, listed))
                 })
                 .collect::<Vec<_>>();
             let grouped = if let ProjectSection::Group { name, members: all } = section {
@@ -73,7 +76,7 @@ impl Workspace {
                 false
             };
             let mut rows_container = v_flex().gap_px().when(grouped, |d| d.pl(rems(10. / 16.)));
-            for (space, tabs, sessions) in rows {
+            for (space, tabs, done, sessions, listed) in rows {
                 matches += 1;
                 let open = searching || self.sidebar_space_listed(space.index);
                 rows_container =
@@ -99,7 +102,7 @@ impl Workspace {
                     .border_l_1()
                     .border_color(ui::border().opacity(0.6))
                     .gap_px();
-                if tabs.is_empty() && sessions.is_empty() {
+                if !listed && sessions.is_empty() {
                     guide = guide.child(Self::quiet_row(
                         language::text(cx, "workspace.sidebar.no_sessions"),
                         INDENT - 14.,
@@ -109,6 +112,15 @@ impl Workspace {
                     guide = guide.child(self.tab_row(tab, INDENT - 14., cx));
                     if tab.panes > 1 {
                         guide = guide.children(self.split_sidebar_rows(tab, cx));
+                    }
+                }
+                if !done.is_empty() {
+                    guide =
+                        guide.child(self.done_fold_row(space.index, done.len(), INDENT - 14., cx));
+                    if self.thread_view.unfolded.contains(&space.index) {
+                        for tab in &done {
+                            guide = guide.child(self.tab_row(tab, INDENT - 14., cx));
+                        }
                     }
                 }
                 for session in sessions {
@@ -133,6 +145,7 @@ impl Workspace {
             .size_full()
             .pt_2()
             .child(self.sidebar_search(cx))
+            .children(self.thread_filter_tabs(cx))
             .child(
                 div()
                     .relative()

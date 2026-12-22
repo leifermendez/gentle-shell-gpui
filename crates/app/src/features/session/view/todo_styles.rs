@@ -51,6 +51,8 @@ pub struct TodoBrief {
     pub progress: Progress,
     /// One line per task, for the tab's tooltip.
     pub lines: SharedString,
+    /// The list itself, for the sidebar's thread card.
+    pub tasks: std::rc::Rc<[TodoTask]>,
 }
 
 /// The value dragged when the corner widget moves.
@@ -482,6 +484,7 @@ impl SessionView {
         Some(TodoBrief {
             progress,
             lines: lines.into(),
+            tasks: self.todo.tasks.as_slice().into(),
         })
     }
 

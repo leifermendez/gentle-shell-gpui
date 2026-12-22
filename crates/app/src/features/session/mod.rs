@@ -160,6 +160,8 @@ struct Chrome {
     title: String,
     running: bool,
     needs_you: bool,
+    dialog: Option<String>,
+    phase: Option<&'static str>,
     session_file: Option<PathBuf>,
     conversation: u64,
     models: u64,
@@ -970,6 +972,26 @@ impl SessionView {
         !self.extension.dialogs.is_empty()
     }
 
+    /// The front dialog's title, the reason the tab waits; empty when the
+    /// dialog has none.
+    pub fn dialog_title(&self) -> Option<&str> {
+        self.extension
+            .dialogs
+            .front()
+            .and_then(|dialog| match &dialog.method {
+                UiMethod::Select { title, .. }
+                | UiMethod::Confirm { title, .. }
+                | UiMethod::Input { title, .. }
+                | UiMethod::Editor { title, .. } => Some(title.as_str()),
+                _ => None,
+            })
+    }
+
+    /// The ODD phase of the running turn (`implementing`), as a value.
+    pub fn phase(&self) -> Option<&'static str> {
+        self.activity.phase
+    }
+
     /// Whether this conversation is on screen with nothing over the window;
     /// an expanded HTML surface's web view hides otherwise.
     pub fn set_web_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
@@ -1224,6 +1246,8 @@ impl SessionView {
             title: self.title(),
             running: self.is_running(),
             needs_you: self.needs_you(),
+            dialog: self.dialog_title().map(str::to_string),
+            phase: self.phase(),
             session_file: self.session_file(),
             conversation: self.conversation,
             models: self.models.rev,
@@ -1622,14 +1646,146 @@ pub(in crate::features::session) fn from_desktop_mode(
 
 #[cfg(test)]
 mod tests {
-    use gentle_core::gentle_state::PermissionMode;
+    use std::cell::Cell;
+    use std::rc::Rc;
 
-    use super::{from_desktop_mode, to_desktop_mode};
+    use gentle_core::gentle_state::PermissionMode;
+    use gentle_core::tools::TodoTask;
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    use pi_rpc::UiMethod;
+
+    use super::state::Dialog;
+    use super::{SessionEvent, SessionView, from_desktop_mode, to_desktop_mode};
 
     #[test]
     fn desktop_permission_modes_round_trip() {
         for mode in PermissionMode::ALL {
             assert_eq!(from_desktop_mode(to_desktop_mode(mode)), mode);
         }
+    }
+
+    /// A tab in a headless window that never starts a backend.
+    fn tab(cx: &mut TestAppContext) -> (Entity<SessionView>, &mut VisualTestContext) {
+        cx.update(gpui_kit::init);
+        cx.add_window_view(|window, cx| {
+            let mut view = SessionView::new(std::env::temp_dir(), None, window, cx, false);
+            view.backend.started = true;
+            view
+        })
+    }
+
+    fn dialog(id: &str, method: UiMethod) -> Dialog {
+        Dialog {
+            id: id.into(),
+            method,
+        }
+    }
+
+    fn task(title: &str, status: &str) -> TodoTask {
+        TodoTask {
+            title: title.into(),
+            status: status.into(),
+            note: None,
+        }
+    }
+
+    #[gpui::test]
+    fn the_front_dialogs_title_is_why_the_tab_waits(cx: &mut TestAppContext) {
+        let (view, cx) = tab(cx);
+        view.update(cx, |view, _| {
+            assert_eq!(view.dialog_title(), None);
+            view.extension.dialogs.push_back(dialog(
+                "a",
+                UiMethod::Confirm {
+                    title: "Allow edit?".into(),
+                    message: String::new(),
+                },
+            ));
+            view.extension.dialogs.push_back(dialog(
+                "b",
+                UiMethod::Select {
+                    title: "Pick one".into(),
+                    options: vec![],
+                },
+            ));
+            assert_eq!(view.dialog_title(), Some("Allow edit?"));
+            view.extension.dialogs.pop_front();
+            assert_eq!(view.dialog_title(), Some("Pick one"));
+            // An untitled dialog still waits: the tab needs you, with no reason to show.
+            view.extension.dialogs.clear();
+            view.extension.dialogs.push_back(dialog(
+                "c",
+                UiMethod::Input {
+                    title: String::new(),
+                    placeholder: None,
+                },
+            ));
+            assert_eq!(view.dialog_title(), Some(""));
+            assert!(view.needs_you());
+        });
+    }
+
+    #[gpui::test]
+    fn the_tab_brief_carries_the_task_list(cx: &mut TestAppContext) {
+        let (view, cx) = tab(cx);
+        let tasks = vec![task("a", "done"), task("b", "blocked")];
+        view.update(cx, |view, cx| {
+            assert!(view.todo_brief(cx).is_none());
+            view.apply_todo(tasks.clone(), cx);
+            let brief = view.todo_brief(cx).expect("a list");
+            assert_eq!(&*brief.tasks, tasks.as_slice());
+            assert_eq!(brief.progress.blocked, 1);
+        });
+    }
+
+    #[gpui::test]
+    fn the_odd_phase_reaches_the_window_as_a_value(cx: &mut TestAppContext) {
+        let (view, cx) = tab(cx);
+        let changes = Rc::new(Cell::new(0));
+        let _subscription = cx.update(|_, cx| {
+            let changes = changes.clone();
+            cx.subscribe(&view, move |_, event: &SessionEvent, _| {
+                if matches!(event, SessionEvent::ChromeChanged) {
+                    changes.set(changes.get() + 1);
+                }
+            })
+        });
+        let confirm = |id: &str, title: &str| {
+            dialog(
+                id,
+                UiMethod::Confirm {
+                    title: title.into(),
+                    message: String::new(),
+                },
+            )
+        };
+        view.update(cx, |view, cx| view.sync_chrome(cx));
+        cx.run_until_parked();
+        let before = changes.get();
+        view.update(cx, |view, cx| {
+            assert_eq!(view.phase(), None);
+            view.activity.phase = Some("implementing");
+            assert_eq!(view.phase(), Some("implementing"));
+            view.sync_chrome(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(changes.get(), before + 1, "a new phase redraws the sidebar");
+        view.update(cx, |view, cx| {
+            view.extension
+                .dialogs
+                .push_back(confirm("a", "Allow edit?"));
+            view.sync_chrome(cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            view.extension.dialogs[0] = confirm("b", "Run tests?");
+            view.sync_chrome(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            changes.get(),
+            before + 3,
+            "a dialog opening and another replacing it both redraw"
+        );
     }
 }

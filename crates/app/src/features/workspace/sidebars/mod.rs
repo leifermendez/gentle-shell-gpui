@@ -15,6 +15,7 @@ mod compact;
 mod keys;
 mod machines;
 mod parts;
+mod thread;
 
 pub use keys::bind_keys;
 pub(super) use keys::{TabList, TabListKind};
@@ -45,6 +46,10 @@ pub(super) struct TabEntry {
     pub panes: usize,
     /// Its agent's task list (drawn while Progress on tab is on).
     pub todo: Option<crate::features::session::TodoBrief>,
+    /// Why it waits, its ODD phase and since when it is stuck.
+    pub thread: super::PaneThread,
+    /// Its last activity in ms (the tab's `active` stamp); 0 unknown.
+    pub last_active: u64,
 }
 
 impl TabEntry {
@@ -484,6 +489,8 @@ impl Workspace {
                             asleep: self.tab_asleep(tab, cx),
                             panes: saved.layout.len(),
                             todo: None,
+                            thread: Default::default(),
+                            last_active: 0,
                         }
                     }
                     TabState::Built { tree, focused, .. } => {
@@ -514,6 +521,8 @@ impl Workspace {
                             asleep: self.tab_asleep(tab, cx),
                             panes: leaves.len(),
                             todo: self.tab_todo(tab),
+                            thread: self.tab_thread(tab),
+                            last_active: self.tab_stamps(tab.id).active,
                         }
                     }
                 }
